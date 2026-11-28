@@ -10279,8 +10279,8 @@ def build_confirm():
             except Exception:
                 pass
             gem = s.get('board') == 'gem'
-            lo, hi = (2, 7) if not gem else (4, 14)
-            lb_min = 2.0 if not gem else 1.5
+            lo, hi = (2, 7) if not gem else (4, 8.5)   # 创业板20cm：>8.5%属竞价透支区（本周封住率仅43%）
+            lb_min = 2.0
             sec_heat = heat.get(re.sub(r'[行业板块概念\s]+', '', s['industry']) or '其他', 0)
             sec_clean2 = re.sub(r'[行业板块概念\s]+', '', s['industry']) or '其他'
             # v7.9x29：竞价确认每只票都强制给暗线（主营实据，取不到就用实话兜底）
