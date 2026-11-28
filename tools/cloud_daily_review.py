@@ -3682,8 +3682,10 @@ def _auction_cheap_pass(s, today):
                 return False
         except Exception:
             pass
-    # 高开幅度区间：主板 2%~7%，创业板 4%~14%
-    lo, hi = (2, 7) if s['board'] == 'main' else (4, 14)
+    # 高开幅度区间：主板 2%~7%，创业板 4%~8.5%
+    # 2026-11-28 创业板实测（本周63只20cm涨停+24只炸板）：4~6%高开封住率80%、6~8.5% 100%、>8.5% 只有43%，
+    # 高开>8.5% 在20cm板上要当日再拉11%才封板，属竞价透支区，上限由14%收到8.5%。
+    lo, hi = (2, 7) if s['board'] == 'main' else (4, 8.5)
     if not (lo <= s['pct'] <= hi):
         return False
     # 换手率：主板 0.5%~15%，创业板 ≤30%
@@ -8380,8 +8382,8 @@ def build_auction(title='竞价观察'):
         op2 = (q2['open'] / q2['prev'] - 1) * 100
         lb2 = float(q2.get('lb', 0))
         gem2 = s.get('board') == 'gem'
-        lo2, hi2 = (2, 7) if not gem2 else (4, 14)
-        lb_min2 = 2.0 if not gem2 else 1.5
+        lo2, hi2 = (2, 7) if not gem2 else (4, 8.5)
+        lb_min2 = 2.0
         ok2 = lo2 <= op2 <= hi2 and lb2 >= lb_min2
         why2 = ''
         if not ok2:
