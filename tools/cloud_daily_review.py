@@ -10735,6 +10735,235 @@ def _track_pool(d):
 
 
 # ============ 多点cron slot当日去重（2026-10-28：warn/pre/auction/noon/hourly 防重复推送） ============
+# ============ 弱转强捕获（09:33 创业板平开/低开走高，2026-11-28 立项）============
+# 立项依据（真实清算）：11-23~11-27 创业板 20cm 涨停 63 条，竞价高开 ≤2% 的 47 条（74.6%），
+# 13:00 后封板 29 条（46%）；09:25 竞价卡只筛高开 4~8.5%，结构上抓不到这一大块。
+# 本档纯规则计算、不调模型：开盘价与现价关系 + 开盘后量能斜率 + 同板块共振。
+_W2S_GAP = (-1.0, 2.0)      # 开盘相对昨收（%）：平开/微低开/小幅高开
+_W2S_PCT = (0.3, 8.5)       # 现价涨幅（%）：已翻红且未进透支区
+_W2S_TURN_MIN = 0.5         # 开盘后累计换手下限（%）
+_W2S_LB_MIN = 2.0           # 量比下限
+_W2S_VPM = 0.4              # 每分钟累计成交额占昨日全天额下限（%）
+_W2S_MCAP_MIN = 30.0        # 流通市值下限（亿）
+_W2S_MAX_KL = 16            # 最多取 16 只的前值日K，控住 09:33 的耗时
+
+
+def _w2s_clist(fid, pn, tag):
+    """创业板（fs=m:0+t:80）快照：fid=f6 按成交额降序 / fid=f3 按涨幅降序。失败返回 []。"""
+    url = ('https://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
+           '&fid=%s&fs=m:0+t:80&fields=f2,f3,f6,f8,f10,f12,f14,f15,f16,f17,f18,f21,f26,f100'
+           % (pn, fid))
+    for _try in (1, 2):
+        try:
+            txt, ok = _getm(url, tag, timeout=9)
+            if ok and txt:
+                d = json.loads(txt)
+                out = [x for x in ((d.get('data') or {}).get('diff') or [])
+                       if x and str(x.get('f12') or '').strip()]
+                if out:
+                    return out
+        except Exception as _e:
+            print('[w2s] %s 失败 %s' % (tag, _e))
+        time.sleep(1.0)
+    return []
+
+
+def _w2s_prev(code):
+    """东财日K口径：昨日全天成交额（元）与 5 个交易日前的收盘价。取不到返回 (0, 0)。"""
+    sec = ('1.' if code.startswith('6') else '0.') + code
+    url = ('https://push2his.eastmoney.com/api/qt/stock/kline/get?ut=fa5fd1943c7b386f172d6893dbfba10b'
+           '&secid=%s&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57&klt=101&fqt=1&lmt=9' % sec)
+    try:
+        txt, ok = _getm(url, 'w2s_kl_%s' % code, timeout=7)
+        if not ok or not txt:
+            return 0.0, 0.0
+        ks = (json.loads(txt).get('data') or {}).get('klines') or []
+        rows = [r.split(',') for r in ks]
+        if len(rows) < 2:
+            return 0.0, 0.0
+        today = _bj_now().strftime('%Y-%m-%d')
+        pi = (len(rows) - 2) if rows[-1][0] == today else (len(rows) - 1)
+        if pi < 1:
+            return 0.0, 0.0
+        amt = float(rows[pi][6] or 0)
+        i5 = pi - 4
+        c5 = float(rows[i5][2] or 0) if i5 >= 0 else 0.0
+        return amt, c5
+    except Exception:
+        return 0.0, 0.0
+
+
+def _w2s_core(raw, el):
+    """粗过滤 + 取昨日额 + 量能斜率 + 近5日 + 打分。返回 (kept, funnel)。纯函数，便于单测。"""
+    fr = {'raw': len(raw), 'gap': 0, 'pct': 0, 'weak': 0, 'mom': 0, 'cap': 0, 'amt': 0, 'd5': 0}
+    cands, seen = [], set()
+    for x in raw:
+        try:
+            code = str(x.get('f12') or '').strip()
+            name = str(x.get('f14') or '').strip()
+            if code in seen or not code.startswith(('300', '301')) or not name:
+                continue
+            seen.add(code)
+            if 'ST' in name.upper():
+                continue
+            price = float(x.get('f2') or 0)
+            pct = float(x.get('f3') or 0)
+            op = float(x.get('f17') or 0)
+            prev = float(x.get('f18') or 0)
+            amt = float(x.get('f6') or 0)
+            lb = float(x.get('f10') or 0)
+            turn = float(x.get('f8') or 0)
+            fmc = float(x.get('f21') or 0) / 1e8
+            ld = str(x.get('f26') or '')
+            if not (price and prev and op):
+                continue
+            gap = (op / prev - 1) * 100
+            if not (_W2S_GAP[0] <= gap <= _W2S_GAP[1]):
+                fr['gap'] += 1
+                continue
+            if not (_W2S_PCT[0] <= pct <= _W2S_PCT[1]):
+                fr['pct'] += 1
+                continue
+            if price <= op:
+                fr['weak'] += 1
+                continue
+            if lb < _W2S_LB_MIN or turn < _W2S_TURN_MIN:
+                fr['mom'] += 1
+                continue
+            if fmc and fmc < _W2S_MCAP_MIN:
+                fr['cap'] += 1
+                continue
+            if len(ld) == 8 and ld.isdigit():
+                try:
+                    _dt = datetime(int(ld[:4]), int(ld[4:6]), int(ld[6:]))
+                    if (_bj_now().date() - _dt.date()).days < 60:
+                        continue
+                except Exception:
+                    pass
+            cands.append({'code': code, 'name': name, 'price': price, 'pct': pct, 'open': op,
+                          'prev': prev, 'amount': amt, 'lb': lb, 'turn': turn, 'fcap': fmc,
+                          'gap': gap, 'board': 'gem',
+                          'industry': str(x.get('f100') or '').strip() or '其他',
+                          'high': float(x.get('f15') or 0), 'low': float(x.get('f16') or 0)})
+        except Exception:
+            continue
+    if not cands:
+        fr['kept'] = 0
+        return [], fr
+    cands.sort(key=lambda t: -(t['pct'] + min(4.0, t['lb'])))
+    for t in cands[:_W2S_MAX_KL]:
+        pa, c5 = _w2s_prev(t['code'])
+        t['prev_amt'] = pa
+        t['c5'] = c5
+    kept = []
+    for t in cands[:_W2S_MAX_KL]:
+        pa = t.get('prev_amt') or 0
+        if pa <= 0 or t['amount'] <= 0:
+            fr['amt'] += 1
+            continue
+        vpm = t['amount'] / pa * 100 / max(el, 1)
+        if vpm < _W2S_VPM:
+            fr['amt'] += 1
+            continue
+        p5 = ((t['price'] / t['c5'] - 1) * 100) if t.get('c5') else None
+        if p5 is not None and p5 > 25:
+            fr['d5'] += 1
+            continue
+        t['vpm'] = vpm
+        t['p5'] = p5
+        t['sec'] = _sec_clean(t['industry']) or '其他'
+        kept.append(t)
+    fr['kept'] = len(kept)
+    if not kept:
+        return [], fr
+    heat, cnt = _theme_heat(kept)
+    avg = {}
+    for t in kept:
+        avg.setdefault(t['sec'], []).append(t['pct'])
+    for t in kept:
+        g_ = 18 - abs(t['gap'] - 0.3) * 6
+        p_ = 18 - abs(t['pct'] - 3.5) * 3.5
+        lb_ = min(18.0, t['lb'] / 4.0 * 18.0)
+        v_ = min(18.0, t['vpm'] / _W2S_VPM * 9.0)
+        h_ = min(18.0, heat.get(t['sec'], 0.0) / 100.0 * 18.0)
+        n_ = 4.0 if cnt.get(t['sec'], 0) >= 3 else 0.0
+        t['score'] = int(round(max(0.0, g_) + max(0.0, p_) + lb_ + v_ + h_ + n_))
+        t['sec_n'] = cnt.get(t['sec'], 0)
+        t['sec_avg'] = sum(avg.get(t['sec'], [t['pct']])) / max(len(avg.get(t['sec'], [])), 1)
+    kept.sort(key=lambda t: -t['score'])
+    return kept, fr
+
+
+def build_w2s(_force_window=False, _el_hint=None):
+    """09:33 弱转强卡：创业板平开/低开走高、站上开盘价、开盘后量能斜率达标。
+    只在 09:30-10:05 出卡；无票则不出（不推空壳）。"""
+    now = _bj_now()
+    hm = now.strftime('%H:%M')
+    if not _force_window and not ('09:30' <= hm <= '10:05'):
+        print('[w2s] %s 不在 09:30-10:05 窗口，不出卡' % hm)
+        return None
+    el = _el_hint or max(1, int((now - now.replace(hour=9, minute=30, second=0, microsecond=0)).total_seconds() // 60))
+    raw = []
+    for fid in ('f6', 'f3'):
+        for pn in (1, 2):
+            raw.extend(_w2s_clist(fid, pn, 'w2s_%s_%d' % (fid, pn)))
+    print('[w2s] 快照 %d 行（成交额前200+涨幅前200）' % len(raw))
+    kept, fr = _w2s_core(raw, el)
+    print('[w2s] 漏斗 raw=%d gap=%d pct=%d weak=%d mom=%d cap=%d amt=%d d5=%d kept=%d'
+          % (fr['raw'], fr['gap'], fr['pct'], fr['weak'], fr['mom'], fr['cap'], fr['amt'], fr['d5'], fr['kept']))
+    if not kept:
+        print('[w2s] 无票通过，不推送')
+        return None
+    picks = kept[:8]
+    top3 = picks[:3]
+    parts = []
+    parts.append('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:8px 10px;'
+                 'font-size:12px;line-height:1.75;color:#cbd5e1;">%s · 开盘后 %d 分钟｜创业板快照 %d 行，'
+                 '卡掉 开盘价不符 %d、涨幅不符 %d、没站上开盘价 %d、量能不足 %d、近5日过热 %d，剩 <b style="color:#fff;">%d</b> 只</div>'
+                 % (GOLD, hm, el, fr['raw'], fr['gap'], fr['pct'], fr['weak'], fr['amt'] + fr['mom'] + fr['cap'], fr['d5'], fr['kept']))
+    parts.append('<div style="font-size:12px;color:#9aa4b8;margin:6px 0 2px;">平开/低开走高、开盘就被资金接住的创业板票，按分从高到低</div>')
+    for i, t in enumerate(top3, 1):
+        buy = t['price'] * 0.99
+        stop1 = t['open'] * 0.985
+        stop2 = t['price'] * 0.965
+        p5 = ('%+.1f%%' % t['p5']) if t.get('p5') is not None else '未取到'
+        parts.append('<div style="margin:7px 0;background:#1c2830;border-left:3px solid %s;border-radius:8px;padding:8px 10px;">'
+                     '<div style="font-size:15px;font-weight:800;color:#fff;">%d. %s（%s） '
+                     '<span style="color:%s;">%.2f %+.2f%%</span> '
+                     '<span style="font-size:12px;color:%s;">%d分</span>'
+                     '<span style="font-size:12px;color:%s;">　突破开盘价 %.2f%%</span></div>'
+                     '<div style="font-size:12px;color:#cbd5e1;line-height:1.75;margin-top:3px;">'
+                     '开盘 %.2f（%+.2f%%）｜量比 %.1f｜换手 %.1f%%｜开盘 %d 分钟成交 %.2f 亿＝昨日全天额 %.1f%%，每分钟 %.2f%%</div>'
+                     '<div style="font-size:13px;color:#e9ecef;margin-top:3px;">'
+                     '<span style="color:%s;font-weight:700;">回踩 %.2f 试 1 成</span>，直接追不进；'
+                     '<span style="color:%s;font-weight:700;">止损 %.2f</span>（跌破开盘价 1.5%%），或 %.2f（现价 −3.5%%），先到先走</div>'
+                     '<div style="font-size:12px;color:%s;margin-top:2px;">题材 %s｜同板块上榜 %d 只、均涨幅 %+.1f%%｜近5日累计 %s</div></div>'
+                     % (RED, i, t['name'], t['code'], RED, t['price'], t['pct'], GREY, t['score'], TEAL,
+                        (t['price'] / t['open'] - 1) * 100, t['open'], t['gap'], t['lb'], t['turn'], el,
+                        t['amount'] / 1e8, t['vpm'] * el, t['vpm'], GOLD, buy, GREEN, stop1, stop2,
+                        TEAL, t['sec'], t['sec_n'], t['sec_avg'], p5))
+    alt = picks[3:]
+    if alt:
+        parts.append('<div style="margin:8px 0 0;background:#191f2b;border-left:3px solid %s;border-radius:8px;padding:7px 10px;">'
+                     '<div style="font-size:13px;font-weight:700;color:%s;margin-bottom:3px;">备选 %d 只（分比上面低，先看不动手）</div>' % (TEAL, TEAL, len(alt)))
+        for t in alt:
+            parts.append('<div style="font-size:12px;color:#cbd5e1;line-height:1.85;">%s（%s）%.2f %+.2f%%，开盘 %+.2f%%，量比 %.1f，%d 分，%s</div>'
+                         % (t['name'], t['code'], t['price'], t['pct'], t['gap'], t['lb'], t['score'], t['sec']))
+        parts.append('</div>')
+    parts.append('<div style="margin-top:9px;background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:8px 10px;'
+                 'font-size:13px;line-height:1.8;color:#e9ecef;">单票 1 成，最多上 2 只；今天总仓不超过 4 成。'
+                 '涨幅已过 8.5%%、开盘就高开 2%% 以上、或开盘 30 分钟放不出量的一律不进。</div>' % GREEN)
+    parts.append('<div style="margin-top:6px;font-size:11px;color:#6b7280;line-height:1.7;">'
+                 '量能口径＝开盘后累计成交额÷昨日全天成交额（东财日K，元），每分钟 ≥0.4%% 才算资金进场；'
+                 '本卡不调模型，数字全部取自东财盘口与日K。</div>')
+    sigs = [{'type': '弱转强', 'code': t['code'], 'name': t['name']} for t in picks]
+    try:
+        _log_signals('w2s', sigs)
+    except Exception as _e:
+        print('[w2s] 信号落库异常 %s' % _e)
+    return _wrap(''.join(parts), '⚡', '弱转强捕获')
+
+
 SLOT_DONE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'slot_done.json')
 
 
@@ -25378,10 +25607,11 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获'}
 
 
 BUILDERS['warn'] = build_warn
+BUILDERS['w2s'] = build_w2s      # 09:33 创业板弱转强（2026-11-28 新增）
 BUILDERS['ext'] = build_ext
 BUILDERS['tail'] = build_tail
 BUILDERS['radar'] = build_radar
@@ -26772,6 +27002,24 @@ if __name__ == '__main__':
         if ok:
             _mark_slot_done(_slot_window_key('newsfire'))
         print('SLOT newsfire PUSH', ok, msg)
+        sys.exit(0)
+    if slot == 'w2s':
+        _k = _slot_key('w2s')
+        if not force and _slot_done(_k):
+            print('SLOT w2s 今日已推（slot_done 去重），跳过')
+            sys.exit(0)
+        try:
+            _w2 = build_w2s()
+        except Exception as e:
+            print('[w2s] build exception:', e)
+            _w2 = None
+        if not _w2:
+            print('SLOT w2s: 无票通过或已过窗口，不推送')
+            sys.exit(0)
+        ok, msg = push(_w2, '⚡ 弱转强捕获 ' + _bj_now().strftime('%H:%M'))
+        if ok:
+            _mark_slot_done(_k)
+        print('SLOT w2s PUSH', ok, msg)
         sys.exit(0)
     if slot == 'confirm':
         if not force and _slot_done(_slot_key('confirm')):
