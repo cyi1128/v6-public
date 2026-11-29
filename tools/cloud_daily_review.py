@@ -27484,6 +27484,30 @@ def _wk_named(nw):
     return False
 
 
+_WK_EV_CACHE = {}
+
+
+def _wk_ev(nw):
+    """这条稿子里是否存在“同一句既点名、又带具体动作”的标的（有=证据成立，选条时前置）。"""
+    _cid = id(nw)
+    if _cid in _WK_EV_CACHE:
+        return _WK_EV_CACHE[_cid]
+    _m = _wk_names()
+    if not _m:
+        return False
+    _t = str(nw.get('title') or '')
+    _b = _wk_body(nw)
+    _txt = _t + _b
+    for _n in _m:
+        if len(_n) < 3 or _n in _WK_NAME_STOP or _n not in _txt:
+            continue
+        if _wk_sentence(_t, _b, _n):
+            _WK_EV_CACHE[_cid] = True
+            return True
+    _WK_EV_CACHE[_cid] = False
+    return False
+
+
 def _wk_pick(items, n=10):
     """重要性排序：先按档位保底（政策 2 / 产业 2 / 海外 1），再按分数补位；总数 n。
     去重：近似标题（相似度>0.58）+ 同事件（共享主题词）只留一条；
@@ -27501,8 +27525,9 @@ def _wk_pick(items, n=10):
         if _k in _keys:
             continue
         _keys.add(_k)
-        _c.append((-(_wk_score(_nw) + (3 if _wk_named(_nw) else 0)), _i, _nw))
-    _c.sort(key=lambda x: (x[0], x[1]))
+        _ev = _wk_ev(_nw)
+        _c.append(((0 if _ev else 1), _wk_score(_nw) + (3 if (not _ev and _wk_named(_nw)) else 0), _i, _nw))
+    _c.sort(key=lambda x: (x[0], -x[1], x[2]))
 
     _out, _cnt, _sec_cnt = [], {'政策': 0, '产业': 0, '海外': 0, '公司': 0}, {}
     _cap = {'政策': max(4, int(n * 0.40)), '产业': max(4, int(n * 0.55)),
@@ -27511,13 +27536,13 @@ def _wk_pick(items, n=10):
 
     def _try_add(nw):
         _cat = _wk_cat(nw)
-        if _cnt[_cat] >= _cap[_cat]:
+        if _cnt[_cat] >= _cap[_cat] and not _wk_ev(nw):
             return False
-        if _cat == '公司' and len(_out) < n - 3:
-            return False   # 公司级不占前段，留三个位兜底
+        if _cat == '公司' and len(_out) < n - 3 and not _wk_ev(nw):
+            return False   # 公司级不占前段，留三个位兜底；有原文证据的例外
         _secs = _wk_sectors(nw)
         _p = _secs[0] if _secs else ''
-        if _p and _sec_cnt.get(_p, 0) >= _sec_lim:
+        if _p and _sec_cnt.get(_p, 0) >= _sec_lim and not _wk_ev(nw):
             return False
         _nt = re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(nw.get('title') or ''))
         for _t2 in _out:
@@ -27532,19 +27557,19 @@ def _wk_pick(items, n=10):
         return True
 
     # 保底：政策 2、产业 2；海外只在分数够（>=5，即真全球宏观/科技事件）时才占一个位
-    for _cat, _need in (('政策', 2), ('产业', 2), ('海外', 1)):
+    for _cat, _need in (('政策', 5), ('产业', 2), ('海外', 1)):
         _got = 0
-        for _s, _i, _nw in _c:
+        for _e, _s, _i, _nw in _c:
             if _got >= _need:
                 break
             if _wk_cat(_nw) != _cat:
                 continue
-            if _cat == '海外' and -_s < 5:
+            if _cat == '海外' and _s < 5:
                 continue
             if _try_add(_nw):
                 _got += 1
     # 补位
-    for _s, _i, _nw in _c:
+    for _e, _s, _i, _nw in _c:
         if len(_out) >= n:
             break
         _try_add(_nw)
@@ -27908,7 +27933,8 @@ _WK_POS = ('中标', '订单', '签约', '签署', '合作', '投产', '达产',
            '收购', '参股', '扩产', '涨价', '合同', '定点', '交付', '开工', '并网', '入选', '成立', '增资')
 
 _WK_NEG = ('终止', '亏损', '下滑', '立案', '处罚', '减持', '解约', '取消', '暂停', '召回',
-           '下调', '退市', '被查', '诉讼', '质押', '逾期', '违约', '暴雷', '减值')
+           '下调', '退市', '被查', '诉讼', '质押', '逾期', '违约', '暴雷', '减值',
+           '配售', '定向增发', '增发新股', '摊薄', '终止审核')
 
 
 def _wk_dark_news(nw):
@@ -27956,6 +27982,12 @@ def _wk_dark_news(nw):
         _ev = _wk_sentence(_t, _b, _n)
         if not _ev or any(_k in _ev for _k in _WK_NEG):
             nw['_wk_no'] = '原文点名%s，但这条事件偏空或没有具体受益动作' % _n
+            continue
+        if re.search('收到.{0,14}' + re.escape(_n) + '|向' + re.escape(_n) + '提供|供应给' + re.escape(_n), _ev):
+            nw['_wk_no'] = '原文点名%s，但它是客户/采购方，受益主体是供货方' % _n
+            continue
+        if any(_k in _ev for _k in ('贷款承诺函', '专项贷款', '承销', '保荐', '托管', '审计报告', '评级', '研报')):
+            nw['_wk_no'] = '原文点名%s，但只是资金方/服务机构，受益主体不是它' % _n
             continue
         if any(_k in _ev for _k in ('亮相', '参展', '出席', '展出')) and not any(_k in _ev for _k in ('中标', '订单', '合同', '投产', '签署', '交付', '量产', '获批', '扩产')):
             nw['_wk_no'] = '原文点名%s，但只是参展/亮相，没有订单合同投产' % _n
