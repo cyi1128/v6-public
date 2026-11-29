@@ -12853,17 +12853,17 @@ def _at_sector_block(evals):
     out = ['<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
            '📊 这批票的板块题材分布</div>'
            '<div style="color:%s;font-size:11px;margin:2px 0 3px;">'
-           '东财行业分类（缓存兜底单股接口），板块内等权；T+1 是入场次日收盘口径</div>' % GREY]
-    for r in rows[:6]:
+           '东财行业分类，板块内等权；T+1 为入场次日收盘口径</div>' % GREY]
+    for r in rows[:5]:
         _cur = ('<b style="color:%s;">%+.2f%%</b>' % (_c(r['cur']), r['cur'])) if r['cur'] is not None else ('<span style="color:%s;">—</span>' % GREY)
         _w = ('%d%% / %+.2f%%' % (r['w1'], r['a1'])) if r['w1'] is not None else '—'
         out.append('<div style="background:#1f2635;border-radius:8px;padding:5px 9px;margin:3px 0;'
                    'font-size:11.5px;color:#adb5bd;line-height:1.85;">'
                    '<b style="color:#fff;font-size:12px;">%s</b>　%d 笔　当前 %s　T+1 %s</div>'
                    % (r['ind'], r['n'], _cur, _w))
-    if len(rows) > 6:
+    if len(rows) > 5:
         out.append('<div style="color:%s;font-size:11px;margin:1px 0 0;">其余 %d 个板块共 %d 笔未单列</div>'
-                   % (GREY, len(rows) - 6, sum(r['n'] for r in rows[6:])))
+                   % (GREY, len(rows) - 5, sum(r['n'] for r in rows[5:])))
     _big = [r for r in rows if r['n'] >= 2 and r['cur'] is not None]
     if len(_big) >= 2:
         _b = max(_big, key=lambda r: r['cur'])
@@ -12972,8 +12972,7 @@ def _at_tpo_block(running):
     out = ['<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
            '📐 四度空间·TPO：今天站在价值区哪一边</div>'
            '<div style="color:%s;font-size:11px;margin:2px 0 3px;">'
-           'POC=今日成交最密价，VAH/VAL=70%% 价值区上下沿；最强/最弱按账本入场至今收益取，'
-           '不是今日涨跌</div>' % GREY]
+           'POC=今日最密成交价，VAH/VAL=70%% 价值区；强弱按账本入场至今收益，不按今日涨跌</div>' % GREY]
     _any = False
     for x in picks:
         tp = _at_tpo_one(x)
@@ -12991,7 +12990,7 @@ def _at_tpo_block(running):
     if not _any:
         return ''
     out.append('<div style="color:%s;font-size:11px;margin-top:1px;">'
-               '价值区是今天成交堆出来的坐标，不是预测；止损仍按各票原纪律。</div>' % GREY)
+               '价值区是今天成交堆出的坐标，不是预测；止损按各票原纪律。</div>' % GREY)
     return ''.join(out)
 
 
