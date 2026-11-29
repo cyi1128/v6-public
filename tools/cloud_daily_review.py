@@ -27814,8 +27814,8 @@ def _wk_chain_of(nw):
 
 
 def _wk_limit_up(code, pct):
-    """追高不推：主板 9.5% 以上、创业板 12% 以上（接近涨停/当日大涨）一律不出。"""
-    _lim = 12.0 if str(code).startswith('30') else 9.5
+    """追高不推：当日涨幅 8.5% 以上一律不出（含准涨停）。"""
+    _lim = 8.5
     return pct >= _lim
 
 
@@ -27894,13 +27894,14 @@ def _wk_names():
 
 
 def _wk_sentence(title, body, name):
-    """取原文里“点名该股”的那一句，没有就返回标题（同样点名）。"""
+    """取原文里同时点名该股、且带具体动作（订单/合同/投产/合作等）的那一句。
+    只有名字没有动作，或动作句里没点名，都不算证据。"""
     for _src in (body, title):
         for _sm in re.split(r'[。；！？\n]', str(_src or '')):
             _sm = _sm.strip()
-            if name in _sm and len(_sm) >= 8:
+            if name in _sm and len(_sm) >= 8 and any(_k in _sm for _k in _WK_POS):
                 return _sm[:90]
-    return str(title or '')[:90] if name in str(title or '') else ''
+    return ''
 
 
 _WK_POS = ('中标', '订单', '签约', '签署', '合作', '投产', '达产', '供货', '量产', '获批', '增持',
@@ -27913,8 +27914,10 @@ _WK_NEG = ('终止', '亏损', '下滑', '立案', '处罚', '减持', '解约',
 def _wk_dark_news(nw):
     """新闻→标的，只认原文点名（直接因果、最多一层），写不出因果句就不输出。
     返回 [(“原文点名”, 票)]，票里带 causal 因果句与 evid 证据句。"""
+    nw['_wk_no'] = ''
     _m = _wk_names()
     if not _m:
+        nw['_wk_no'] = '名称表没取到'
         return []
     _t = str(nw.get('title') or '')
     _b = str(nw.get('summary') or '')
@@ -27929,6 +27932,7 @@ def _wk_dark_news(nw):
         if len(_pick) >= 4:
             break
     if not _pick:
+        nw['_wk_no'] = '本条新闻没有点名A股公司，按铁律不输出标的'
         return []
     _rows = _wk_ulist([_c for _n, _c in _pick])
     _q = {str(_x.get('f12') or ''): _x for _x in _rows}
@@ -27947,11 +27951,14 @@ def _wk_dark_news(nw):
         except Exception:
             continue
         if _wk_limit_up(_c, _pct):
+            nw['_wk_no'] = '原文点名的%s当日涨%.1f%%，追高不推' % (_n, _pct)
             continue
         _ev = _wk_sentence(_t, _b, _n)
         if not _ev or any(_k in _ev for _k in _WK_NEG):
+            nw['_wk_no'] = '原文点名%s，但这条事件偏空或没有具体受益动作' % _n
             continue
         if not any(_k in _ev for _k in _WK_POS):
+            nw['_wk_no'] = '原文点名%s，但只有自述/观点，没有订单合同投产等事件' % _n
             continue   # 只点名、没有具体事件(订单/合同/投产/合作)的不算受益
         _ind = str(_x.get('f100') or '') or '主营'
         _causal = ('因为「%s」，所以%s（%s）直接受益，证据是本条新闻原文点名%s（引号内即原文）'
@@ -28194,7 +28201,7 @@ def build_holiday_news():
                             f'（主营{_p["ind"] or "未分类"}·{_p.get("why") or "—"}·现价<span style="color:#e9d18a;">{_p.get("price") or 0:.2f}</span>·<span style="color:{"#f16063" if _p["pct"] >= 0 else "#4bd08b"};">{_p["pct"]:+.2f}%</span>）'
                             for _nod, _p in _dk) + ''.join('<div style="margin-top:2px;color:#9aa4b8;">%s</div>' % _p.get('causal') for _nod, _p in _dk) + '</div>') if _dk else
                        ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
-                        'line-height:1.7;color:#7d8699;">🕵 本条新闻没有点名A股公司，按铁律不输出标的</div>'))
+                        'line-height:1.7;color:#7d8699;">🕵 ' + (_nw.get('_wk_no') or '本条新闻没有点名A股公司，按铁律不输出标的') + '</div>'))
                     + '</div>')
 
     _tail = ''
