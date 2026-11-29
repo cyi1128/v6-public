@@ -27813,6 +27813,7 @@ def build_holiday_news():
     """
     _bj = _bj_now()
     today = _bj.strftime('%Y-%m-%d')
+    _WK_DARK_USED.clear()   # 每次出卡重置，避免同一进程连出多张卡时互相抢票
     _sun = (_bj.weekday() == 6)
     _start = (_bj - timedelta(days=1)).strftime('%Y-%m-%d') if _sun else today
     _t0 = time.time()
