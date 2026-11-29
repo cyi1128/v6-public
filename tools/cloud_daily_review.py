@@ -12841,6 +12841,11 @@ def _at_sector_block(evals):
         g.setdefault(ind, []).append(x)
     if not g:
         return ''
+    if list(g.keys()) == ['未分类'] and len(g['未分类']) == len(evals):
+        return ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
+                '📊 这批票的板块题材分布</div>'
+                '<div style="color:%s;font-size:11.5px;line-height:1.8;">行业分类接口这轮没取到，本段跳空，不猜板块。</div>'
+                % GREY)
     rows = []
     for ind, xs in g.items():
         cur = [y['cur'] for y in xs if y.get('cur') is not None]
@@ -12988,7 +12993,10 @@ def _at_tpo_block(running):
                    % (tp['name'], GREY, tp['code'], tp['last'],
                       tp['poc'], tp['vah'], tp['val'], _c(tp['last'] - tp['poc']), tp['pos'], tp['act']))
     if not _any:
-        return ''
+        return ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
+                '📐 四度空间·TPO：今天站在价值区哪一边</div>'
+                '<div style="color:%s;font-size:11.5px;line-height:1.8;">今日分时没取到，本段跳空，不拿旧数据冒充今天。</div>'
+                % GREY)
     out.append('<div style="color:%s;font-size:11px;margin-top:1px;">'
                '价值区是今天成交堆出的坐标，不是预测；止损按各票原纪律。</div>' % GREY)
     return ''.join(out)
