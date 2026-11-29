@@ -12833,10 +12833,23 @@ def _at_sector_block(evals):
         pass
     g = {}
     for x in evals:
+        code = str(x.get('code') or '')
+        ind = ''
         try:
-            ind = str(_stock_industry(str(x.get('code'))) or '').strip()
+            ind = str(_IND_CACHE.get(code) or '').strip()
         except Exception:
             ind = ''
+        if not ind:
+            try:
+                ind = str(_stock_industry(code) or '').strip()
+            except Exception:
+                ind = ''
+            if ind:
+                try:
+                    _IND_CACHE[code] = ind
+                    _ind_cache_save()
+                except Exception:
+                    pass
         ind = ind or '未分类'
         g.setdefault(ind, []).append(x)
     if not g:
