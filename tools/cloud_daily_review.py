@@ -27840,11 +27840,11 @@ def _wk_dark_news(nw):
     _chains = _wk_chain_of(nw)
     _out = []
     _top = _chains[0][1] if _chains else 0
-    for _node, _sc, _lst in _chains[:3]:
+    for _node, _sc, _lst in _chains[:1]:
         if len(_out) >= 2:
             break
-        if _sc < 2 or _sc < _top - 1:
-            continue   # 只取与消息本质最贴的环节，弱一档的不凑
+        if _sc < 2 or _sc < _top:
+            continue   # 只取与消息本质并列最贴的环节，弱一档的不凑
         _rows = _wk_ulist([_c for _c, _w in _lst])
         _why = {_c: _w for _c, _w in _lst}
         _cand = []
