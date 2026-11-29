@@ -1,0 +1,392 @@
+{
+ "picks": [
+  {
+   "d": "2026-11-09",
+   "code": "300056",
+   "name": "中创环保",
+   "price": 8.51,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "300069",
+   "name": "金利华电",
+   "price": 25.11,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "300118",
+   "name": "东方日升",
+   "price": 10.98,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "300154",
+   "name": "瑞凌股份",
+   "price": 13.67,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "300528",
+   "name": "幸福蓝海",
+   "price": 15.99,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "300624",
+   "name": "万兴科技",
+   "price": 53.21,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "300825",
+   "name": "阿尔特",
+   "price": 12.09,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "301079",
+   "name": "邵阳液压",
+   "price": 37.03,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "301232",
+   "name": "飞沃科技",
+   "price": 82.38,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "301252",
+   "name": "同星科技",
+   "price": 33.81,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-09",
+   "code": "301313",
+   "name": "凡拓数创",
+   "price": 74.66,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-10",
+   "code": "000823",
+   "name": "超声电子",
+   "price": 18.99,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-10",
+   "code": "600202",
+   "name": "哈空调",
+   "price": 5.5,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-10",
+   "code": "600853",
+   "name": "龙建股份",
+   "price": 4.1,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-11",
+   "code": "002313",
+   "name": "日海智能",
+   "price": 9.79,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-11",
+   "code": "002343",
+   "name": "慈文传媒",
+   "price": 9.9,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-11",
+   "code": "600408",
+   "name": "安泰集团",
+   "price": 3.76,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-13",
+   "code": "300862",
+   "name": "蓝盾光电",
+   "price": 34.32,
+   "score": null,
+   "pct": null,
+   "src": "sig"
+  },
+  {
+   "d": "2026-11-16",
+   "code": "000530",
+   "name": "冰山冷热",
+   "price": 10.69,
+   "score": 72.6,
+   "pct": 3.48,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-16",
+   "code": "600892",
+   "name": "大晟文化",
+   "price": 5.84,
+   "score": 67.6,
+   "pct": 3.73,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-16",
+   "code": "601599",
+   "name": "浙文影业",
+   "price": 5.2,
+   "score": 72.6,
+   "pct": 3.17,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-17",
+   "code": "000533",
+   "name": "顺钠股份",
+   "price": 10.4,
+   "score": 58.4,
+   "pct": 5.8,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-17",
+   "code": "002905",
+   "name": "金逸影视",
+   "price": 11.3,
+   "score": 52.0,
+   "pct": 3.58,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-17",
+   "code": "301697",
+   "name": "贝特利",
+   "price": 29.38,
+   "score": 67.8,
+   "pct": 5.73,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-18",
+   "code": "002242",
+   "name": "九阳股份",
+   "price": 32.5,
+   "score": 52.0,
+   "pct": 3.11,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-18",
+   "code": "002843",
+   "name": "泰嘉股份",
+   "price": 16.39,
+   "score": 67.0,
+   "pct": 4.0,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-18",
+   "code": "600881",
+   "name": "亚泰集团",
+   "price": 1.78,
+   "score": 67.8,
+   "pct": 2.89,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-19",
+   "code": "002197",
+   "name": "证通电子",
+   "price": 6.52,
+   "score": 58.4,
+   "pct": 6.71,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-20",
+   "code": "002086",
+   "name": "东方海洋",
+   "price": 3.56,
+   "score": 63.4,
+   "pct": 4.4,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-20",
+   "code": "002579",
+   "name": "中京电子",
+   "price": 12.48,
+   "score": 67.8,
+   "pct": 2.55,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-23",
+   "code": "000823",
+   "name": "超声电子",
+   "price": 18.99,
+   "score": 67.8,
+   "pct": 2.59,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-23",
+   "code": "301313",
+   "name": "凡拓数创",
+   "price": 61.59,
+   "score": 59.8,
+   "pct": 4.11,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-23",
+   "code": "600467",
+   "name": "好当家",
+   "price": 2.94,
+   "score": 54.8,
+   "pct": 2.45,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-24",
+   "code": "002086",
+   "name": "东方海洋",
+   "price": 4.41,
+   "score": 38.4,
+   "pct": 6.78,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-24",
+   "code": "300243",
+   "name": "瑞丰高材",
+   "price": 15.32,
+   "score": 71.4,
+   "pct": 9.59,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-25",
+   "code": "000530",
+   "name": "冰山冷热",
+   "price": 14.0,
+   "score": 58.4,
+   "pct": 4.32,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-25",
+   "code": "002708",
+   "name": "光洋股份",
+   "price": 24.23,
+   "score": 63.4,
+   "pct": 4.94,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-25",
+   "code": "600467",
+   "name": "好当家",
+   "price": 3.35,
+   "score": 54.8,
+   "pct": 2.45,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-26",
+   "code": "002144",
+   "name": "宏达高科",
+   "price": 9.55,
+   "score": 58.4,
+   "pct": 5.18,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-26",
+   "code": "300086",
+   "name": "康芝药业",
+   "price": 5.17,
+   "score": 67.0,
+   "pct": 6.6,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-26",
+   "code": "603030",
+   "name": "全筑股份",
+   "price": 2.72,
+   "score": 48.4,
+   "pct": 4.21,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-27",
+   "code": "000889",
+   "name": "中嘉博创",
+   "price": 4.15,
+   "score": 53.4,
+   "pct": 6.14,
+   "src": "auction"
+  },
+  {
+   "d": "2026-11-27",
+   "code": "002815",
+   "name": "崇达技术",
+   "price": 15.89,
+   "score": 71.4,
+   "pct": 4.13,
+   "src": "auction"
+  }
+ ],
+ "updated": "2026-11-29 16:55"
+}
