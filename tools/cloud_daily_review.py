@@ -27957,6 +27957,9 @@ def _wk_dark_news(nw):
         if not _ev or any(_k in _ev for _k in _WK_NEG):
             nw['_wk_no'] = '原文点名%s，但这条事件偏空或没有具体受益动作' % _n
             continue
+        if any(_k in _ev for _k in ('亮相', '参展', '出席', '展出')) and not any(_k in _ev for _k in ('中标', '订单', '合同', '投产', '签署', '交付', '量产', '获批', '扩产')):
+            nw['_wk_no'] = '原文点名%s，但只是参展/亮相，没有订单合同投产' % _n
+            continue
         if not any(_k in _ev for _k in _WK_POS):
             nw['_wk_no'] = '原文点名%s，但只有自述/观点，没有订单合同投产等事件' % _n
             continue   # 只点名、没有具体事件(订单/合同/投产/合作)的不算受益
