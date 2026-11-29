@@ -27493,7 +27493,9 @@ def _wk_pick(items, n=10):
     _c.sort(key=lambda x: (x[0], x[1]))
 
     _out, _cnt, _sec_cnt = [], {'政策': 0, '产业': 0, '海外': 0, '公司': 0}, {}
-    _cap = {'政策': 4, '产业': 4, '海外': 2, '公司': 1}
+    _cap = {'政策': max(4, int(n * 0.40)), '产业': max(4, int(n * 0.55)),
+            '海外': max(2, int(n * 0.20)), '公司': max(1, int(n * 0.15))}
+    _sec_lim = 2 if n <= 10 else 4
 
     def _try_add(nw):
         _cat = _wk_cat(nw)
@@ -27503,7 +27505,7 @@ def _wk_pick(items, n=10):
             return False   # 公司级只在最后兜底补位
         _secs = _wk_sectors(nw)
         _p = _secs[0] if _secs else ''
-        if _p and _sec_cnt.get(_p, 0) >= 2:
+        if _p and _sec_cnt.get(_p, 0) >= _sec_lim:
             return False
         _nt = re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(nw.get('title') or ''))
         for _t2 in _out:
@@ -27725,7 +27727,7 @@ _WK_CHAIN = [
     ((('台积电', '先进封装', 'CoWoS', 'HBM', 'AI5', '芯片产能', '晶圆代工'),),
      '先进封装/载板', [('002436', 'PCB→ABF载板'), ('002916', 'PCB→封装基板'),
                      ('600183', '覆铜板→高速基材'), ('300054', '耗材→CMP抛光垫'),
-                     ('002715', '覆铜板→高速基材'), ('002636', '覆铜板→载板基材'), ('000823', 'PCB→封装载板'), ('002579', 'PCB→载板'), ('002815', 'PCB→载板')]),
+                     ('002715', '覆铜板→高速基材'), ('002636', '覆铜板→载板基材'), ('000823', 'PCB→封装载板'), ('002579', 'PCB→载板'), ('002815', 'PCB→载板'), ('600601', 'PCB→载板')]),
     ((('电子特气', '光刻', '晶圆', '半导体材料', '国产替代', '芯片制造'),),
      '电子特气/材料', [('600160', '制冷剂→电子特气'), ('002971', '工业气体→电子特气'),
                      ('002549', '工业气体→电子特气'), ('600141', '磷化工→电子级磷酸'),
@@ -27742,13 +27744,17 @@ _WK_CHAIN = [
      '机器人皮肤/触觉', [('002838', 'TPV→机器人皮肤'), ('605488', '功能膜→电子皮肤'),
                        ('300007', '传感器→电子皮肤'), ('003021', '微型传动→灵巧手'),
                        ('600835', '电梯→纳博减速器合资')]),
-    ((('鸿蒙', 'OpenHarmony', '智能体', '操作系统', '开源鸿蒙'),),
-     '鸿蒙模组/终端', [('600839', '家电→鸿蒙智能终端')]),
+    ((('鸿蒙', 'OpenHarmony', '智能体', '操作系统', '开源鸿蒙', '鸿蒙生态'),),
+     '鸿蒙模组/终端', [('600839', '家电→鸿蒙智能终端模组'), ('000810', '机顶盒→鸿蒙OS整机'),
+                     ('688609', '机顶盒→鸿蒙模组'), ('300504', '通信终端→鸿蒙网关'),
+                     ('300884', '楼宇对讲→鸿蒙社区方案'), ('688595', 'MCU→鸿蒙生态芯片'),
+                     ('002402', '智能控制器→鸿蒙家电')]),
     ((('融资保证金', '两融', '资本市场改革', '证监会', '国常会'),),
      '参股券商', [('600739', '参股广发证券'), ('000685', '参股广发证券'),
                  ('600064', '参股南京证券'), ('000828', '参股东莞证券')]),
     ((('存贷款', '存款利率', '降息', '净息差', '金融稳定'),),
-     '参股银行/保险', [('600177', '参股宁波银行'), ('000876', '参股民生银行')]),
+     '参股银行/保险', [('600177', '参股宁波银行'), ('000876', '参股民生银行'),
+                     ('600643', '信托→参股爱建证券/银行')]),
     ((('固态电池', '固态电解质', '电解质'),),
      '固态电解质', [('603663', '锆→固态电解质'), ('002167', '锆→固态电解质'),
                    ('603200', '水处理→固态电解质'), ('002882', '电缆→固态电池')]),
@@ -27795,29 +27801,19 @@ def _wk_chain_of(nw):
     return _out
 
 
+def _wk_limit_up(code, pct):
+    """涨停/准涨停不推：主板 9.7%、创业板 19.7% 以上一律不出。"""
+    _lim = 19.7 if str(code).startswith('30') else 9.7
+    return pct >= _lim
+
+
 def _wk_pick_low(cands):
-    """在一组载体里挑位置最低且当日没涨停的那只；失败返回 None。"""
+    """按载体贴合度取票（不再卡低位/回撤/20日涨幅）：库里排序即优先级，同分看量比。"""
     _best = None
     for _x in cands:
-        _sym = ('sh' if _x['code'].startswith('6') else 'sz') + _x['code']
-        try:
-            _kl = _klines_em(_sym, 65)
-        except Exception:
-            _kl = []
-        if len(_kl) < 30:
+        if _wk_limit_up(_x['code'], _x['pct']):
             continue
-        _cl = [_r[2] for _r in _kl if _r[2] > 0]
-        if len(_cl) < 30:
-            continue
-        _hi, _lo, _cur = max(_cl), min(_cl), _cl[-1]
-        if _hi <= _lo:
-            continue
-        _pos = (_cur - _lo) / (_hi - _lo)
-        _dd = (_hi - _cur) / _hi * 100
-        _p20 = (_cur / _cl[-21] - 1) * 100 if len(_cl) >= 21 else 0.0
-        if _pos > 0.60 or _dd < 8 or _p20 > 35:
-            continue
-        _score = (1 - _pos) * 40 + min(_dd, 45) * 0.8
+        _score = (1.0 if _x['vr'] >= 1.2 else 0) + (0.2 if _x['pct'] > 0 else 0)
         if _best is None or _score > _best['score']:
             _best = dict(_x, score=_score)
     return _best
@@ -27828,7 +27824,19 @@ _WK_NODE_FIX = {'600835': '机器人关节/减速器', '000837': '机器人关�
 
 
 def _wk_dark_news(nw):
-    """一条消息 → 最多 2 只「按环节贴合」的低位暗线；返回 [(环节, 票), ...]。"""
+    """一条消息 → 最多 3 只暗线；有大模型计划直接用计划，否则走环节关键词兜底。"""
+    _pl = nw.get('_wk_plan')
+    if _pl and _pl.get('stocks'):
+        _out = []
+        for _p in _pl['stocks']:
+            if _p['code'] in _WK_DARK_USED and len(_out) >= 1:
+                continue
+            _WK_DARK_USED.add(_p['code'])
+            _out.append((_pl.get('chain') or '贴合环节', _p))
+            if len(_out) >= 2:
+                break
+        if _out:
+            return _out
     _chains = _wk_chain_of(nw)
     _out = []
     _top = _chains[0][1] if _chains else 0
@@ -27852,7 +27860,7 @@ def _wk_dark_news(nw):
                 _cap = float(_x.get('f21'))
             except Exception:
                 continue
-            if not (30e8 <= _cap <= 800e8) or _pct > 8.5 or _pct < -4.5 or _turn < 1.0:
+            if _wk_limit_up(_c, _pct):
                 continue
             _cand.append({'code': _c, 'name': _n, 'price': _pr, 'pct': _pct, 'turn': _turn,
                           'vr': float(_x.get('f10') or 0), 'ind': str(_x.get('f100') or ''),
@@ -28141,6 +28149,117 @@ def _wk_body(nw, n=170):
     return _s
 
 
+
+# ===== 大模型：选条 + 判本质环节 + 定载体票（政策/产业优先） =====
+
+_WK_LLM_SYS = (
+ '你是A股消息面解析与暗线挖掘专家，做过20年电报消息拆解，熟悉产业链每个环节的卡位与上市公司真实主营。'
+ '任务：从候选快讯里挑出对A股有交易价值的消息（政策/产业/海外优先，公司级只补位），'
+ '并对每条判断它落在产业链的哪个具体环节（不是"半导体""机器人"这种板块标签，而是"先进封装载板""鸿蒙模组整机""激光雷达光学镜头"这种环节），'
+ '再给1到3只暗线票：主营和该环节看得见的部分无关，但公司有真实载体（产品线/参股/子公司/供货方向）切进这个环节，类似道恩股份(改性塑料)用TPV切入机器人皮肤。'
+ '硬约束：票必须是A股主板/创业板6位代码，不得是ST或退市；不得选当日已涨停或涨幅≥9.7%的；载体写"主营→载体"不超过12字；宁可只给1只也不要用同板块泛票凑数。'
+ '只输出JSON，不要解释、不要Markdown、不要问句。'
+)
+
+
+def _wk_chain_catalog(limit=9):
+    _cat = []
+    for _kws, _node, _lst in _WK_CHAIN:
+        _cat.append({'环节': _node,
+                     '载体票': ['%s %s' % (_c, _w) for _c, _w in _lst[:limit]]})
+    return _cat
+
+
+def _wk_json_obj(txt):
+    """从模型输出里抠出第一个合法 JSON 对象。"""
+    if not txt:
+        return None
+    _t = re.sub(r'```[a-zA-Z]*', '', str(txt)).replace('```', '').strip()
+    for _m in re.finditer(r'\{', _t):
+        for _end in range(len(_t), _m.start(), -1):
+            if _t[_end - 1] != '}':
+                continue
+            try:
+                _o = json.loads(_t[_m.start():_end])
+            except Exception:
+                continue
+            if isinstance(_o, dict):
+                return _o
+    return None
+
+
+def _wk_llm_plan(cands, want=20):
+    """喂候选快讯给大模型：返回 [{nw, chain, why, stocks}]；不可用返回 []。"""
+    if not cands:
+        return []
+    try:
+        _llm_reopen(share=0.55, cap=420.0, floor=90.0)
+    except Exception:
+        pass
+    _rows = []
+    for _i, _nw in enumerate(cands[:36], 1):
+        _rows.append({'i': _i,
+                      '标题': str(_nw.get('title') or '')[:70],
+                      '摘要': re.sub(r'\s+', ' ', str(_nw.get('summary') or ''))[:90]})
+    payload = {
+        '日期': _bj_now().strftime('%Y-%m-%d'),
+        '要选多少条': want,
+        '产业链环节表(优先从这些环节里选)': _wk_chain_catalog(),
+        '候选消息': _rows,
+        '输出格式': '{"items":[{"i":候选编号,"chain":"本质环节","why":"这条消息为什么落到该环节，一句话",'
+                    '"stocks":[{"code":"6位代码","carrier":"主营→载体"}]}]}',
+        '补充要求': '按重要性排序，最多20条；政策产业优先；每条至少1只票；环节必须对准这条消息的具体卡位，不许用大板块糊过去。',
+    }
+    try:
+        _txt = _modelscope_chat(payload, 'wk_plan', _WK_LLM_SYS)
+    except Exception as _e:  # noqa: BLE001
+        print('[wk-llm] 调用异常', type(_e).__name__)
+        _txt = None
+    _o = _wk_json_obj(_txt)
+    if not _o or not isinstance(_o.get('items'), list):
+        print('[wk-llm] 未拿到可用 JSON（key=%s）' % ('有' if MODELSCOPE_KEY else '缺'))
+        return []
+    _its = _o['items'][:want]
+    _codes = []
+    for _it in _its:
+        for _st in (_it.get('stocks') or []):
+            _c = str((_st or {}).get('code') or '').strip()
+            if re.match(r'^(60|00|30)\d{4}$', _c):
+                _codes.append(_c)
+    _rowsq = _wk_ulist(list(dict.fromkeys(_codes))) if _codes else []
+    _q = {str(_x.get('f12') or ''): _x for _x in _rowsq}
+    _out, _used = [], set()
+    for _it in _its:
+        try:
+            _nw = cands[int(_it.get('i')) - 1]
+        except Exception:
+            continue
+        _chain = re.sub(r'\s+', '', str(_it.get('chain') or ''))[:14] or '未定环节'
+        _why = re.sub(r'\s+', ' ', str(_it.get('why') or ''))[:60]
+        _stk = []
+        for _st in (_it.get('stocks') or []):
+            _c = str((_st or {}).get('code') or '').strip()
+            _x = _q.get(_c)
+            if not _x:
+                continue
+            _n = str(_x.get('f14') or '')
+            if 'ST' in _n or '退' in _n or _c in _used:
+                continue
+            try:
+                _pr, _pct = float(_x.get('f2')), float(_x.get('f3'))
+            except Exception:
+                continue
+            if _wk_limit_up(_c, _pct):
+                continue
+            _used.add(_c)
+            _stk.append({'code': _c, 'name': _n, 'price': _pr, 'pct': _pct,
+                         'ind': str(_x.get('f100') or ''),
+                         'why': re.sub(r'\s+', '', str((_st or {}).get('carrier') or ''))[:24]})
+        _out.append({'nw': _nw, 'chain': _chain, 'why': _why, 'stocks': _stk[:3]})
+    print('[wk-llm] 计划 %d 条，带票 %d 条' % (len(_out), sum(1 for _x in _out if _x['stocks'])))
+    return _out
+
+
 def build_holiday_news():
     """周末/休市日「重要消息面·汇总」：周六=当天；周日=周六+周日两天合并。一天一次，21:00 推。
     返回 (html, today) 或 (None, today)：新闻源全挂时返回 None（不推空壳）。
@@ -28167,7 +28286,22 @@ def build_holiday_news():
 
     _in = _holiday_pick(_in, 200)
     _in = _news_cluster_cap(_in, 2)
-    _items = _wk_pick(_in, 6 if not _sun else 8)
+    _pool = _wk_pick(_in, 34)
+    _plan = _wk_llm_plan(_pool, 20) if MODELSCOPE_KEY else []
+    _items = []
+    if _plan:
+        for _x in _plan:
+            _x['nw']['_wk_plan'] = {'chain': _x['chain'], 'why': _x['why'], 'stocks': _x['stocks']}
+            _items.append(_x['nw'])
+        if len(_items) < 20:
+            for _nw in _wk_pick(_in, 20):
+                if len(_items) >= 20:
+                    break
+                if any(_nw is _y for _y in _items):
+                    continue
+                _items.append(_nw)
+    else:
+        _items = _wk_pick(_in, 20)
 
     if not _items:
         print('[wk] 区间内无可用新闻')
@@ -28211,7 +28345,7 @@ def build_holiday_news():
               + _list)
 
     _detail = ('<div style="border-left:3px solid ' + TEAL + ';padding-left:9px;margin:16px 0 6px;">'
-               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 影响板块 / 低位暗线）</span></div>')
+               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 影响板块 / 暗线）</span></div>')
     for _i, _nw in enumerate(_items, 1):
         _col = _WK_CAT_COL.get(_wk_cat(_nw), '#9aa4b8')
         _body = _wk_body(_nw)
@@ -28227,13 +28361,13 @@ def build_holiday_news():
                     + (f'<div style="font-size:12px;color:{TEAL};line-height:1.6;margin-top:5px;">'
                        f'🧩 可能影响的概念板块：{_sec_txt}</div>')
                     + ((('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
-                          f'line-height:1.8;color:#e9d18a;">🕵 低位暗线（贴合环节）：') +
+                          f'line-height:1.8;color:#e9d18a;">🕵 暗线（贴合环节）：') +
                         '；'.join(
                             f'<span style="color:#9aa4b8;">〔{_nod}〕</span><b>{str(_p["name"]).replace(" ", "")}</b>{_p["code"]}'
                             f'（主营{_p["ind"] or "未分类"}·{_p.get("why") or "—"}·现价<span style="color:#e9d18a;">{_p.get("price") or 0:.2f}</span>·<span style="color:{"#f16063" if _p["pct"] >= 0 else "#4bd08b"};">{_p["pct"]:+.2f}%</span>）'
                             for _nod, _p in _dk) + '</div>') if _dk else
                        ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
-                        'line-height:1.7;color:#7d8699;">🕵 低位暗线：本条没识别出贴合环节的低位标的（不硬凑）</div>'))
+                        'line-height:1.7;color:#7d8699;">🕵 暗线：本条没识别出贴合环节的标的（不硬凑）</div>'))
                     + '</div>')
 
     _tail = ''
