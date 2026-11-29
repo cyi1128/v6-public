@@ -27802,8 +27802,8 @@ def _wk_chain_of(nw):
 
 
 def _wk_limit_up(code, pct):
-    """涨停/准涨停不推：主板 9.7%、创业板 19.7% 以上一律不出。"""
-    _lim = 19.7 if str(code).startswith('30') else 9.7
+    """追高不推：主板 9.5% 以上、创业板 12% 以上（接近涨停/当日大涨）一律不出。"""
+    _lim = 12.0 if str(code).startswith('30') else 9.5
     return pct >= _lim
 
 
@@ -27823,206 +27823,6 @@ _WK_NODE_FIX = {'600835': '机器人关节/减速器', '000837': '机器人关�
                 '003021': '机器人灵巧手', '002838': '机器人皮肤/触觉'}
 
 
-def _wk_dark_news(nw):
-    """一条消息 → 最多 3 只暗线；有大模型计划直接用计划，否则走环节关键词兜底。"""
-    _pl = nw.get('_wk_plan')
-    if _pl and _pl.get('stocks'):
-        _out = []
-        for _p in _pl['stocks']:
-            if _p['code'] in _WK_DARK_USED and len(_out) >= 1:
-                continue
-            _WK_DARK_USED.add(_p['code'])
-            _out.append((_pl.get('chain') or '贴合环节', _p))
-            if len(_out) >= 2:
-                break
-        if _out:
-            return _out
-    _chains = _wk_chain_of(nw)
-    _out = []
-    _top = _chains[0][1] if _chains else 0
-    for _node, _sc, _lst in _chains[:1]:
-        if len(_out) >= 2:
-            break
-        if _sc < 2 or _sc < _top:
-            continue   # 只取与消息本质并列最贴的环节，弱一档的不凑
-        _rows = _wk_ulist([_c for _c, _w in _lst])
-        _why = {_c: _w for _c, _w in _lst}
-        _cand = []
-        for _x in _rows:
-            _c = str(_x.get('f12') or '')
-            _n = str(_x.get('f14') or '')
-            if not _c.startswith(('60', '00', '30')) or 'ST' in _n or '退' in _n:
-                continue
-            try:
-                _pr = float(_x.get('f2'))
-                _pct = float(_x.get('f3'))
-                _turn = float(_x.get('f8'))
-                _cap = float(_x.get('f21'))
-            except Exception:
-                continue
-            if _wk_limit_up(_c, _pct):
-                continue
-            _cand.append({'code': _c, 'name': _n, 'price': _pr, 'pct': _pct, 'turn': _turn,
-                          'vr': float(_x.get('f10') or 0), 'ind': str(_x.get('f100') or ''),
-                          'why': _why.get(_c, '')})
-        if not _cand:
-            continue
-        for _x in _cand:
-            _x['code'] = _x['code']
-        _p = _wk_pick_low([_x for _x in _cand if _x['code'] not in _WK_DARK_USED])
-        if _p:
-            _WK_DARK_USED.add(_p['code'])
-            _out.append((_WK_NODE_FIX.get(_p['code'], _node), _p))
-    return _out
-
-
-_WK_DARKS = {
-    '证券': [('600739', '参股广发证券'), ('000623', '参股广发证券'), ('000685', '参股广发证券'),
-             ('600064', '参股南京证券'), ('000828', '参股东莞证券')],
-    '多元金融': [('600739', '参股广发证券'), ('000685', '参股广发证券'), ('600064', '参股南京证券')],
-    '银行': [('600177', '参股宁波银行'), ('000876', '参股民生银行')],
-    '保险': [('600177', '参股宁波银行'), ('000876', '参股民生银行')],
-    '房地产': [('002271', '防水材料供城市更新'), ('300737', '防水卷材供旧改'), ('002372', '管材供管网改造')],
-    '建材': [('002271', '防水材料供城市更新'), ('300737', '防水卷材供旧改'), ('002372', '管材供管网改造')],
-    '半导体': [('600141', '电子级磷酸/电子专用材料'), ('002407', '电子级氢氟酸'), ('600160', '电子特气'),
-               ('603379', '电子级氢氟酸'), ('601678', '电子级氢氟酸')],
-    '国产替代': [('600141', '电子级磷酸/电子专用材料'), ('002407', '电子级氢氟酸'), ('600160', '电子特气')],
-    '算力': [('002272', '润滑液压→液冷'), ('300499', '水冷→液冷'), ('301128', '治具→液冷板'),
-             ('300602', '屏蔽材料→散热'), ('300684', '导热材料→散热')],
-    'CPO': [('300570', '光纤连接器→光引擎'), ('002130', '线缆→高速铜连接'), ('300563', '射频电缆→高速铜缆')],
-    '液冷': [('002272', '润滑液压→液冷'), ('300499', '水冷→液冷'), ('301128', '治具→液冷板')],
-    '软件': [('600839', '家电→鸿蒙智能终端')],
-    '鸿蒙概念': [('600839', '家电→鸿蒙智能终端')],
-    '机器人': [('002838', 'TPV弹性体→机器人皮肤'), ('601608', '特种机器人'), ('603638', '精密齿轮/谐波减速器'),
-               ('603667', '轴承→丝杠'), ('601100', '液压→电动缸丝杠'), ('003021', '微型传动→灵巧手'),
-               ('300660', '微电机→关节电机'), ('603728', '空心杯电机→关节'), ('600835', '电梯→纳博减速器合资'),
-               ('000837', '机床→RV减速器')],
-    '减速器': [('603638', '精密齿轮/谐波减速器'), ('600835', '电梯→纳博减速器合资'), ('000837', '机床→RV减速器'),
-               ('603667', '轴承→丝杠')],
-    '低空经济': [('002708', '轴承→飞行汽车'), ('300719', '航空维修→eVTOL')],
-    '无人机': [('002708', '轴承→飞行汽车'), ('300719', '航空维修→eVTOL')],
-    '军工': [('600399', '特钢→高温合金'), ('603308', '铸件→航发'), ('002383', '卫星导航')],
-    '卫星': [('002383', '卫星导航'), ('300342', '家电配件→星敏感器'), ('600501', '装备→火箭配套'),
-             ('603131', '焊接→火箭结构件')],
-    '商业航天': [('300342', '家电配件→星敏感器'), ('600501', '装备→火箭配套'), ('603131', '焊接→火箭结构件')],
-    '稀土': [('600010', '钢铁→稀土精矿'), ('600549', '钨→磁材')],
-    '小金属': [('600549', '钨→磁材'), ('600531', '铅锌→副产金银锑')],
-    '光伏': [('002150', '工具箱→逆变器'), ('002169', '电气→储能变流')],
-    '储能': [('002169', '电气→储能变流'), ('002150', '工具箱→逆变器')],
-    '锂电': [('603663', '锆→固态电解质'), ('002167', '锆→固态电解质'), ('603200', '水处理→固态电解质')],
-    '固态电池': [('603663', '锆→固态电解质'), ('002167', '锆→固态电解质'), ('603200', '水处理→固态电解质'),
-                 ('002882', '电缆→固态电池')],
-    '智能驾驶': [('603297', '显微镜→车载镜头'), ('688195', '光学元件→激光雷达'), ('688127', '棱镜→激光雷达')],
-    '激光雷达': [('603297', '显微镜→车载镜头')],
-    '新能源车': [('002050', '制冷部件→热管理/执行器'), ('002126', '热管理'), ('603596', '制动→线控底盘')],
-    '汽车零部件': [('002050', '制冷部件→热管理/执行器'), ('002126', '热管理'), ('603596', '制动→线控底盘')],
-    '创新药': [('300255', '肝素→GLP-1'), ('300199', '多肽→GLP-1')],
-    '医药': [('300255', '肝素→GLP-1'), ('300199', '多肽→GLP-1'), ('688076', '多肽CDMO')],
-    '航运': [('603209', '化学品航运'), ('001205', '化学品航运')],
-    '港口': [('603209', '化学品航运'), ('001205', '化学品航运')],
-    '石油': [('002828', '钻井服务'), ('002554', '油气装备')],
-    '天然气': [('002828', '钻井服务'), ('002554', '油气装备')],
-    '黄金': [('600531', '铅锌→副产金银'), ('600961', '铅锌→副产金银')],
-    '有色': [('600531', '铅锌→副产金银锑'), ('600961', '铅锌→副产金银')],
-    '农业': [('601952', '土地种植→粮价'), ('600354', '制种→粮价')],
-    '种业': [('600354', '制种→粮价'), ('601952', '土地种植→粮价')],
-    '电力': [('002438', '阀门→核电'), ('603308', '铸件→核电')],
-    '核电': [('002438', '阀门→核电'), ('603308', '铸件→核电')],
-    '数据要素': [('300226', '钢铁资讯→数据服务')],
-    '数字经济': [('300226', '钢铁资讯→数据服务')],
-    '跨境电商': [('300729', '家居→海外仓')],
-    '出口链': [('300729', '家居→海外仓')],
-}
-
-
-_WK_SCOPE_CACHE = {}   # 代码 → 经营范围原文（东财 F10 BASIC_ORGINFO）
-
-# 金融类暗线只认“有实质持股”的知名案例（参股券商/银行板块里挂名成员太多，不可靠）
-_WK_HOLD = {
-    '600739': ('证券', '参股广发证券'),
-    '000623': ('证券', '参股广发证券'),
-    '000685': ('证券', '参股广发证券'),
-    '600064': ('证券', '参股南京证券'),
-    '000828': ('证券', '参股东莞证券'),
-    '600177': ('证券', '参股中信证券/宁波银行'),
-    '600249': ('证券', '参股中信证券'),
-    '000876': ('银行', '参股民生银行'),
-    '600177 ': ('银行', '参股宁波银行'),
-    '600177': ('银行', '参股宁波银行'),
-}
-
-# 主题词 → 经营范围里的「暗线证据词」（公司自己公告的经营范围原文命中才算，绝不靠猜）
-_WK_EVID = {
-    '机器人': ('机器人', '减速器', '谐波', 'RV减速', '丝杠', '伺服', '关节模组', '灵巧手'),
-    '减速器': ('减速器', '谐波', 'RV减速', '齿轮'),
-    '激光雷达': ('激光雷达', '激光测距', '光学镜头', '光学元件', 'VCSEL', '光电'),
-    '算力': ('数据中心', '算力', '服务器', '液冷', '光模块', 'IDC', '机房'),
-    'CPO': ('光模块', '光通信', '光器件', '光引擎', '光纤连接'),
-    '液冷': ('液冷', '数据中心', '散热', '冷却', '机房'),
-    '半导体': ('半导体', '集成电路', '晶圆', '电子专用材料', '电子级', '封装', '芯片', '光刻'),
-    '国产替代': ('半导体', '集成电路', '电子专用材料', '电子级'),
-    '鸿蒙概念': ('鸿蒙', 'HarmonyOS', '操作系统'),
-    '软件': ('软件开发', '信息技术服务', '软件', '系统集成'),
-    'AI 应用': ('大模型', '机器学习', '智能算法', '人工智能'),
-    '大模型': ('大模型', '机器学习', '预训练'),
-    '卫星': ('卫星', '航天', '遥感', '导航', '星载'),
-    '商业航天': ('航天', '卫星', '火箭', '发射'),
-    '数据要素': ('数据服务', '数据处理', '大数据', '数据要素', '数据交易'),
-    '跨境电商': ('跨境', '电子商务', '进出口', '海外仓'),
-    '稀土': ('稀土', '永磁', '磁材', '钕铁硼'),
-    '小金属': ('钨', '钼', '锑', '铟', '锗', '小金属', '稀有金属'),
-    '低空': ('无人机', '通用航空', '低空', 'eVTOL', '飞行'),
-    '军工': ('军工', '航空', '航天', '武器装备', '高温合金', '军品'),
-    '电力': ('发电', '电力', '电网', '输配电', '电站'),
-    '核电': ('核', '核电', '核岛', '核级'),
-    '光伏': ('光伏', '太阳能', '电池组件', '逆变器', '硅片'),
-    '储能': ('储能', '电池', '储能系统', 'PCS'),
-    '锂电': ('锂电', '锂电池', '正极', '负极', '电解液', '隔膜', '铜箔'),
-    '固态': ('固态电池', '固态电解质', '电解质', '锂电'),
-    '新能源车': ('新能源汽车', '整车', '汽车零部件', '电驱动', '动力电池'),
-    '智能驾驶': ('智能驾驶', '自动驾驶', 'ADAS', '域控制器', '车载', '车联网'),
-    '创新药': ('创新药', '生物药', '抗体', '多肽', '药物研发', '原料药'),
-    '房地产': ('房地产开发', '城市更新', '建筑施工', '物业管理', '保障房'),
-    '消费': ('食品生产', '食品销售', '连锁商业', '商超'),
-    '白酒': ('白酒', '酒类', '酿酒'),
-    '黄金': ('黄金', '贵金属', '金银', '金矿'),
-    '有色': ('有色金属', '铜', '铝', '锌', '冶炼', '精矿'),
-    '航运': ('航运', '船舶', '港口', '集装箱', '散货'),
-    '港口': ('港口', '码头', '装卸', '港区'),
-    '石油': ('石油', '油气', '炼化', '油田'),
-    '天然气': ('天然气', '燃气', 'LNG', '液化气'),
-    '种业': ('种子', '种业', '育种', '种苗'),
-    '农业': ('种植', '养殖', '农业', '饲料'),
-}
-
-
-# 邻近板块：主题的直接成分多半是“明线”，上游材料/器件板块才是资金挖暗线的地方
-_WK_ADJ = {
-    '半导体': ('电子化学品', '光刻胶', '半导体材料', '电子元件'),
-    '国产替代': ('电子化学品', '半导体材料'),
-    '算力': ('液冷概念', '数据中心', '光通信模块', '电子元件'),
-    'CPO': ('光通信模块', '电子元件'),
-    '液冷': ('数据中心', '电子元件'),
-    '机器人': ('机床', '工业母机', '精密减速器'),
-    '减速器': ('机床', '工业母机'),
-    '激光雷达': ('光学元件', '光学光电子', '电子元件'),
-    '鸿蒙概念': ('消费电子', '智能穿戴', '国产软件'),
-    '卫星': ('军工电子', '钛合金', '电子元件'),
-    '商业航天': ('军工电子', '钛合金'),
-    '固态': ('锂电', '电子化学品'),
-    '储能': ('锂电', '电子元件'),
-    '光伏': ('电子化学品', '电子元件'),
-    '智能驾驶': ('汽车电子', '电子元件'),
-    '低空': ('军工电子', '钛合金', '碳纤维'),
-    '军工': ('钛合金', '高温合金', '军工电子'),
-    '核电': ('高温合金', '钛合金'),
-    '数据要素': ('国产软件', '信创'),
-}
-
-_WK_WEAK_EVID = {'人工智能', '半导体', '集成电路', '芯片', '封装', '汽车零部件', '电池', '储能',
-                 '电力', '发电', '施工', '软件', '信息技术服务'}
-
-
 def _wk_ulist(codes):
     """批量行情（白名单个股用）：返回东财 clist 同结构。"""
     _ids = ','.join(('1.' if str(_c).startswith('6') else '0.') + str(_c) for _c in codes)
@@ -28037,103 +27837,113 @@ def _wk_ulist(codes):
     return []
 
 
-def _wk_scope(code):
-    """东财 F10 经营范围原文（缓存）。取不到返回 ''，取不到就当没有证据，绝不猜。"""
-    _c = str(code)
-    if _c in _WK_SCOPE_CACHE:
-        return _WK_SCOPE_CACHE[_c]
-    _sec = _c + ('.SH' if _c.startswith('6') else '.SZ')
-    _url = ('https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_F10_BASIC_ORGINFO'
-            '&columns=SECUCODE,SECURITY_NAME_ABBR,BUSINESS_SCOPE&filter=(SECUCODE%3D%22' + _sec + '%22)')
-    _sc = ''
+_WK_NAME_MAP = None
+_WK_NAME_STOP = {'机器人', '人工智能', '大数据', '云计算', '软件', '芯片', '半导体', '新能源', '光伏', '储能'}
+
+
+def _wk_names():
+    """全A股简称→代码表（东财 clist，缓存到 data/wk_names.json，当天有效）。"""
+    global _WK_NAME_MAP
+    if _WK_NAME_MAP is not None:
+        return _WK_NAME_MAP
+    _fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'wk_names.json')
+    _today = _bj_now().strftime('%Y-%m-%d')
     try:
-        _txt, _ok = _getm(_url, 'wk_scope')
-        if _ok and _txt:
-            _rows = ((json.loads(_txt).get('result') or {}).get('data') or [])
-            if _rows:
-                _sc = str(_rows[0].get('BUSINESS_SCOPE') or '')
+        if os.path.exists(_fp):
+            _o = json.loads(io.open(_fp, encoding='utf-8').read())
+            if _o.get('date') == _today and _o.get('map'):
+                _WK_NAME_MAP = _o['map']
+                return _WK_NAME_MAP
     except Exception:
-        _sc = ''
-    _WK_SCOPE_CACHE[_c] = _sc
-    return _sc
-
-
-def _wk_dark_one(tok):
-    """题材词 → 1 只「低位 + 有业务载体」的暗线票（载体库口径）；无载体返回 None。"""
-    _lst = _WK_DARKS.get(tok)
-    if not _lst:
-        return None
-    _rows = _wk_ulist([_c for _c, _w in _lst])
-    _why = {_c: _w for _c, _w in _lst}
-    _cand = []
-    for _x in _rows:
-        _c = str(_x.get('f12') or '')
-        _n = str(_x.get('f14') or '')
-        if not _c.startswith(('60', '00', '30')) or 'ST' in _n or '退' in _n:
-            continue
+        pass
+    _m = {}
+    for _pn in range(1, 61):
+        _u = ('https://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
+              '&fid=f12&fs=m:0+t:6,m:0+t:80,m:1+t:2&fields=f12,f14' % _pn)
         try:
-            _pr = float(_x.get('f2'))
-            _pct = float(_x.get('f3'))
-            _turn = float(_x.get('f8'))
-            _vr = float(_x.get('f10'))
-            _cap = float(_x.get('f21'))
+            _txt, _ok = _getm(_u, 'wk_names')
+            _rows = ((json.loads(_txt).get('data') or {}).get('diff') or []) if (_ok and _txt) else []
         except Exception:
-            continue
-        if not (30e8 <= _cap <= 800e8) or _pct > 8.5 or _pct < -4.5 or _turn < 1.0:
-            continue
-        _cand.append({'code': _c, 'name': _n, 'price': _pr, 'pct': _pct, 'turn': _turn, 'vr': _vr,
-                      'ind': str(_x.get('f100') or ''), 'why': _why.get(_c, '')})
-    if not _cand:
-        return None
-    _best = None
-    for _x in _cand:
-        if _x['code'] in _WK_DARK_USED:
-            continue
-        _sym = ('sh' if _x['code'].startswith('6') else 'sz') + _x['code']
+            _rows = []
+        if not _rows:
+            break
+        for _x in _rows:
+            _n, _c = str(_x.get('f14') or ''), str(_x.get('f12') or '')
+            if _n and _c.startswith(('60', '00', '30')) and 'ST' not in _n and '退' not in _n:
+                _m[_n] = _c
+    print('[wk] 名称表 %d 只' % len(_m))
+    if _m:
         try:
-            _kl = _klines_em(_sym, 65)
+            io.open(_fp, 'w', encoding='utf-8').write(json.dumps({'date': _today, 'map': _m}, ensure_ascii=False))
         except Exception:
-            _kl = []
-        if len(_kl) < 30:
-            continue
-        _cl = [_r[2] for _r in _kl if _r[2] > 0]
-        if len(_cl) < 30:
-            continue
-        _hi, _lo, _cur = max(_cl), min(_cl), _cl[-1]
-        if _hi <= _lo:
-            continue
-        _pos = (_cur - _lo) / (_hi - _lo)
-        _dd = (_hi - _cur) / _hi * 100
-        _p20 = (_cur / _cl[-21] - 1) * 100 if len(_cl) >= 21 else 0.0
-        if _pos > 0.60 or _dd < 8 or _p20 > 35:
-            continue
-        _score = (1 - _pos) * 40 + min(_dd, 45) * 0.8 + (0.4 if _x['vr'] >= 1.2 else 0)
-        if tok == '机器人' and _x['code'] == '002838':
-            _score += 6   # 机器人皮肤最典型载体（道恩 TPV），同条件下优先
-        if _best is None or _score > _best['score']:
-            _best = dict(_x, pos=_pos, dd=_dd, p20=_p20, score=_score)
-    return _best
+            pass
+    _WK_NAME_MAP = _m
+    return _m
 
 
-def _wk_dark(secs):
-    """一条消息 → 最多 2 只低位暗线（按影响板块逐个找，失败的板块跳过）。"""
+def _wk_sentence(title, body, name):
+    """取原文里“点名该股”的那一句，没有就返回标题（同样点名）。"""
+    for _src in (body, title):
+        for _sm in re.split(r'[。；！？\n]', str(_src or '')):
+            _sm = _sm.strip()
+            if name in _sm and len(_sm) >= 8:
+                return _sm[:90]
+    return str(title or '')[:90] if name in str(title or '') else ''
+
+
+_WK_NEG = ('终止', '亏损', '下滑', '立案', '处罚', '减持', '解约', '取消', '暂停', '召回',
+           '下调', '退市', '被查', '诉讼', '质押', '逾期', '违约', '暴雷', '减值')
+
+
+def _wk_dark_news(nw):
+    """新闻→标的，只认原文点名（直接因果、最多一层），写不出因果句就不输出。
+    返回 [(“原文点名”, 票)]，票里带 causal 因果句与 evid 证据句。"""
+    _m = _wk_names()
+    if not _m:
+        return []
+    _t = str(nw.get('title') or '')
+    _b = str(nw.get('summary') or '')
+    _txt = _t + '｜' + _b
+    _hits = [(_n, _c) for _n, _c in _m.items() if len(_n) >= 3 and _n not in _WK_NAME_STOP and _n in _txt]
+    _hits.sort(key=lambda x: (-len(x[0]), x[1]))
+    _pick = []
+    for _n, _c in _hits:
+        if any(_n in _p[0] for _p in _pick):
+            continue
+        _pick.append((_n, _c))
+        if len(_pick) >= 4:
+            break
+    if not _pick:
+        return []
+    _rows = _wk_ulist([_c for _n, _c in _pick])
+    _q = {str(_x.get('f12') or ''): _x for _x in _rows}
     _out = []
-    _seen_bk = set()
-    for _s in (secs or [])[:2]:
-        for _tok in [t.strip() for t in str(_s).split('、') if t.strip()][:2]:
-            if len(_out) >= 2:
-                break
-            _bn, _bc = _wk_bk_for(_tok)
-            if not _bc or _bc in _seen_bk:
-                continue
-            _seen_bk.add(_bc)
-            try:
-                _p = _wk_dark_one(_tok)
-            except Exception:
-                _p = None
-            if _p and _p['code'] not in _WK_DARK_USED:
-                _WK_DARK_USED.add(_p['code'])
-                _out.append(_p)
+    for _n, _c in _pick:
+        _x = _q.get(_c)
+        if not _x:
+            continue
+        if _c in _WK_DARK_USED:
+            continue
+        _nm = str(_x.get('f14') or '')
+        if 'ST' in _nm or '退' in _nm:
+            continue
+        try:
+            _pr, _pct = float(_x.get('f2')), float(_x.get('f3'))
+        except Exception:
+            continue
+        if _wk_limit_up(_c, _pct):
+            continue
+        _ev = _wk_sentence(_t, _b, _n)
+        if not _ev or any(_k in _ev for _k in _WK_NEG):
+            continue
+        _ind = str(_x.get('f100') or '') or '主营'
+        _causal = ('因为「%s」，所以%s（%s）直接受益，证据是本条新闻原文点名%s（引号内即原文）'
+                   % (_ev, _n, _ind, _n))
+        _WK_DARK_USED.add(_c)
+        _out.append(('原文点名', {'code': _c, 'name': _n, 'price': _pr, 'pct': _pct,
+                                 'ind': _ind, 'why': '', 'causal': _causal, 'evid': _ev}))
+        if len(_out) >= 2:
+            break
     return _out
 
 
@@ -28345,7 +28155,7 @@ def build_holiday_news():
               + _list)
 
     _detail = ('<div style="border-left:3px solid ' + TEAL + ';padding-left:9px;margin:16px 0 6px;">'
-               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 影响板块 / 暗线）</span></div>')
+               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 影响板块 / 原文点名标的）</span></div>')
     for _i, _nw in enumerate(_items, 1):
         _col = _WK_CAT_COL.get(_wk_cat(_nw), '#9aa4b8')
         _body = _wk_body(_nw)
@@ -28361,13 +28171,13 @@ def build_holiday_news():
                     + (f'<div style="font-size:12px;color:{TEAL};line-height:1.6;margin-top:5px;">'
                        f'🧩 可能影响的概念板块：{_sec_txt}</div>')
                     + ((('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
-                          f'line-height:1.8;color:#e9d18a;">🕵 暗线（贴合环节）：') +
+                          f'line-height:1.8;color:#e9d18a;">🕵 直接受益（原文点名）：') +
                         '；'.join(
                             f'<span style="color:#9aa4b8;">〔{_nod}〕</span><b>{str(_p["name"]).replace(" ", "")}</b>{_p["code"]}'
                             f'（主营{_p["ind"] or "未分类"}·{_p.get("why") or "—"}·现价<span style="color:#e9d18a;">{_p.get("price") or 0:.2f}</span>·<span style="color:{"#f16063" if _p["pct"] >= 0 else "#4bd08b"};">{_p["pct"]:+.2f}%</span>）'
-                            for _nod, _p in _dk) + '</div>') if _dk else
+                            for _nod, _p in _dk) + ''.join('<div style="margin-top:2px;color:#9aa4b8;">%s</div>' % _p.get('causal') for _nod, _p in _dk) + '</div>') if _dk else
                        ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
-                        'line-height:1.7;color:#7d8699;">🕵 暗线：本条没识别出贴合环节的标的（不硬凑）</div>'))
+                        'line-height:1.7;color:#7d8699;">🕵 本条新闻没有点名A股公司，按铁律不输出标的</div>'))
                     + '</div>')
 
     _tail = ''
