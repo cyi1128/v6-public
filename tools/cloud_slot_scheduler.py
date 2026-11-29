@@ -994,30 +994,37 @@ def main() -> int:
     # 改法：一次 run 守到当天最后一个休市窗口之后（最长 300 分钟，与工作日滚动段一致），
     # 每到偶数小时窗口就出一次卡；run 活得够久 → 接力恢复正常 → 全天不再赌 cron。
     if bj.weekday() >= 5:
-        win = bj.hour // 2 * 2
-        seg = f'weekend-{win:02d}'
-        end = min(bj + datetime.timedelta(minutes=300),
-                  bj.replace(hour=23, minute=55, second=0, microsecond=0))
+        # 2026-11-29 用户指令：休市日不再每 2 小时推，改成 21:00 一天一次
+        #   周六 21:00 = 当天全部消息面；周日 21:00 = 周六+周日两天合并成一张。
+        day_key = bj.strftime('%Y-%m-%d')
+        seg = f'weekend-{day_key}-2100'
+        target = bj.replace(hour=21, minute=0, second=0, microsecond=0)
+        if bj >= target:
+            if bj.hour >= 23:
+                log('已过 23:00，本日休市汇总不再补推')
+                return finish('weekend-end')
+            end = bj + datetime.timedelta(minutes=20)
+        else:
+            # 守到 21:00，最长 5 小时（与工作日滚动段一致）；更早启动的棒守不到就退出，由接力接着守
+            end = min(target, bj + datetime.timedelta(minutes=300))
+            if end < target:
+                log(f'距 21:00 尚有 {int((target - bj).total_seconds() // 60)} 分钟，本棒守不满 5 小时，'
+                    '交给下一棒继续守')
+                return finish('weekend-end')
         if not acquire_segment(bj, seg, end):
             log(f'周末 {seg} 段已有存活调度器，本 run 让位退出')
             return finish('weekend-busy')
-        log(f'休市滚动守候至 {end:%H:%M}，每到 2 小时窗口出一次卡')
-        executed: set = set()
-        day_key = bj.strftime('%Y-%m-%d')
+        log(f'休市日单档：守到 {end:%H:%M}，21:00 出「周末重要消息面·汇总」一次')
         last_chk = bj_now()
         last_hb = bj_now()
+        fired = False
         while True:
             now = bj_now()
-            if now >= end:
+            if now >= target and not fired:
+                run_slot('watch')   # 休市日闸门 → holiday_slot（按日期去重，21:00 前不推）
+                fired = True
+            if fired or now >= end:
                 break
-            curwin = now.hour // 2 * 2
-            # 周日因子体检已撤（2026-11-29）：统计职能改由每交易日 17:00 的竞价账本 atrack 承担，
-            # 周日只出本窗休市新闻（去重都在主程序内）
-            if f'watch|{day_key}|{curwin:02d}' not in executed:
-                run_slot('watch')   # 休市日闸门会把任意槽位改走 holiday_slot（2 小时窗去重）
-                executed.add(f'watch|{day_key}|{curwin:02d}')
-            now = bj_now()
-            # 每 4 分钟复查段标记：段被别的 run 接管就让位，绝不并发双推
             if (now - last_chk).total_seconds() >= 240:
                 last_chk = now
                 try:
@@ -1028,19 +1035,15 @@ def main() -> int:
                         log(f'段标记已切到 {_seg_now}，本 run 让位退出')
                         return finish('preempted')
                     if not _seg_now:
-                        log('远端段标记为空（自己的写回丢了，不是被接管），重新宣示本段权后继续')
                         _resign_segment(seg, end)
                 except Exception as _e:  # noqa: BLE001
                     log(f'段标记复查异常（不影响继续）：{_e}')
-                # 守候期空转心跳：证明自己活着，避免被 SEG_HB_STALE 判死
                 if (bj_now() - last_hb).total_seconds() >= HEARTBEAT_GAP:
                     last_hb = bj_now()
                     heartbeat()
-            if bj_now() >= end:
-                break
             time.sleep(15)
         release_segment()
-        log(f'休市滚动守候结束（{bj_now():%H:%M}），退出')
+        log(f'休市日单档完成（{bj_now():%H:%M}），退出')
         return finish('weekend-end')
 
     # ---- 工作日：滚动占段 ----

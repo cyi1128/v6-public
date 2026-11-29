@@ -27258,139 +27258,436 @@ def _deep_news_html(pack, head='下周验证', show_cards=True, stamp=''):
             + _blocks)
 
 
-def build_holiday_news():
-    """休市日新闻汇总：仅当天实际获取到的新闻 → 标题/来源/时间/摘要/板块题材个股/暗线方向/大白话。
-    （已取消利好、利空、操作三行，改为直接说明这条新闻的暗线方向 —— 2026-11-07 用户指令）
+# ============ 周末/休市日「重要消息面·汇总」（2026-11-29 改版） ============
+# 用户口径：周六 21:00 推当天全部消息面；周日 21:00 把周六+周日两天并成一张；不再每 2 小时推。
+# 版型按用户样张：标题 →「周末"重要"消息面速览」编号清单 → 逐条（正文/发出时间/来源/可能影响的概念板块）。
+# 只做新闻整理与板块归类，不点个股、不给买卖价（个股推荐不在本卡职责内）。
 
-    返回 (html, today) 或 (None, today)：
-      - 新闻源异常（网络/解析抛错）→ None，调用方不推送（记录失败原因）；
-      - 源正常但当天无有效新闻 → 推送明确标注"今日未获取到有效新闻"的汇总（不伪造内容）。
-    不调用 DeepSeek，不生成任何行情/涨跌幅/交易建议。
+_WK_CAT_COL = {'政策': GOLD, '产业': TEAL, '海外': '#7fb3ff', '公司': '#9aa4b8'}
+
+_WK_POLICY_KW = ('国常会', '国务院', '证监会', '央行', '人民银行', '发改委', '工信部', '财政部',
+                 '商务部', '沪深北交易所', '上交所', '深交所', '北交所', '国资委',
+                 '金融监管总局', '降准', '降息', '融资保证金',
+                 '融资融券', '印花税', '专项债', '十五五', '政治局会议', '中央经济工作会议',
+                 '政府工作报告', '监管新规', '新规')
+_WK_POLICY_SOFT = ('政策', '规划', '意见', '条例', '通知', '监管', '补贴', '税收', '反垄断', '数据局', '能源局')
+_WK_VIEW_KW = ('为何', '如何', '解读', '透视', '观察', '评论', '盘点', '背后', '难见', '真相',
+               '深度', '调研', '本周', '记者获悉', '媒体人')
+# 海外硬判定：这些词出现在标题里就不当国内政策算
+_WK_ABROAD_HARD = ('美联储', '欧洲央行', '日本央行', '英国央行', '白宫', '美债', '美股', '纳指', '道指',
+                   '标普', 'OPEC', '英伟达', '特斯拉', '苹果公司', '微软', 'OpenAI', '韩国', '日本政府',
+                   '欧盟', '德国', '法国', '英国', '印度', '阿根廷', '俄乌', '伊朗', '以色列', '红海',
+                   '美国媒体', '美国', '特朗普', '鲍威尔', '得州', '德州', '加州', '纽约',
+                   '华盛顿', '硅谷', '谷歌', 'Meta', '亚马逊', '台积电', '三星', '比利时', '荷兰')
+_WK_CO_NOISE = ('公告称', '收到', '立案', '中标', '回购', '减持', '增持', '股东', '拟', '停牌', '复牌',
+                '业绩', '年报', '季报', '解禁', '质押', '诉讼', '仲裁')
+# 事件级去重：同一件事被不同标题反复写，只留分最高的那条
+_WK_TOPIC_KW = ('国常会', '资本市场', '存贷款利率', '融资保证金', '融资融券', '互换便利', '印花税', '专项债',
+                '十五五', '政治局会议', '中央经济工作会议', '鸿蒙', '机器人', '人形', '激光雷达', '氢能',
+                '算力', '数据中心', '大模型', '固态电池', '锂电', '稀土', '低空', '光伏', '储能', '核电',
+                '半导体', '芯片', '创新药', '航运', '集运', '关税', '美联储', '原油', '黄金', '卫星',
+                '商业航天', '跨境电商', '数据要素', '游戏', '白酒', '房地产', '消费')
+_WK_TECH_KW = ('数据中心', '算力', '在轨', '卫星', '发射', '人形', '具身', '芯片', '半导体',
+               '大模型', 'AI', '量产', '投产', '首飞', '试验平台', '机器人')
+_WK_STRONG_EVENT = ('国常会', '融资保证金', '存贷款利率', '美联储', '关税', '十五五',
+                    '政治局会议', '中央经济工作会议', '印花税', '互换便利')
+
+
+def _wk_event_set(title):
+    return set(k for k in _WK_TOPIC_KW if k in str(title or ''))
+
+
+def _wk_same_event(t1, t2):
+    s1, s2 = _wk_event_set(t1), _wk_event_set(t2)
+    inter = s1 & s2
+    if len(inter) >= 2:
+        return True
+    if len(inter) >= 1 and any(k in _WK_STRONG_EVENT for k in inter):
+        return True
+    return False
+
+_WK_INDUSTRY_KW = ('发布', '量产', '投产', '开工', '中标', '订单', '技术', '大会', '新品', '上线', '扩产',
+                   '签署', '合作', '突破', '试飞', '首飞', '交付', '装机', '开工', '揭牌', '开幕')
+
+_WK_ABROAD_KW = ('美联储', '白宫', '美国', '欧洲', '欧盟', '日本', '英国', '德国', '英伟达', '特斯拉',
+                 '苹果', '微软', 'OpenAI', 'OPEC', '纳指', '道指', '标普', '美元', '美债', '关税',
+                 '俄乌', '以色列', '伊朗', '红海', '韩国', '印度', '东南亚', '阿根廷')
+
+_WK_SEC_RULES = [
+    (('证监会', '资本市场', '融资保证金', '融资融券', '注册制', '沪深北交易所', '券商', '退市', 'IPO'), '证券、多元金融'),
+    (('降准', '降息', 'LPR', '存款', '银行', '货币政策'), '银行、保险'),
+    (('楼市', '地产', '保障房', '房贷', '商品房', '房企'), '房地产、建材'),
+    (('消费券', '以旧换新', '免税', '促消费', '零售', '家电'), '消费、零售、家电'),
+    (('白酒', '食品', '乳业', '调味品'), '白酒、食品'),
+    (('芯片', '晶圆', '光刻', '存储', '封测', '半导体', 'EDA'), '半导体、国产替代'),
+    (('算力', '数据中心', '服务器', '光模块', '液冷', 'CPO', '智算'), '算力、CPO、液冷'),
+    (('鸿蒙', '操作系统', '信创', '国产软件', '开源', '软件'), '软件、鸿蒙概念'),
+    (('机器人', '人形', '具身智能', '减速器', '灵巧手'), '机器人、减速器'),
+    (('低空', 'eVTOL', '无人机', '通用航空'), '低空经济、无人机'),
+    (('军工', '国防', '导弹', '航母', '军费', '军贸'), '军工、卫星'),
+    (('稀土', '永磁', '钨', '锑', '小金属'), '稀土、小金属'),
+    (('光伏', '硅料', '储能', '逆变器', '组件'), '光伏、储能'),
+    (('锂电', '固态电池', '电解液', '正极', '负极', '隔膜'), '锂电、固态电池'),
+    (('智能驾驶', '激光雷达', '自动驾驶'), '智能驾驶、激光雷达'),
+    (('新能源车', '整车', '汽车', '充电桩'), '新能源车、汽车零部件'),
+    (('人工智能', 'AI', '大模型', '智能体'), 'AI 应用、大模型'),
+    (('创新药', '医药', '医保', '疫苗', 'CXO', '生物'), '创新药、医药'),
+    (('航运', '集运', '港口', '运价', '红海', '船'), '航运、港口'),
+    (('原油', '油价', '天然气', 'OPEC', '炼化'), '石油、天然气'),
+    (('黄金', '金价', '铜', '铝', '有色'), '黄金、有色'),
+    (('种业', '粮食', '猪价', '生猪', '农业'), '农业、种业'),
+    (('核电', '电力', '特高压', '电网', '抽水蓄能'), '电力、核电'),
+    (('卫星', '航天', '火箭', '星座', '太空'), '卫星、商业航天'),
+    (('数据要素', '数据交易', '公共数据', '数据资产'), '数据要素、数字经济'),
+    (('跨境电商', '出海', '外贸', '出口'), '跨境电商、出口链'),
+    (('游戏', '影视', '传媒', '短剧', '版权'), '游戏、传媒'),
+    (('港股', '中概', '恒指'), '港股、中概互联'),
+]
+
+_WK_BORING_KW = ('沪指', '深成指', '创业板指', '两市', '北向资金', '龙虎榜', '个股异动', '盘中快照')
+
+
+def _wk_news_date(nw):
+    return _news_date(nw.get('ts'))
+
+
+def _wk_fetch_multi(start_date, max_pages=10):
+    """多页取新闻：东财 7x24 每页 50 条，翻页直到最早一条早于 start_date 或页数用尽。
+    返回 (items, pages, ok)。东财全挂时退回 get_news(50)。
     """
-    today = _bj_now().strftime('%Y-%m-%d')
-    t0 = time.time()
+    out, pages, ok = [], 0, False
+    _seen_ids = set()
+    for _pg in range(1, max_pages + 1):
+        _u = ('https://newsapi.eastmoney.com/kuaixun/v1/getlist_102_ajaxResult_50_%d_.html' % _pg)
+        try:
+            _txt = _get(_u)
+            _d = json.loads(_txt[_txt.find('{'):])
+            _lst = _d.get('LivesList') or []
+        except Exception as _e:
+            print('[wk] 新闻第 %d 页失败: %s %s' % (_pg, type(_e).__name__, str(_e)[:60]))
+            break
+        if not _lst:
+            break
+        ok = True
+        pages = _pg
+        for _i, _x in enumerate(_lst):
+            _id = str(_x.get('newsid') or _x.get('id') or (_pg, _i))
+            if _id in _seen_ids:
+                continue
+            _seen_ids.add(_id)
+            out.append({'id': _id,
+                        'title': re.sub(r'<[^>]+>', '', _x.get('title') or '').strip(),
+                        'summary': re.sub(r'<[^>]+>', '', _x.get('digest') or '').strip(),
+                        'ts': _x.get('showtime', ''), 'src': '东财7×24'})
+        _oldest = _wk_news_date(_lst[-1])
+        if _oldest and _oldest < start_date:
+            break
+        time.sleep(0.4)
+    if not ok:
+        print('[wk] 东财多页全挂，退回 get_news(50)')
+        try:
+            out = get_news(50)
+        except Exception as _e:
+            print('[wk] get_news 也失败: %s' % str(_e)[:60])
+            out = []
+    out = sorted(out, key=lambda x: str(x.get('ts') or ''), reverse=True)
+    print('[wk] 取新闻 %d 条 / %d 页（起点 %s）' % (len(out), pages, start_date))
+    return out, pages, ok
+
+
+def _wk_cat(nw):
+    """分类：政策（硬政策落在标题，或板块命中且摘要里两条软政策）/ 海外 / 产业 / 公司。
+    标题带「为何/如何/解读」这类评论体的降级成产业，不占政策配额。"""
+    _ti = str(nw.get('title') or '')
+    _su = str(nw.get('summary') or '')
+    _secs = _wk_sectors(nw)
+    _ab = sum(1 for k in _WK_ABROAD_KW if k in _ti)
+    _abhard = any(k in _ti for k in _WK_ABROAD_HARD)
+    _abq = any(k in _ti for k in ('美联储', '美股', '美债', '英伟达', '半导体', '芯片', '大模型', 'AI',
+                                  '算力', '数据中心', '原油', '黄金', 'OPEC', '中东', '俄乌',
+                                  '出口管制', '台海', '关税战', '贸易战'))
+    _po = sum(1 for k in _WK_POLICY_KW if k in _ti)
+    _soft = sum(1 for k in _WK_POLICY_SOFT if k in _su)
+    _view = any(k in _ti for k in _WK_VIEW_KW)
+    if _abhard and _abq:
+        return '海外'
+    if _abhard and not _abq:
+        return '产业' if _secs else '公司'
+    if _ab >= 2 and _po == 0:
+        return '海外'
+    if _po >= 1 and not _view:
+        return '政策'
+    if _secs and _soft >= 2 and not _view:
+        return '政策'
+    if any(k in _ti for k in _WK_CO_NOISE):
+        return '公司'
+    if _secs or any(k in _ti for k in _WK_INDUSTRY_KW):
+        return '产业'
+    return '公司'
+
+
+_WK_SEC_CACHE = {}
+
+
+def _wk_sectors(nw):
+    """关键词→概念板块（只映射不臆造；未命中返回空列表）。"""
+    _k = str(nw.get('title') or '')
+    if _k in _WK_SEC_CACHE:
+        return _WK_SEC_CACHE[_k]
+    _ti = str(nw.get('title') or '')
+    _su = str(nw.get('summary') or '')
+    _out = []
+    for _src in (_ti, _su):
+        for _kws, _sec in _WK_SEC_RULES:
+            if any(k in _src for k in _kws) and _sec not in _out:
+                _out.append(_sec)
+            if len(_out) >= 3:
+                break
+        if _out:
+            break
+    _WK_SEC_CACHE[_k] = _out
+    return _out
+
+
+def _wk_score(nw):
+    _ti = str(nw.get('title') or '')
+    _su = str(nw.get('summary') or '')
+    _cat = _wk_cat(nw)
+    _base = {'政策': 6, '产业': 4, '海外': 4, '公司': 1}.get(_cat, 1)
+    _hit = sum(1 for k in ('国常会', '证监会', '央行', '降准', '降息', '关税', '美联储', '融资保证金',
+                           '十五五', '专项债', '英伟达', '鸿蒙', '机器人', '算力', '大模型',
+                           '固态电池', '稀土', '低空', '数据中心') if k in _ti)
+    _tech = sum(1 for k in _WK_TECH_KW if k in _ti)
+    _v = -2 if any(k in _ti for k in _WK_VIEW_KW) else 0
+    _co = -2 if any(k in _ti for k in _WK_CO_NOISE) else 0
+    return _base + min(_hit, 3) + min(_tech, 2) + (1 if len(_wk_sectors(nw)) >= 2 else 0) + _v + _co
+
+
+def _wk_norm_t(title):
+    return re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(title or ''))
+
+
+def _wk_pick(items, n=10):
+    """重要性排序：先按档位保底（政策 2 / 产业 2 / 海外 1），再按分数补位；总数 n。
+    去重：近似标题（相似度>0.58）+ 同事件（共享主题词）只留一条；
+    配额：政策≤4、产业≤4、海外≤2、同一板块≤2。
+    """
+    from difflib import SequenceMatcher
+    _c, _keys = [], set()
+    for _i, _nw in enumerate(items or []):
+        _t = str(_nw.get('title') or '').strip()
+        if not _t:
+            continue
+        if any(k in _t for k in _WK_BORING_KW) and ('%' in _t or '涨' in _t or '跌' in _t):
+            continue
+        _k = re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', _t)[:12]
+        if _k in _keys:
+            continue
+        _keys.add(_k)
+        _c.append((-_wk_score(_nw), _i, _nw))
+    _c.sort(key=lambda x: (x[0], x[1]))
+
+    _out, _cnt, _sec_cnt = [], {'政策': 0, '产业': 0, '海外': 0, '公司': 0}, {}
+    _cap = {'政策': 4, '产业': 4, '海外': 2, '公司': 1}
+
+    def _try_add(nw):
+        _cat = _wk_cat(nw)
+        if _cnt[_cat] >= _cap[_cat]:
+            return False
+        if _cat == '公司' and len(_out) < n - 1:
+            return False   # 公司级只在最后兜底补位
+        _secs = _wk_sectors(nw)
+        _p = _secs[0] if _secs else ''
+        if _p and _sec_cnt.get(_p, 0) >= 2:
+            return False
+        _nt = re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(nw.get('title') or ''))
+        for _t2 in _out:
+            if _wk_same_event(nw.get('title'), _t2.get('title')):
+                return False
+            if SequenceMatcher(None, _nt, re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(_t2.get('title') or ''))).ratio() > 0.58:
+                return False
+        _out.append(nw)
+        _cnt[_cat] += 1
+        if _p:
+            _sec_cnt[_p] = _sec_cnt.get(_p, 0) + 1
+        return True
+
+    # 保底：政策 2、产业 2；海外只在分数够（>=5，即真全球宏观/科技事件）时才占一个位
+    for _cat, _need in (('政策', 2), ('产业', 2), ('海外', 1)):
+        _got = 0
+        for _s, _i, _nw in _c:
+            if _got >= _need:
+                break
+            if _wk_cat(_nw) != _cat:
+                continue
+            if _cat == '海外' and -_s < 5:
+                continue
+            if _try_add(_nw):
+                _got += 1
+    # 补位
+    for _s, _i, _nw in _c:
+        if len(_out) >= n:
+            break
+        _try_add(_nw)
+    print('[wk] 入选 %d 条（政策 %d / 产业 %d / 海外 %d / 公司 %d）' % (
+        len(_out), _cnt['政策'], _cnt['产业'], _cnt['海外'], _cnt['公司']))
+    return _out[:n]
+
+
+def _wk_src(nw):
+    """消息来源：优先从摘要里抓「来源：X」或「据X」，其次看标题前缀「机构：」，抓不到用新闻源名字，绝不编机构名。"""
+    _s = str(nw.get('summary') or '')
+    _ti = str(nw.get('title') or '')
+    _mt = re.match(r'^(中国人民银行|人民银行|央行|证监会|国务院|国资委|发改委|工信部|财政部|商务部|'
+                   r'上交所|深交所|北交所|沪深北交易所|统计局|海关总署|能源局|药监局|市场监管总局)\s*[:：]', _ti)
+    if _mt:
+        return _mt.group(1)
+    _m = re.search(r'来源[:：]\s*([^，。；｜|\s]{2,14})', _s)
+    if _m:
+        return _m.group(1)
+    _m2 = re.search(r'据(证监会|新华社|央视|人民日报|央行|人民银行|财政部|发改委|工信部|商务部|交易所|'
+                    r'统计局|海关总署|能源局|药监局)', _s)
+    if _m2:
+        return _m2.group(1)
+    return nw.get('src') or '东财7×24'
+
+
+def _wk_weekday(ts):
+    """从时间串取星期（0=周一 … 6=周日），取不到返回 -1。"""
     try:
-        news = get_news(60)   # 候选池必须大于版面：休市卡一天 8 个窗口，去重后剩下的新消息只会更少
-        _record('holiday_news', True, time.time() - t0, f'{len(news)}条')
-    except Exception as e:
-        _record('holiday_news', False, time.time() - t0, str(e)[:80])
-        print(f'[holiday] 新闻源异常: {e} → 不推送（避免空壳报告）')
+        _m = re.match(r'(\d{4})-(\d{2})-(\d{2})', str(ts))
+        if _m:
+            return datetime(int(_m.group(1)), int(_m.group(2)), int(_m.group(3))).weekday()
+    except Exception:
+        return -1
+    return -1
+
+
+def _wk_time(nw, multi_day=False):
+    _ts = str(nw.get('ts') or '')
+    _m = re.match(r'(\d{4})-(\d{2})-(\d{2})\s*(\d{2}:\d{2})?', _ts)
+    if _m:
+        _d = '%s/%s' % (_m.group(2), _m.group(3))
+        _h = _m.group(4) or ''
+        if multi_day:
+            _wd = {5: '周六', 6: '周日'}.get(_wk_weekday(_ts), '')
+            _d = (_wd + ' ' + _d) if _wd else _d
+        return (_d + ' ' + _h).strip()
+    return _ts or '时间未取到'
+
+
+def _wk_short(title, n=34):
+    _t = re.sub(r'^[【\[][^】\]]{1,8}[】\]]\s*', '', str(title or '')).strip()
+    _t = re.sub(r'\s+', ' ', _t)
+    return _t if len(_t) <= n else _t[:n] + '…'
+
+
+def _wk_body(nw, n=170):
+    _s = re.sub(r'\s+', ' ', str(nw.get('summary') or '')).strip()
+    _s = re.sub(r'^[【\[][^】\]]{1,40}[】\]]', '', _s).strip()
+    _s = re.sub(r'^(快讯|讯)[:：]?', '', _s).strip()
+    if len(_s) < 18:
+        return ''
+    if len(_s) > n:
+        _cut = max(_s.rfind('。', 0, n), _s.rfind('；', 0, n), _s.rfind('！', 0, n))
+        _s = _s[:_cut + 1] if _cut >= 60 else _s[:n] + '…'
+    return _s
+
+
+def build_holiday_news():
+    """周末/休市日「重要消息面·汇总」：周六=当天；周日=周六+周日两天合并。一天一次，21:00 推。
+    返回 (html, today) 或 (None, today)：新闻源全挂时返回 None（不推空壳）。
+    """
+    _bj = _bj_now()
+    today = _bj.strftime('%Y-%m-%d')
+    _sun = (_bj.weekday() == 6)
+    _start = (_bj - timedelta(days=1)).strftime('%Y-%m-%d') if _sun else today
+    _t0 = time.time()
+    news, _pages, _ok = _wk_fetch_multi(_start, max_pages=(10 if _sun else 7))
+    _record('weekend_news', bool(_ok), time.time() - _t0, '%d条/%d页' % (len(news), _pages))
+    if not news:
+        print('[wk] 新闻源全挂 → 不推送（避免空壳）')
         return None, today
 
-    # 只保留"新闻时间日期=今天"的条目（严格区分新闻发布时间与抓取时间）
-    today_news = []
-    for nw in news:
-        d = _news_date(nw.get('ts'))
-        if d == today:
-            today_news.append(nw)
-        else:
-            print(f'[holiday] 丢弃非当天新闻: ts={nw.get("ts")!r} title={nw.get("title", "")[:20]}')
+    _in = []
+    for _nw in news:
+        _d = _wk_news_date(_nw)
+        if _d and _start <= _d <= today:
+            _in.append(_nw)
+    _n_raw = len(_in)
+    print('[wk] 区间 %s ~ %s 命中 %d 条（共取 %d 条）' % (_start, today, _n_raw, len(news)))
 
-    # 国内优先排序 + 候选池放到 40 条：去重会剔掉当天已上过版面的条目，
-    # 若先只挑 15 条再剔，18:00 这种「国内重要消息上午已念过」的窗口就只剩几条海外新闻撑版面。
-    today_news = _holiday_pick(today_news, 40)
-    today_news = _news_cluster_cap(today_news, 2)
-    today_news = _news_abroad_cap(today_news, 8)
+    _in = _holiday_pick(_in, 200)
+    _in = _news_cluster_cap(_in, 2)
+    _items = _wk_pick(_in, 6 if not _sun else 8)
 
-    # 跨窗口去重（2026-11-14 用户指令「三张卡内容要不一样」）：
-    # 当天已上过版面的降级成「跟踪」补位，新增的排前面——一天 8 个窗口不该把同一批新闻念 8 遍。
-    _dd = _news_dedup(today_news, 'holiday', min_keep=6, max_new=15)
-    _TRK = {_news_fp(nw.get('title')) for nw, _tr in _dd if _tr}
-    today_news = [nw for nw, _tr in _dd]
+    if not _items:
+        print('[wk] 区间内无可用新闻')
+        return None, today
 
-    if not today_news:
-        print(f'[holiday] {today} 无当天有效新闻（新闻源返回 {len(news)} 条但均非当天/为空）')
-        html = ('<div style="color:#e2e8f0;font-size:14px;line-height:1.8;padding:10px;background:#1c2230;'
-                'border-radius:8px;">今日未获取到有效新闻<br>'
-                '<span style="color:#9aa4b8;font-size:12px;">（新闻源返回 '
-                f'{len(news)} 条，均非今日或内容为空；不伪造内容。抓取时间 {_bj_now().strftime("%H:%M")}）</span></div>')
-        return _wrap(html, '📰', f'休市日新闻汇总 {today}'), today
+    _c0 = _bj.replace(hour=0, minute=0, second=0, microsecond=0)
+    _from = (_c0 - timedelta(days=1)) if _sun else _c0
+    _span = '%s %s → %s %s' % (_from.strftime('%m/%d'), '周六 00:00' if _sun else '00:00',
+                               today[5:].replace('-', '/'), _bj.strftime('%H:%M'))
+    _cnt = {'政策': 0, '产业': 0, '海外': 0, '公司': 0}
+    _sec_cnt = {}
+    for _nw in _items:
+        _cat = _wk_cat(_nw)
+        _cnt[_cat] = _cnt.get(_cat, 0) + 1
+        for _s in _wk_sectors(_nw):
+            _sec_cnt[_s] = _sec_cnt.get(_s, 0) + 1
+    _top_sec = sorted(_sec_cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
 
-    _deep_map = _holiday_fill_market(
-        _holiday_ds([{'title': nw.get('title', ''), 'summary': nw.get('summary', '')}
-                     for nw in today_news if nw.get('title', '').strip() or nw.get('summary', '').strip()]))
-    def _nrm(s):
-        """标题归一化：只留中英文数字，用于扛住模型改写标点/空格导致的匹配失败。"""
-        return re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(s or ''))[:40]
+    _head = ('<div style="background:#121a28;border:1px solid #2b3446;border-radius:10px;padding:10px 12px;">'
+             '<div style="color:#c8d0e0;font-size:12px;line-height:1.75;">'
+             f'覆盖 {_span}（{"周六+周日两天" if _sun else "当天"}）<br>'
+             f'区间内抓到 {_n_raw} 条 · 入选 {len(_items)} 条 ｜ 抓取 {_bj.strftime("%H:%M")} ｜ 东财7×24</div></div>')
 
-    _deep_map_n = {_nrm(k): v for k, v in (_deep_map or {}).items()}
+    _over = ('<div style="background:#1a2030;border-radius:8px;padding:9px 11px;margin:10px 0 4px;'
+             'color:#e2e8f0;font-size:12.5px;line-height:1.7;">'
+             f'政策 {_cnt["政策"]} 条 ｜ 产业 {_cnt["产业"]} 条 ｜ 海外 {_cnt["海外"]} 条'
+             f'{" ｜ 公司 " + str(_cnt["公司"]) + " 条" if _cnt["公司"] else ""}<br>'
+             '<span style="color:#9aa4b8;font-size:11.5px;">板块映射最集中：'
+             + (' ｜ '.join('%s %d 条' % (k, v) for k, v in _top_sec) if _top_sec else '未命中明确板块')
+             + '</span></div>')
 
-    # —— 分档：档位由模型给；没拿到深挖的保守归 B（不许把没挖的冒充 A）——
-    _groups = {'S': [], 'A': [], 'B': []}
-    _cnt = {'S': 0, 'A': 0, 'B': 0}
-    _miss = 0
-    for nw in today_news:
-        _t = (nw.get('title') or '').strip()
-        _sum = (nw.get('summary') or '').strip()
-        if not _t and not _sum:
-            continue
-        _d = (_deep_map or {}).get(_t) or _deep_map_n.get(_nrm(_t))
-        if _d:
-            _rk = _d.get('rank') or 'A'
-        else:
-            _rk = 'B'
-            _miss += 1
-        _groups.setdefault(_rk, []).append((nw, _d))
-        _cnt[_rk] = _cnt.get(_rk, 0) + 1
+    _list = ''
+    for _i, _nw in enumerate(_items, 1):
+        _col = _WK_CAT_COL.get(_wk_cat(_nw), '#9aa4b8')
+        _list += ('<div style="margin:4px 0;font-size:12.5px;line-height:1.65;color:#dbe3ef;">'
+                  f'<span style="color:{_col};font-weight:700;">{_i}.</span> {_wk_short(_nw.get("title"), 40)}'
+                  f' <span style="color:{_col};font-size:10.5px;">[{_wk_cat(_nw)}]</span></div>')
 
-    _rows = _holiday_rank(_deep_map)
-    _tone = _holiday_tone(_cnt, _rows)
+    _quick = ('<div style="border-left:3px solid ' + GOLD + ';padding-left:9px;margin:14px 0 6px;">'
+              '<span style="font-size:14.5px;font-weight:800;color:' + GOLD + ';">周末"重要"消息面速览</span></div>'
+              + _list)
 
-    def _card(nw, _d):
-        _ct = (nw.get('title') or '').strip()
-        _cs = (nw.get('summary') or '').strip()
-        _ts = str(nw.get('ts') or '')
-        _src = nw.get('source') or '东财7x24'
-        _trk = _news_fp(_ct) in _TRK
-        _badge = ('<span style="color:#9aa4b8;font-size:11px;font-weight:400;">· 跟踪 · </span>'
-                  if _trk else '')
-        _color = '#4b5563' if _trk else (TEAL if _d else '#4b5563')
-        _tags = ''
-        if _d:
-            if _d.get('sector') or _d.get('stocks'):
-                _tags += (f'<div style="color:{TEAL};font-size:12px;margin-top:3px;">'
-                          f'🏷️ 板块题材：{_d.get("sector") or "未标注"}｜相关个股：{_d.get("stocks") or "无"}</div>')
-            _tags += _holiday_deep_html(_d)
-            if _d.get('why'):
-                _tags += (f'<div style="color:#e2e8f0;font-size:12px;margin-top:3px;line-height:1.6;">'
-                          f'🗣️ 大白话：{_d["why"]}</div>')
-        else:
-            _tags = _holiday_deep_html(None)
-        return (f'<div style="background:#1f2635;border-left:3px solid {_color};border-radius:8px;'
-                f'padding:9px 11px;margin:7px 0;">'
-                f'<b style="color:#fff;font-size:13px;line-height:1.5;">{_badge}{_ct or "（无标题）"}</b>'
-                f'<div style="color:{GREY};font-size:12px;margin-top:2px;">🕐 {_ts}｜来源：{_src}</div>'
-                f'<div style="color:#c8d0e0;font-size:12px;margin-top:4px;line-height:1.65;">{_cs[:80]}</div>'
-                f'{_tags}</div>')
+    _detail = ('<div style="border-left:3px solid ' + TEAL + ';padding-left:9px;margin:16px 0 6px;">'
+               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 来源 / 影响板块）</span></div>')
+    for _i, _nw in enumerate(_items, 1):
+        _col = _WK_CAT_COL.get(_wk_cat(_nw), '#9aa4b8')
+        _body = _wk_body(_nw)
+        _secs = _wk_sectors(_nw)
+        _sec_txt = '、'.join(_secs) if _secs else '未明确映射（不硬凑）'
+        _detail += ('<div style="background:#1b2333;border-left:3px solid ' + _col + ';border-radius:8px;'
+                    'padding:10px 12px;margin:9px 0;">'
+                    f'<div style="font-size:13.5px;font-weight:700;color:#fff;line-height:1.55;">{_i}. {_nw.get("title") or "（无标题）"}</div>'
+                    + (f'<div style="font-size:12px;color:#c8d0e0;line-height:1.7;margin-top:6px;">{_body}</div>' if _body else '')
+                    + ('<div style="font-size:11.5px;color:#9aa4b8;line-height:1.7;margin-top:6px;">'
+                       f'🕐 消息发出时间：{_wk_time(_nw, _sun)}<br>📰 消息来源：{_wk_src(_nw)}</div>')
+                    + (f'<div style="font-size:12px;color:{TEAL};line-height:1.6;margin-top:5px;">'
+                       f'🧩 可能影响的概念板块：{_sec_txt}</div>')
+                    + '</div>')
 
-    _blocks = ''
-    for _rk, _label in (('S', '🔴 S 级 · 政策/产业级（改的是整条线的钱，下周看板块整体）'),
-                        ('A', '🟡 A 级 · 公司级（只动这一只票，板块不受影响）'),
-                        ('B', '⚪ B 级 · 待证实（只观察，不动手）')):
-        if not _groups.get(_rk):
-            continue
-        _blocks += (f'<div style="color:#e2e8f0;font-size:13px;font-weight:600;margin:12px 0 4px;">'
-                    f'{_label}（{_cnt[_rk]} 条）</div>')
-        _blocks += ''.join(_card(_nw, _dd) for _nw, _dd in _groups[_rk])
+    _tail = ''
+    if _sun:
+        _tail = (f'<div style="color:{GREY};font-size:11.5px;line-height:1.7;margin-top:10px;">'
+                 '周六那批已并入本卡，不重复推送；周一起按交易日时刻表恢复盘中推送。</div>')
 
-    if not _blocks:
-        html = ('<div style="color:#e2e8f0;font-size:14px;line-height:1.8;padding:10px;background:#1c2230;'
-                'border-radius:8px;">今日未获取到有效新闻<br>'
-                '<span style="color:#9aa4b8;font-size:12px;">（当天新闻条目为空，不伪造内容。）</span></div>')
-        return _wrap(html, '📰', f'休市日新闻汇总 {today}'), today
-
-    _seen_mark('holiday', today_news)
-    _miss_txt = (f'｜其中 {_miss} 条只有新闻本身，没判读到暗线' if _miss else '')
-    inner = (f'<div style="background:#1a2030;border-radius:8px;padding:9px 11px;margin-bottom:8px;">'
-             f'<div style="color:#e2e8f0;font-size:13px;line-height:1.7;">{_tone}</div>'
-             f'<div style="color:#9aa4b8;font-size:11px;margin-top:5px;">'
-             f'S 级 {_cnt["S"]}｜A 级 {_cnt["A"]}｜B 级 {_cnt["B"]}'
-             f'｜新闻 {sum(_cnt.values())} 条（东财 7x24，抓取 {_bj_now().strftime("%H:%M")}）{_miss_txt}</div></div>'
-             + _holiday_rank_html(_rows)
-             + _blocks
-             + f'<div style="color:{GREY};font-size:11px;margin-top:12px;">'
-             f'休市日只给情报清单与验证条件，不给买卖价；个股数字取自各自最近一根日K，未取到一律标「未取到」。</div>')
-    return _wrap(inner, '📰', f'休市日新闻汇总 {today}'), today
+    _seen_mark('holiday', _items)
+    inner = _head + _over + _quick + _detail + _tail
+    _title = ('周末重要消息面·汇总' if _bj.weekday() >= 5 else '休市日重要消息面·汇总')
+    return _wrap(inner, '📰', _title), today
 
 
 def health_footer():
@@ -27406,22 +27703,25 @@ def health_footer():
 
 
 def holiday_slot(slot):
-    """休市日统一处理：每 2 小时推一次当天新闻汇总（去重键=日期+2小时窗口；源失败不推）。返回 True 表示已处理（调用方应退出）。"""
-    today = _bj_now().strftime('%Y-%m-%d')
-    win = _bj_now().hour // 2 * 2
-    win_key = f'{today}-{win:02d}'
-    if news_push_done(win_key):
-        print(f'SLOT {slot} 休市日新闻汇总 {win_key} 窗口已推送（2小时去重），跳过')
+    """休市日统一处理：一天只推一次「重要消息面·汇总」，21:00 之前不推（2 小时一窗已取消）。
+    返回 True 表示已处理（调用方应退出）。"""
+    _bj = _bj_now()
+    today = _bj.strftime('%Y-%m-%d')
+    if news_push_done(today):
+        print(f'SLOT {slot} {today} 休市日汇总今日已推（按日期去重），跳过')
+        return True
+    if _bj.hour < 21:
+        print(f'SLOT {slot} 当前 {_bj:%H:%M} 未到 21:00，休市日汇总不在白天推，跳过')
         return True
     html, _ = build_holiday_news()
     if html is None:
         print(f'SLOT {slot} 休市日新闻源失败，不推送空壳')
         return True
-    ok, msg = push(html, f'📰 休市日新闻汇总 {_bj_now().strftime("%m/%d %H:%M")}')
+    _ttl = ('📰 周末重要消息面·汇总 ' if _bj.weekday() >= 5 else '📰 休市日重要消息面·汇总 ') + _bj.strftime('%m/%d %H:%M')
+    ok, msg = push(html, _ttl)
     if ok:
-        mark_news_push_done(win_key)
-        mark_news_push_done(today)  # 兼容旧版每日键（仅记录，不作为 2h 窗口去重依据）
-    print(f'SLOT {slot} 休市新闻 PUSH', ok, msg)
+        mark_news_push_done(today)
+    print(f'SLOT {slot} 休市日报 PUSH', ok, msg)
     return True
 
 
