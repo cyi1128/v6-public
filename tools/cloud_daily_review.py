@@ -12824,6 +12824,178 @@ def _at_pn(v, bold=False):
     return ('<b style="color:%s;">%s</b>' % (col, s)) if bold else ('<span style="color:%s;">%s</span>' % (col, s))
 
 
+def _at_sector_block(evals):
+    """按所属行业板块统计：笔数、当前等权、T+1 胜率/均值。板块取东财 f127（缓存→单股接口）。"""
+    try:
+        if not _IND_CACHE:
+            _ind_cache_load()
+    except Exception:
+        pass
+    g = {}
+    for x in evals:
+        try:
+            ind = str(_stock_industry(str(x.get('code'))) or '').strip()
+        except Exception:
+            ind = ''
+        ind = ind or '未分类'
+        g.setdefault(ind, []).append(x)
+    if not g:
+        return ''
+    rows = []
+    for ind, xs in g.items():
+        cur = [y['cur'] for y in xs if y.get('cur') is not None]
+        r1 = [y['r1'] for y in xs if y.get('r1') is not None]
+        rows.append({'ind': ind, 'n': len(xs),
+                     'cur': (sum(cur) / len(cur)) if cur else None,
+                     'w1': (sum(1 for v in r1 if v > 0) / float(len(r1)) * 100.0) if r1 else None,
+                     'a1': (sum(r1) / float(len(r1))) if r1 else None})
+    rows.sort(key=lambda r: (-r['n'], -(r['cur'] if r['cur'] is not None else -999)))
+    out = ['<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
+           '📊 这批票的板块题材分布</div>'
+           '<div style="color:%s;font-size:11px;margin:2px 0 3px;">'
+           '东财行业分类（缓存兜底单股接口），板块内等权；T+1 是入场次日收盘口径</div>' % GREY]
+    for r in rows[:6]:
+        _cur = ('<b style="color:%s;">%+.2f%%</b>' % (_c(r['cur']), r['cur'])) if r['cur'] is not None else ('<span style="color:%s;">—</span>' % GREY)
+        _w = ('%d%% / %+.2f%%' % (r['w1'], r['a1'])) if r['w1'] is not None else '—'
+        out.append('<div style="background:#1f2635;border-radius:8px;padding:5px 9px;margin:3px 0;'
+                   'font-size:11.5px;color:#adb5bd;line-height:1.85;">'
+                   '<b style="color:#fff;font-size:12px;">%s</b>　%d 笔　当前 %s　T+1 %s</div>'
+                   % (r['ind'], r['n'], _cur, _w))
+    if len(rows) > 6:
+        out.append('<div style="color:%s;font-size:11px;margin:1px 0 0;">其余 %d 个板块共 %d 笔未单列</div>'
+                   % (GREY, len(rows) - 6, sum(r['n'] for r in rows[6:])))
+    _big = [r for r in rows if r['n'] >= 2 and r['cur'] is not None]
+    if len(_big) >= 2:
+        _b = max(_big, key=lambda r: r['cur'])
+        _w2 = min(_big, key=lambda r: r['cur'])
+        out.append('<div style="background:#1c2830;border-left:4px solid #4dabf7;border-radius:8px;'
+                   'padding:6px 9px;margin-top:3px;font-size:11.5px;color:#ced4da;line-height:1.8;">'
+                   '钱主要落在 <b style="color:#fff;">%s</b>（%d 笔 <b style="color:%s;">%+.2f%%</b>）；'
+                   '最拖后腿 <b style="color:#fff;">%s</b>（%d 笔 <b style="color:%s;">%+.2f%%</b>）</div>'
+                   % (_b['ind'], _b['n'], _c(_b['cur']), _b['cur'],
+                      _w2['ind'], _w2['n'], _c(_w2['cur']), _w2['cur']))
+    return ''.join(out)
+
+
+
+def _at_tpo_one(x):
+    """今日分时成交分布 → POC / VAH / VAL（70% 价值区），判断收盘站在哪一边。"""
+    code = str(x.get('code') or '').strip()
+    if not code:
+        return None
+    secid = ('1.' if code.startswith(('6', '9')) else '0.') + code
+    url = ('https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=' + secid +
+           '&fields1=f1,f2,f3,f4,f5,f6,f7,f8&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1&iscr=0')
+    txt, ok = _getm(url, 'at_tpo', timeout=8)
+    if not ok or not txt:
+        return None
+    try:
+        tr = (json.loads(txt).get('data') or {}).get('trends') or []
+    except Exception:
+        return None
+    bars = []
+    for m in tr:
+        p = str(m).split(',')
+        if len(p) < 6:
+            continue
+        try:
+            c, h, l, v = float(p[2]), float(p[3]), float(p[4]), float(p[5])
+        except Exception:
+            continue
+        if c <= 0 or v <= 0:
+            continue
+        bars.append((c, h, l, v, str(p[0])[:10]))
+    if len(bars) < 120:
+        return None
+    # 数据新鲜度：交易日必须是当日分时（停牌/接口回旧数据时不出数，避免把昨天的轮廓当地今天）
+    try:
+        if is_trading_day() and bars[-1][4] != _bj_now().strftime('%Y-%m-%d'):
+            return None
+    except Exception:
+        pass
+    lo = min(b[2] for b in bars)
+    hi = max(b[1] for b in bars)
+    if hi <= lo:
+        return None
+    step = max(0.01, round((hi - lo) / 40.0, 2))
+    nb = int((hi - lo) / step) + 2
+    prof = [0.0] * nb
+    for c, h_, l_, v, _d in bars:
+        k = min(nb - 1, max(0, int((c - lo) / step)))
+        prof[k] += v
+    tot = sum(prof)
+    if tot <= 0:
+        return None
+    poc_i = max(range(nb), key=lambda i: prof[i])
+    l_i = h_i = poc_i
+    acc = prof[poc_i]
+    while acc < tot * 0.7 and (l_i > 0 or h_i < nb - 1):
+        a = prof[l_i - 1] if l_i > 0 else -1.0
+        b = prof[h_i + 1] if h_i < nb - 1 else -1.0
+        if b > a:
+            h_i += 1
+            acc += prof[h_i]
+        elif l_i > 0:
+            l_i -= 1
+            acc += prof[l_i]
+        else:
+            break
+    val = lo + l_i * step
+    vah = lo + (h_i + 1) * step
+    poc = lo + (poc_i + 0.5) * step
+    last = bars[-1][0]
+    if last > vah:
+        pos = '站上价值区'
+        act = '回踩 VAH 是低吸带，跌回区内才算失效'
+    elif last < val:
+        pos = '跌破价值区'
+        act = '反抽 VAL 不过就是弱势，别补仓，破今日低点减'
+    else:
+        pos = '还在价值区里'
+        act = '区间做T：摸 VAH 减、回 VAL 补，两边都不破别动'
+    return {'name': str(x.get('name') or code), 'code': code, 'd': bars[-1][4],
+            'last': last, 'poc': poc, 'vah': vah, 'val': val, 'pos': pos, 'act': act}
+
+
+def _at_tpo_block(running):
+    """在走的票里取当前最强 2 + 最弱 2，出今日 TPO 对位（限 4 只，控长度与耗时）。"""
+    pool = [x for x in running if x.get('cur') is not None]
+    if len(pool) < 2:
+        return ''
+    srt = sorted(pool, key=lambda y: y['cur'])
+    picks = []
+    for y in srt[:2] + srt[-2:]:
+        if all(str(y['code']) != str(p['code']) for p in picks):
+            picks.append(y)
+    if not picks:
+        return ''
+    out = ['<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
+           '📐 四度空间·TPO：今天站在价值区哪一边</div>'
+           '<div style="color:%s;font-size:11px;margin:2px 0 3px;">'
+           'POC=今日成交最密价，VAH/VAL=70%% 价值区上下沿；最强/最弱按账本入场至今收益取，'
+           '不是今日涨跌</div>' % GREY]
+    _any = False
+    for x in picks:
+        tp = _at_tpo_one(x)
+        if not tp:
+            continue
+        _any = True
+        out.append('<div style="background:#1f2635;border-radius:8px;padding:5px 9px;margin:3px 0;'
+                   'font-size:11.5px;color:#adb5bd;line-height:1.85;">'
+                   '<b style="color:#fff;font-size:12px;">%s<span style="color:%s;">(%s)</span></b>'
+                   '　现价 %.2f<br>'
+                   'POC %.2f　VAH %.2f　VAL %.2f｜<b style="color:%s;">%s</b><br>'
+                   '<span style="font-size:11px;">%s</span></div>'
+                   % (tp['name'], GREY, tp['code'], tp['last'],
+                      tp['poc'], tp['vah'], tp['val'], _c(tp['last'] - tp['poc']), tp['pos'], tp['act']))
+    if not _any:
+        return ''
+    out.append('<div style="color:%s;font-size:11px;margin-top:1px;">'
+               '价值区是今天成交堆出来的坐标，不是预测；止损仍按各票原纪律。</div>' % GREY)
+    return ''.join(out)
+
+
+
 def build_auction_track():
     """竞价账本卡：满 15 日的胜率 / 盈亏比 / 平均收益 / 等权合计盈亏 + 分周期 + 逐笔 + 在走。
     所有数字由代码实算（不编数）；结论优先用模型，模型不回就出数据事实句，不出模板结论。"""
@@ -12875,6 +13047,11 @@ def build_auction_track():
                 GREY, len(matured), GREY, GREY,
                 GREY, len(running), GREY, GREY,
                 GREY, len(pending), GREY, GREY))
+    # —— 板块题材分布（替代原「未满15日」大段警告的位置）——
+    try:
+        inner += _at_sector_block(evals)
+    except Exception as e:
+        print('[atrack] 板块统计异常:', e)
     # —— 核心三数字（满期口径）——
     if s15.get('n'):
         _wc = '#52c41a' if s15['win'] >= 55 else ('#ffb020' if s15['win'] >= 45 else '#ff6b6b')
@@ -12911,12 +13088,11 @@ def build_auction_track():
         _avg = (sum(_cur) / len(_cur)) if _cur else None
         _need = min((_AT_MAX - int(x.get('held') or 0)) for x in (running + pending)) if (running or pending) else None
         inner += ('<div style="background:#1c2830;border-left:4px solid #ffb020;border-radius:8px;'
-                  'padding:9px 11px;margin-bottom:8px;font-size:13px;color:#e9ecef;line-height:1.7;">'
-                  '<b style="color:#ffb020;">还没有满 15 个交易日的票，胜率和盈亏比暂不出数。</b><br>'
-                  '在走 <b>%d</b> 笔%s；最早一笔还差 <b>%s</b> 个交易日到期。'
-                  '窗口是入场后第 15 个交易日收盘，不满 15 日就统计等于拿半截数据骗自己。</div>'
-                  % (len(running),
-                     ('，当前等权浮动 <b style="color:%s;">%+.2f%%</b>' % (_c(_avg), _avg)) if _avg is not None else '',
+                  'padding:7px 10px;margin-bottom:8px;font-size:12.5px;color:#e9ecef;line-height:1.7;">'
+                  '满 15 日的 <b style="color:#ffb020;">%d</b> 笔，胜率与盈亏比等首笔满期再出数；'
+                  '在走 <b>%d</b> 笔%s，最早一笔还差 <b>%s</b> 个交易日。</div>'
+                  % (len(matured), len(running),
+                     ('，当前等权 <b style="color:%s;">%+.2f%%</b>' % (_c(_avg), _avg)) if _avg is not None else '',
                      str(_need) if _need is not None else '—'))
     # —— 窗口峰谷（有没有卖点，比结果本身更有用）——
     _pool = matured or running
@@ -12949,6 +13125,11 @@ def build_auction_track():
                   '<div style="font-size:11.5px;color:#adb5bd;">均值 %s　中间值 %s　'
                   '盈亏比 <span style="color:#e9ecef;white-space:nowrap;">%s</span></div></div>'
                   % (h, st['n'], _hcol, st['win'], _at_pn(st['avg']), _at_pn(st.get('med')), _pls))
+    # —— 四度空间 TPO（今日坐标）——
+    try:
+        inner += _at_tpo_block(running)
+    except Exception as e:
+        print('[atrack] TPO 异常:', e)
     # —— 满期逐笔 ——
     if matured:
         inner += ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
