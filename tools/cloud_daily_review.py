@@ -27398,8 +27398,44 @@ def _wk_fetch_multi(start_date, max_pages=10):
     return out, pages, ok
 
 
+_WK_GOV = ('国常会', '国务院', '证监会', '央行', '人民银行', '发改委', '工信部', '财政部',
+           '商务部', '国资委', '金融监管总局', '证监局', '交易所')
+_WK_GOV_ACT = ('发布', '印发', '出台', '施行', '实施', '定调', '召开', '会议', '部署', '新规',
+               '调整', '下调', '取消', '推出', '决定', '通知', '办法', '规定', '规划', '意见',
+               '条例', '征求意见', '降准', '降息')
+_WK_CO_EVENT = ('终止', '终止审核', '中止', '撤回', '解除协议', '回购', '减持', '增持', '配售',
+                '立案', '处罚', '收到', '中标', '定点', '并购', '重组', '吸收合并', '业绩',
+                '预告', '停牌', '复牌', '解禁', '质押')
+
+
+def _wk_gov_policy(nw):
+    """是不是“国家/部委层面的政策”，不是某家公司的事。
+    三条同时成立：标题里有监管主体、有发布/施行/调整这类动作、且不是公司自己的事。"""
+    _ti = str(nw.get('title') or '')
+    _su = str(nw.get('summary') or '')
+    _m = _wk_names() or {}
+    # 公司名开头的稿子一律先当公司级（含“XX：”“XX股份”“6位代码”）
+    if re.match(r'^\s*(?:\d{6}|[\u4e00-\u9fff]{2,6}(?:股份|科技|集团|能源|电子|生物|汽车|证券|银行))\s*[:：]', _ti):
+        return False
+    if re.search(r'\d{6}', _ti[:14]):
+        return False
+    for _n in _m:
+        if len(_n) >= 3 and _n not in _WK_NAME_STOP and _ti.startswith(_n):
+            return False
+    if any(k in _ti for k in _WK_CO_EVENT):
+        return False
+    if any(k in _ti for k in _WK_JUNK_KW):
+        return False   # 查处/罚没/造谣是执法个案，不是国家政策
+    if not any(g in _ti for g in _WK_GOV):
+        return False
+    if any(a in _ti for a in _WK_GOV_ACT):
+        return True
+    # 主体+政策文件在正文里，标题只是概述（如“事关存贷款利率等”）
+    return any(g in _su[:120] for g in _WK_GOV) and any(a in _su[:120] for a in _WK_GOV_ACT)
+
+
 def _wk_cat(nw):
-    """分类：政策（硬政策落在标题，或板块命中且摘要里两条软政策）/ 海外 / 产业 / 公司。
+    """分类：政策=国家/部委层面的政策（不是公司事件）；海外 / 产业 / 公司。
     标题带「为何/如何/解读」这类评论体的降级成产业，不占政策配额。"""
     _ti = str(nw.get('title') or '')
     _su = str(nw.get('summary') or '')
@@ -27418,9 +27454,9 @@ def _wk_cat(nw):
         return '产业' if _secs else '公司'
     if _ab >= 2 and _po == 0:
         return '海外'
-    if _po >= 1 and not _view:
+    if _po >= 1 and not _view and _wk_gov_policy(nw):
         return '政策'
-    if _secs and _soft >= 2 and not _view:
+    if _secs and _soft >= 2 and not _view and _wk_gov_policy(nw):
         return '政策'
     if any(k in _ti for k in _WK_CO_NOISE):
         return '公司'
