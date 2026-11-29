@@ -27587,6 +27587,214 @@ def _wk_short(title, n=34):
     return _t if len(_t) <= n else _t[:n] + '…'
 
 
+
+# ---- 低位暗线个股：概念板块成分 → 低位过滤 → 主营错位（非主营延伸）打分 ----
+_WK_BK_CACHE = {}      # 概念板块名 → BK 代码
+_WK_BK_LOADED = [False]
+_WK_MEM_CACHE = {}     # BK 代码 → 成分行
+_WK_DARK_USED = set()  # 本次卡内已用过的代码，跨条不重复
+
+# 板块词 → 东财板块名候选（有序：先暗线延伸板块，再本体板块）
+_WK_BK_ALIAS = {
+    '证券': ('参股券商', '参股期货', '证券'),
+    '银行': ('参股银行', '银行'),
+    '保险': ('参股保险', '保险'),
+    '多元金融': ('参股期货', '多元金融'),
+    '软件': ('软件开发',),
+    '房地产': ('房地产开发', '房地产服务'),
+    '国产替代': ('国产芯片', '半导体概念'),
+    '消费': ('新消费', '食品饮料'),
+    'AI 应用': ('人工智能',),
+    '大模型': ('AIGC概念', 'ChatGPT概念'),
+    '算力': ('算力概念', '算力租赁'),
+    'CPO': ('CPO概念', '光通信模块'),
+    '液冷': ('液冷概念', '数据中心'),
+    '稀土': ('稀土永磁', '稀土'),
+    '卫星': ('卫星导航', '商业航天'),
+    '电力': ('电力行业', '绿色电力'),
+    '核电': ('核电',),
+    '低空': ('低空经济',),
+    '光伏': ('光伏设备', '光伏概念'),
+    '储能': ('储能',),
+    '锂电': ('锂电池', '锂电'),
+    '固态': ('固态电池',),
+    '新能源车': ('新能源车', '汽车整车'),
+    '智能驾驶': ('智能驾驶', '无人驾驶'),
+    '激光雷达': ('激光雷达',),
+    '游戏': ('游戏', '云游戏'),
+    '传媒': ('文化传媒', '传媒'),
+    '航运': ('航运港口', '航运概念'),
+    '港口': ('港口',),
+    '石油': ('石油行业',),
+    '天然气': ('天然气',),
+    '黄金': ('黄金概念', '贵金属'),
+    '有色': ('有色金属', '工业金属'),
+    '种业': ('种业', '农业种植'),
+    '农业': ('农业种植', '农牧饲渔'),
+    '军工': ('军工', '国防军工'),
+    '创新药': ('创新药', '生物医药'),
+    '白酒': ('白酒',),
+    '机器人': ('人形机器人', '机器人概念'),
+    '减速器': ('减速器',),
+    '半导体': ('半导体概念', '半导体'),
+    '鸿蒙概念': ('鸿蒙概念',),
+    '数据要素': ('数据要素', '数据确权'),
+    '跨境电商': ('跨境电商',),
+    '电力核电': ('电力行业', '核电'),
+    '黄金有色': ('黄金概念', '有色金属'),
+    '石油天然气': ('石油行业', '天然气'),
+    '航运港口': ('航运港口',),
+    '游戏传媒': ('游戏', '文化传媒'),
+    '农业种业': ('种业', '农业种植'),
+    '光伏储能': ('光伏概念', '储能'),
+    '锂电固态': ('锂电池', '固态电池'),
+}
+_WK_BK_NOISE = ('融资融券', '昨日', '百元股', '新进', '重仓', '持股', '预增', '破净', '低价股',
+                '微盘', 'ST', '富时', 'MSCI', '标普', '转债', '同花顺', '大盘', '中证', '上证')
+
+
+def _wk_bk_load():
+    """拉一次板块名→代码表：概念板块(m:90 t:3)+行业板块(m:90 t:2)，失败只试一次。"""
+    if _WK_BK_LOADED[0]:
+        return _WK_BK_CACHE
+    _WK_BK_LOADED[0] = True
+    for _fs in ('m:90+t:3', 'm:90+t:2'):
+        for _pn in range(1, 7):
+            _url = ('https://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
+                    '&fid=f3&fs=%s&fields=f12,f14') % (_pn, _fs)
+            try:
+                _txt, _ok = _getm(_url, 'wk_bk')
+            except Exception:
+                _ok = False
+            if not _ok or not _txt:
+                continue
+            try:
+                _rows = (json.loads(_txt).get('data') or {}).get('diff') or []
+            except Exception:
+                continue
+            for _x in _rows:
+                _n = str(_x.get('f14') or '')
+                _c = str(_x.get('f12') or '')
+                if _n and _c.startswith('BK') and _n not in _WK_BK_CACHE:
+                    _WK_BK_CACHE[_n] = _c
+    return _WK_BK_CACHE
+
+
+def _wk_bk_for(tok):
+    """板块词 → (板块名, 板块码)：按别名顺序找，先精确同名，再子串（剔除噪音板块）。"""
+    _bk = _wk_bk_load()
+    _cands = _WK_BK_ALIAS.get(tok) or (tok, tok + '概念')
+    for _k in _cands:
+        if _k in _bk:
+            return _k, _bk[_k]
+    for _k in _cands:
+        _hits = [_n for _n in _bk if _k and _k in _n and not any(_z in _n for _z in _WK_BK_NOISE)]
+        if _hits:
+            _best = sorted(_hits, key=lambda _n: (len(_n), _n))[0]
+            return _best, _bk[_best]
+    return '', ''
+
+
+def _wk_members(bk):
+    """板块成分（涨幅升序，低位票在前）：价格/涨幅/换手/量比/代码/名称/总市值/流通市值/行业。"""
+    if bk in _WK_MEM_CACHE:
+        return _WK_MEM_CACHE[bk]
+    _url = ('https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=100&po=0&np=1&fltt=2&invt=2'
+            '&fid=f3&fs=b:%s&fields=f2,f3,f8,f10,f12,f14,f20,f21,f100') % bk
+    _out = []
+    try:
+        _txt, _ok = _getm(_url, 'wk_bk_mem')
+        if _ok and _txt:
+            _out = (json.loads(_txt).get('data') or {}).get('diff') or []
+    except Exception:
+        _out = []
+    _WK_MEM_CACHE[bk] = _out
+    return _out
+
+
+def _wk_dark_one(tok):
+    """单个板块词 → 1 只「低位 + 主营错位」标的；取不到返回 None。"""
+    _name, _bk = _wk_bk_for(tok)
+    if not _bk:
+        return None
+    _rows = _wk_members(_bk)
+    if not _rows:
+        return None
+    _cand = []
+    for _x in _rows:
+        _c = str(_x.get('f12') or '')
+        _n = str(_x.get('f14') or '')
+        if not _c.startswith(('60', '00', '30')) or 'ST' in _n or '退' in _n:
+            continue
+        try:
+            _pct = float(_x.get('f3'))
+            _turn = float(_x.get('f8'))
+            _vr = float(_x.get('f10'))
+            _cap = float(_x.get('f21'))
+        except Exception:
+            continue
+        if not (30e8 <= _cap <= 800e8):
+            continue
+        if _pct > 5.5 or _pct < -4.5 or _turn < 1.0:
+            continue
+        _cand.append({'code': _c, 'name': _n, 'pct': _pct, 'turn': _turn, 'vr': _vr,
+                      'ind': str(_x.get('f100') or ''), 'bk': _name})
+    if not _cand:
+        return None
+    # 低位确认靠日K：位置≤45%、距60日高回撤≥15%、20日涨幅≤25%
+    _cand = sorted(_cand, key=lambda _x: (_x['vr'] or 0), reverse=True)[:10]
+    _best = None
+    for _x in _cand:
+        if _x['code'] in _WK_DARK_USED:
+            continue
+        _sym = ('sh' if _x['code'].startswith('6') else 'sz') + _x['code']
+        try:
+            _kl = _klines_em(_sym, 65)
+        except Exception:
+            _kl = []
+        if len(_kl) < 30:
+            continue
+        _cl = [_r[2] for _r in _kl if _r[2] > 0]
+        if len(_cl) < 30:
+            continue
+        _hi, _lo, _cur = max(_cl), min(_cl), _cl[-1]
+        if _hi <= _lo:
+            continue
+        _pos = (_cur - _lo) / (_hi - _lo)
+        _dd = (_hi - _cur) / _hi * 100
+        _p20 = (_cur / _cl[-21] - 1) * 100 if len(_cl) >= 21 else 0.0
+        if _pos > 0.45 or _dd < 15 or _p20 > 25:
+            continue
+        # 主营错位 = 不是本主题的原生行业（越错位越像暗线）
+        _native = ('机器人' in _x['ind'] or '设备' in _x['ind']) and '机器人' in _bk
+        _score = (1 - _pos) * 40 + min(_dd, 45) * 0.8 + (0 if _native else 3) + (0.4 if _x['vr'] >= 1.2 else 0)
+        if _best is None or _score > _best['score']:
+            _best = dict(_x, pos=_pos, dd=_dd, p20=_p20, score=_score)
+    return _best
+
+
+def _wk_dark(secs):
+    """一条消息 → 最多 2 只低位暗线（按影响板块逐个找，失败的板块跳过）。"""
+    _out = []
+    _seen_bk = set()
+    for _s in (secs or [])[:2]:
+        for _tok in [t.strip() for t in str(_s).split('、') if t.strip()][:2]:
+            if len(_out) >= 2:
+                break
+            _bn, _bc = _wk_bk_for(_tok)
+            if not _bc or _bc in _seen_bk:
+                continue
+            _seen_bk.add(_bc)
+            try:
+                _p = _wk_dark_one(_tok)
+            except Exception:
+                _p = None
+            if _p and _p['code'] not in _WK_DARK_USED:
+                _WK_DARK_USED.add(_p['code'])
+                _out.append(_p)
+    return _out
+
+
 def _wk_body(nw, n=170):
     _s = re.sub(r'\s+', ' ', str(nw.get('summary') or '')).strip()
     _s = re.sub(r'^[【\[][^】\]]{1,40}[】\]]', '', _s).strip()
@@ -27668,20 +27876,29 @@ def build_holiday_news():
               + _list)
 
     _detail = ('<div style="border-left:3px solid ' + TEAL + ';padding-left:9px;margin:16px 0 6px;">'
-               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 来源 / 影响板块）</span></div>')
+               '<span style="font-size:14.5px;font-weight:800;color:' + TEAL + ';">逐条看（时间 / 影响板块 / 低位暗线）</span></div>')
     for _i, _nw in enumerate(_items, 1):
         _col = _WK_CAT_COL.get(_wk_cat(_nw), '#9aa4b8')
         _body = _wk_body(_nw)
         _secs = _wk_sectors(_nw)
         _sec_txt = '、'.join(_secs) if _secs else '未明确映射（不硬凑）'
+        _dk = _wk_dark(_secs)
         _detail += ('<div style="background:#1b2333;border-left:3px solid ' + _col + ';border-radius:8px;'
                     'padding:10px 12px;margin:9px 0;">'
                     f'<div style="font-size:13.5px;font-weight:700;color:#fff;line-height:1.55;">{_i}. {_nw.get("title") or "（无标题）"}</div>'
                     + (f'<div style="font-size:12px;color:#c8d0e0;line-height:1.7;margin-top:6px;">{_body}</div>' if _body else '')
-                    + ('<div style="font-size:11.5px;color:#9aa4b8;line-height:1.7;margin-top:6px;">'
-                       f'🕐 消息发出时间：{_wk_time(_nw, _sun)}<br>📰 消息来源：{_wk_src(_nw)}</div>')
+                    + (f'<div style="font-size:11.5px;color:#9aa4b8;line-height:1.7;margin-top:6px;">'
+                       f'🕐 消息发出时间：{_wk_time(_nw, _sun)}</div>')
                     + (f'<div style="font-size:12px;color:{TEAL};line-height:1.6;margin-top:5px;">'
                        f'🧩 可能影响的概念板块：{_sec_txt}</div>')
+                    + ((('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
+                          f'line-height:1.8;color:#e9d18a;">🕵 低位暗线：') +
+                        '；'.join(
+                            f'<b>{str(_p["name"]).replace(" ", "")}</b>{_p["code"]}'
+                            f'（主营{_p["ind"] or "未分类"}·距高<span style="color:#7fd1a5;">-{_p["dd"]:.0f}%</span>·20日{_p["p20"]:+.0f}%）'
+                            for _p in _dk) + '</div>') if _dk else
+                       ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
+                        'line-height:1.7;color:#7d8699;">🕵 低位暗线：本板块暂无符合“低位+主营错位”的标的（不硬凑）</div>'))
                     + '</div>')
 
     _tail = ''
