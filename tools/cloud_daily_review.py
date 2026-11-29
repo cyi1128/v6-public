@@ -27472,6 +27472,18 @@ def _wk_norm_t(title):
     return re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(title or ''))
 
 
+def _wk_named(nw):
+    """这条新闻是否点名了某只 A 股（有名字才可能有原文证据）。"""
+    _m = _wk_names()
+    if not _m:
+        return False
+    _txt = str(nw.get('title') or '') + '｜' + str(nw.get('summary') or '')
+    for _n in _m:
+        if len(_n) >= 3 and _n not in _WK_NAME_STOP and _n in _txt:
+            return True
+    return False
+
+
 def _wk_pick(items, n=10):
     """重要性排序：先按档位保底（政策 2 / 产业 2 / 海外 1），再按分数补位；总数 n。
     去重：近似标题（相似度>0.58）+ 同事件（共享主题词）只留一条；
@@ -27489,7 +27501,7 @@ def _wk_pick(items, n=10):
         if _k in _keys:
             continue
         _keys.add(_k)
-        _c.append((-_wk_score(_nw), _i, _nw))
+        _c.append((-(_wk_score(_nw) + (3 if _wk_named(_nw) else 0)), _i, _nw))
     _c.sort(key=lambda x: (x[0], x[1]))
 
     _out, _cnt, _sec_cnt = [], {'政策': 0, '产业': 0, '海外': 0, '公司': 0}, {}
@@ -27501,8 +27513,8 @@ def _wk_pick(items, n=10):
         _cat = _wk_cat(nw)
         if _cnt[_cat] >= _cap[_cat]:
             return False
-        if _cat == '公司' and len(_out) < n - 1:
-            return False   # 公司级只在最后兜底补位
+        if _cat == '公司' and len(_out) < n - 3:
+            return False   # 公司级不占前段，留三个位兜底
         _secs = _wk_sectors(nw)
         _p = _secs[0] if _secs else ''
         if _p and _sec_cnt.get(_p, 0) >= _sec_lim:
@@ -27891,6 +27903,9 @@ def _wk_sentence(title, body, name):
     return str(title or '')[:90] if name in str(title or '') else ''
 
 
+_WK_POS = ('中标', '订单', '签约', '签署', '合作', '投产', '达产', '供货', '量产', '获批', '增持',
+           '收购', '参股', '扩产', '涨价', '合同', '定点', '交付', '开工', '并网', '入选', '成立', '增资')
+
 _WK_NEG = ('终止', '亏损', '下滑', '立案', '处罚', '减持', '解约', '取消', '暂停', '召回',
            '下调', '退市', '被查', '诉讼', '质押', '逾期', '违约', '暴雷', '减值')
 
@@ -27936,6 +27951,8 @@ def _wk_dark_news(nw):
         _ev = _wk_sentence(_t, _b, _n)
         if not _ev or any(_k in _ev for _k in _WK_NEG):
             continue
+        if not any(_k in _ev for _k in _WK_POS):
+            continue   # 只点名、没有具体事件(订单/合同/投产/合作)的不算受益
         _ind = str(_x.get('f100') or '') or '主营'
         _causal = ('因为「%s」，所以%s（%s）直接受益，证据是本条新闻原文点名%s（引号内即原文）'
                    % (_ev, _n, _ind, _n))
