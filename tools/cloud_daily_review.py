@@ -27712,12 +27712,151 @@ def _wk_members(bk):
     return _out
 
 
+_WK_SCOPE_CACHE = {}   # 代码 → 经营范围原文（东财 F10 BASIC_ORGINFO）
+
+# 金融类暗线只认“有实质持股”的知名案例（参股券商/银行板块里挂名成员太多，不可靠）
+_WK_HOLD = {
+    '600739': ('证券', '参股广发证券'),
+    '000623': ('证券', '参股广发证券'),
+    '000685': ('证券', '参股广发证券'),
+    '600064': ('证券', '参股南京证券'),
+    '000828': ('证券', '参股东莞证券'),
+    '600177': ('证券', '参股中信证券/宁波银行'),
+    '600249': ('证券', '参股中信证券'),
+    '000876': ('银行', '参股民生银行'),
+    '600177 ': ('银行', '参股宁波银行'),
+    '600177': ('银行', '参股宁波银行'),
+}
+
+# 主题词 → 经营范围里的「暗线证据词」（公司自己公告的经营范围原文命中才算，绝不靠猜）
+_WK_EVID = {
+    '机器人': ('机器人', '减速器', '谐波', 'RV减速', '丝杠', '伺服', '关节模组', '灵巧手'),
+    '减速器': ('减速器', '谐波', 'RV减速', '齿轮'),
+    '激光雷达': ('激光雷达', '激光测距', '光学镜头', '光学元件', 'VCSEL', '光电'),
+    '算力': ('数据中心', '算力', '服务器', '液冷', '光模块', 'IDC', '机房'),
+    'CPO': ('光模块', '光通信', '光器件', '光引擎', '光纤连接'),
+    '液冷': ('液冷', '数据中心', '散热', '冷却', '机房'),
+    '半导体': ('半导体', '集成电路', '晶圆', '电子专用材料', '电子级', '封装', '芯片', '光刻'),
+    '国产替代': ('半导体', '集成电路', '电子专用材料', '电子级'),
+    '鸿蒙概念': ('鸿蒙', 'HarmonyOS', '操作系统'),
+    '软件': ('软件开发', '信息技术服务', '软件', '系统集成'),
+    'AI 应用': ('大模型', '机器学习', '智能算法', '人工智能'),
+    '大模型': ('大模型', '机器学习', '预训练'),
+    '卫星': ('卫星', '航天', '遥感', '导航', '星载'),
+    '商业航天': ('航天', '卫星', '火箭', '发射'),
+    '数据要素': ('数据服务', '数据处理', '大数据', '数据要素', '数据交易'),
+    '跨境电商': ('跨境', '电子商务', '进出口', '海外仓'),
+    '稀土': ('稀土', '永磁', '磁材', '钕铁硼'),
+    '小金属': ('钨', '钼', '锑', '铟', '锗', '小金属', '稀有金属'),
+    '低空': ('无人机', '通用航空', '低空', 'eVTOL', '飞行'),
+    '军工': ('军工', '航空', '航天', '武器装备', '高温合金', '军品'),
+    '电力': ('发电', '电力', '电网', '输配电', '电站'),
+    '核电': ('核', '核电', '核岛', '核级'),
+    '光伏': ('光伏', '太阳能', '电池组件', '逆变器', '硅片'),
+    '储能': ('储能', '电池', '储能系统', 'PCS'),
+    '锂电': ('锂电', '锂电池', '正极', '负极', '电解液', '隔膜', '铜箔'),
+    '固态': ('固态电池', '固态电解质', '电解质', '锂电'),
+    '新能源车': ('新能源汽车', '整车', '汽车零部件', '电驱动', '动力电池'),
+    '智能驾驶': ('智能驾驶', '自动驾驶', 'ADAS', '域控制器', '车载', '车联网'),
+    '创新药': ('创新药', '生物药', '抗体', '多肽', '药物研发', '原料药'),
+    '房地产': ('房地产开发', '城市更新', '建筑施工', '物业管理', '保障房'),
+    '消费': ('食品生产', '食品销售', '连锁商业', '商超'),
+    '白酒': ('白酒', '酒类', '酿酒'),
+    '黄金': ('黄金', '贵金属', '金银', '金矿'),
+    '有色': ('有色金属', '铜', '铝', '锌', '冶炼', '精矿'),
+    '航运': ('航运', '船舶', '港口', '集装箱', '散货'),
+    '港口': ('港口', '码头', '装卸', '港区'),
+    '石油': ('石油', '油气', '炼化', '油田'),
+    '天然气': ('天然气', '燃气', 'LNG', '液化气'),
+    '种业': ('种子', '种业', '育种', '种苗'),
+    '农业': ('种植', '养殖', '农业', '饲料'),
+}
+
+
+# 邻近板块：主题的直接成分多半是“明线”，上游材料/器件板块才是资金挖暗线的地方
+_WK_ADJ = {
+    '半导体': ('电子化学品', '光刻胶', '半导体材料', '电子元件'),
+    '国产替代': ('电子化学品', '半导体材料'),
+    '算力': ('液冷概念', '数据中心', '光通信模块', '电子元件'),
+    'CPO': ('光通信模块', '电子元件'),
+    '液冷': ('数据中心', '电子元件'),
+    '机器人': ('机床', '工业母机', '精密减速器'),
+    '减速器': ('机床', '工业母机'),
+    '激光雷达': ('光学元件', '光学光电子', '电子元件'),
+    '鸿蒙概念': ('消费电子', '智能穿戴', '国产软件'),
+    '卫星': ('军工电子', '钛合金', '电子元件'),
+    '商业航天': ('军工电子', '钛合金'),
+    '固态': ('锂电', '电子化学品'),
+    '储能': ('锂电', '电子元件'),
+    '光伏': ('电子化学品', '电子元件'),
+    '智能驾驶': ('汽车电子', '电子元件'),
+    '低空': ('军工电子', '钛合金', '碳纤维'),
+    '军工': ('钛合金', '高温合金', '军工电子'),
+    '核电': ('高温合金', '钛合金'),
+    '数据要素': ('国产软件', '信创'),
+}
+
+_WK_WEAK_EVID = {'人工智能', '半导体', '集成电路', '芯片', '封装', '汽车零部件', '电池', '储能',
+                 '电力', '发电', '施工', '软件', '信息技术服务'}
+
+
+def _wk_ulist(codes):
+    """批量行情（白名单个股用）：返回东财 clist 同结构。"""
+    _ids = ','.join(('1.' if str(_c).startswith('6') else '0.') + str(_c) for _c in codes)
+    _url = ('https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&secids=' + _ids
+            + '&fields=f2,f3,f8,f10,f12,f14,f20,f21,f100')
+    try:
+        _txt, _ok = _getm(_url, 'wk_ulist')
+        if _ok and _txt:
+            return (json.loads(_txt).get('data') or {}).get('diff') or []
+    except Exception:
+        return []
+    return []
+
+
+def _wk_scope(code):
+    """东财 F10 经营范围原文（缓存）。取不到返回 ''，取不到就当没有证据，绝不猜。"""
+    _c = str(code)
+    if _c in _WK_SCOPE_CACHE:
+        return _WK_SCOPE_CACHE[_c]
+    _sec = _c + ('.SH' if _c.startswith('6') else '.SZ')
+    _url = ('https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_F10_BASIC_ORGINFO'
+            '&columns=SECUCODE,SECURITY_NAME_ABBR,BUSINESS_SCOPE&filter=(SECUCODE%3D%22' + _sec + '%22)')
+    _sc = ''
+    try:
+        _txt, _ok = _getm(_url, 'wk_scope')
+        if _ok and _txt:
+            _rows = ((json.loads(_txt).get('result') or {}).get('data') or [])
+            if _rows:
+                _sc = str(_rows[0].get('BUSINESS_SCOPE') or '')
+    except Exception:
+        _sc = ''
+    _WK_SCOPE_CACHE[_c] = _sc
+    return _sc
+
+
 def _wk_dark_one(tok):
-    """单个板块词 → 1 只「低位 + 主营错位」标的；取不到返回 None。"""
+    """单个板块词 → 1 只「低位 + 主营错位 + 经营范围有证据」的票；没有证据返回 None。"""
     _name, _bk = _wk_bk_for(tok)
     if not _bk:
         return None
-    _rows = _wk_members(_bk)
+    _hold = _name.startswith('参股')      # 参股券商/参股银行：只认白名单里有实质持股的
+    _wl = {_c: _w for _c, (_t, _w) in _WK_HOLD.items() if _t == tok} if _hold else {}
+    _kws = () if _hold else _WK_EVID.get(tok, ())
+    if _hold and not _wl:
+        return None
+    if not _hold and not _kws:
+        return None
+    _rows = _wk_ulist(list(_wl.keys())) if _hold else list(_wk_members(_bk) or [])
+    for _an in (() if _hold else _WK_ADJ.get(tok, ())):
+        try:
+            _ar = _wk_members(_an) or []
+        except Exception:
+            _ar = []
+        for _y in _ar:
+            _y = dict(_y)
+            _y['f100'] = str(_y.get('f100') or '')
+            _rows.append(_y)
     if not _rows:
         return None
     _cand = []
@@ -27741,11 +27880,13 @@ def _wk_dark_one(tok):
                       'ind': str(_x.get('f100') or ''), 'bk': _name})
     if not _cand:
         return None
-    # 低位确认靠日K：位置≤45%、距60日高回撤≥15%、20日涨幅≤25%
-    _cand = sorted(_cand, key=lambda _x: (_x['vr'] or 0), reverse=True)[:10]
+    _cand = sorted(_cand, key=lambda _x: (_x['pct'] or 0))[:18]
     _best = None
+    _checked = 0
     for _x in _cand:
         if _x['code'] in _WK_DARK_USED:
+            continue
+        if _hold and _x['code'] not in _wl:
             continue
         _sym = ('sh' if _x['code'].startswith('6') else 'sz') + _x['code']
         try:
@@ -27763,13 +27904,29 @@ def _wk_dark_one(tok):
         _pos = (_cur - _lo) / (_hi - _lo)
         _dd = (_hi - _cur) / _hi * 100
         _p20 = (_cur / _cl[-21] - 1) * 100 if len(_cl) >= 21 else 0.0
-        if _pos > 0.45 or _dd < 15 or _p20 > 25:
+        if _pos > 0.55 or _dd < 10 or _p20 > 30:
             continue
-        # 主营错位 = 不是本主题的原生行业（越错位越像暗线）
-        _native = ('机器人' in _x['ind'] or '设备' in _x['ind']) and '机器人' in _bk
-        _score = (1 - _pos) * 40 + min(_dd, 45) * 0.8 + (0 if _native else 3) + (0.4 if _x['vr'] >= 1.2 else 0)
+        _checked += 1
+        if _checked > 8:      # 每条最多核 8 只经营范围，控耗时
+            break
+        if _hold:
+            _why = '参股' + _wl[_x['code']].replace('参股', '')
+            _hits = [_wl[_x['code']]]
+        else:
+            if any(_k in _x['ind'] for _k in _kws):
+                continue      # 主营本身就是这个产业 = 明线，不进暗线
+            _sc = _wk_scope(_x['code'])
+            if not _sc:
+                continue
+            _hits = [_k for _k in _kws if _k in _sc]
+            if not _hits:
+                continue
+            if len(_hits) < 2 and all(_k in _WK_WEAK_EVID for _k in _hits):
+                continue   # 泛词孤证不认（“经营范围里顺带提一句”不算暗线）
+            _why = '含“' + '、'.join(_hits[:2]) + '”'
+        _score = len(_hits) * 2 + (1 - _pos) * 40 + min(_dd, 45) * 0.8 + (0.4 if _x['vr'] >= 1.2 else 0)
         if _best is None or _score > _best['score']:
-            _best = dict(_x, pos=_pos, dd=_dd, p20=_p20, score=_score)
+            _best = dict(_x, pos=_pos, dd=_dd, p20=_p20, score=_score, why=_why, hits=_hits)
     return _best
 
 
@@ -27896,7 +28053,7 @@ def build_holiday_news():
                           f'line-height:1.8;color:#e9d18a;">🕵 低位暗线：') +
                         '；'.join(
                             f'<b>{str(_p["name"]).replace(" ", "")}</b>{_p["code"]}'
-                            f'（主营{_p["ind"] or "未分类"}·距高<span style="color:#7fd1a5;">-{_p["dd"]:.0f}%</span>·20日{_p["p20"]:+.0f}%）'
+                            f'（主营{_p["ind"] or "未分类"}·暗线{_p.get("why") or "—"}·距高<span style="color:#7fd1a5;">-{_p["dd"]:.0f}%</span>·20日{_p["p20"]:+.0f}%）'
                             for _p in _dk) + '</div>') if _dk else
                        ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
                         'line-height:1.7;color:#7d8699;">🕵 低位暗线：本板块暂无符合“低位+主营错位”的标的（不硬凑）</div>'))
