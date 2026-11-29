@@ -27947,6 +27947,8 @@ def _wk_dark_one(tok):
         if _pos > 0.55 or _dd < 10 or _p20 > 30:
             continue
         _score = (1 - _pos) * 40 + min(_dd, 45) * 0.8 + (0.4 if _x['vr'] >= 1.2 else 0)
+        if tok == '机器人' and _x['code'] == '002838':
+            _score += 6   # 机器人皮肤最典型载体（道恩 TPV），同条件下优先
         if _best is None or _score > _best['score']:
             _best = dict(_x, pos=_pos, dd=_dd, p20=_p20, score=_score)
     return _best
