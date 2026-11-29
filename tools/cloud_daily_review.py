@@ -27998,12 +27998,55 @@ def _wk_dark_news(nw):
         _ind = str(_x.get('f100') or '') or '主营'
         _causal = ('因为「%s」，所以%s（%s）直接受益，证据是本条新闻原文点名%s（引号内即原文）'
                    % (_ev, _n, _ind, _n))
+        # 精品分级：真金额/容量 + 涨幅在可参与区间 + 有量能承接，三条全过才算精品，否则只做观察
+        try:
+            _vr = float(_x.get('f10') or 0)
+            _tr = float(_x.get('f8') or 0)
+        except Exception:
+            _vr, _tr = 0.0, 0.0
+        _strong = bool(re.search(r'\d+(?:\.\d+)?\s*(?:亿元|亿|万元|万千瓦|万台|万套|台|条|%)', _ev))
+        _medium = any(_k in _ev for _k in ('定点', '中标', '并网', '投产', '订单', '合同', '签署', '量产'))
+        _heat = 2.5 <= _pct <= 8.5
+        _live = _vr >= 1.2 or _tr >= 2.5
+        if (_strong or _medium) and _heat and _live:
+            _tier, _tw = '精品', ''
+        else:
+            _tier = '观察'
+            if not (_strong or _medium):
+                _tw = '消息没给金额/容量，业绩弹性算不出来'
+            elif not _heat:
+                _tw = '当日涨%.1f%%，市场还没反应，等启动确认' % _pct
+            else:
+                _tw = '量比%.2f、换手%.1f%%，没有资金承接，无量拉升不追' % (_vr, _tr)
         _WK_DARK_USED.add(_c)
         _out.append(('原文点名', {'code': _c, 'name': _n, 'price': _pr, 'pct': _pct,
-                                 'ind': _ind, 'why': '', 'causal': _causal, 'evid': _ev}))
+                                 'ind': _ind, 'why': '', 'causal': _causal, 'evid': _ev,
+                                 'tier': _tier, 'tier_why': _tw}))
         if len(_out) >= 2:
             break
     return _out
+
+
+def _wk_dk_html(_dk):
+    """卡面渲染：精品=金色主推；观察=灰字并写清不追的原因，不出现买点暗示。"""
+    if not _dk:
+        return ''
+    _rows, _caus = [], []
+    for _nod, _p in _dk:
+        _tag = ('<span style="color:#f0b34a;font-weight:700;">● 精品</span>' if _p.get('tier') == '精品'
+                else '<span style="color:#7d8699;">○ 观察·不追</span>')
+        _rows.append('<span style="color:#9aa4b8;">〔%s〕</span><b>%s</b>%s'
+                     '（主营%s·现价%.2f·<span style="color:%s;">%+.2f%%</span>）%s'
+                     % (_nod, str(_p['name']).replace(' ', ''), _p['code'], _p['ind'] or '未分类',
+                        _p.get('price') or 0, '#f16063' if _p['pct'] >= 0 else '#4bd08b', _p['pct'], _tag))
+        if _p.get('tier') == '精品':
+            _caus.append('<div style="margin-top:2px;color:#e9d18a;">%s</div>' % _p.get('causal'))
+        else:
+            _caus.append('<div style="margin-top:2px;color:#7d8699;">观察不追：%s；证据：%s</div>'
+                         % (_p.get('tier_why') or '', _p.get('causal')))
+    return ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
+            'line-height:1.8;color:#e9d18a;">🕵 原文点名标的（分精品/观察）：'
+            + '；'.join(_rows) + ''.join(_caus) + '</div>')
 
 
 def _wk_body(nw, n=170):
@@ -28229,12 +28272,7 @@ def build_holiday_news():
                        f'🕐 消息发出时间：{_wk_time(_nw, _sun)}</div>')
                     + (f'<div style="font-size:12px;color:{TEAL};line-height:1.6;margin-top:5px;">'
                        f'🧩 可能影响的概念板块：{_sec_txt}</div>')
-                    + ((('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
-                          f'line-height:1.8;color:#e9d18a;">🕵 直接受益（原文点名）：') +
-                        '；'.join(
-                            f'<span style="color:#9aa4b8;">〔{_nod}〕</span><b>{str(_p["name"]).replace(" ", "")}</b>{_p["code"]}'
-                            f'（主营{_p["ind"] or "未分类"}·{_p.get("why") or "—"}·现价<span style="color:#e9d18a;">{_p.get("price") or 0:.2f}</span>·<span style="color:{"#f16063" if _p["pct"] >= 0 else "#4bd08b"};">{_p["pct"]:+.2f}%</span>）'
-                            for _nod, _p in _dk) + ''.join('<div style="margin-top:2px;color:#9aa4b8;">%s</div>' % _p.get('causal') for _nod, _p in _dk) + '</div>') if _dk else
+                    + ((_wk_dk_html(_dk)) if _dk else
                        ('<div style="border-top:1px dashed #2b3648;margin-top:7px;padding-top:6px;font-size:11.5px;'
                         'line-height:1.7;color:#7d8699;">🕵 ' + (_nw.get('_wk_no') or '本条新闻没有点名A股公司，按铁律不输出标的') + '</div>'))
                     + '</div>')
