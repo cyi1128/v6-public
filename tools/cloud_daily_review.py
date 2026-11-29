@@ -27880,7 +27880,7 @@ def _wk_dark_one(tok):
                       'ind': str(_x.get('f100') or ''), 'bk': _name})
     if not _cand:
         return None
-    _cand = sorted(_cand, key=lambda _x: (_x['pct'] or 0))[:18]
+    _cand = sorted(_cand, key=lambda _x: (_x['pct'] or 0))[:26]
     _best = None
     _checked = 0
     for _x in _cand:
@@ -27907,7 +27907,7 @@ def _wk_dark_one(tok):
         if _pos > 0.55 or _dd < 10 or _p20 > 30:
             continue
         _checked += 1
-        if _checked > 8:      # 每条最多核 8 只经营范围，控耗时
+        if _checked > 12:     # 每条最多核 12 只经营范围，控耗时
             break
         if _hold:
             _why = '参股' + _wl[_x['code']].replace('参股', '')
