@@ -540,5 +540,6 @@
  "warn|2026-11-30": true,
  "auction|2026-11-30": true,
  "open|2026-11-30": true,
- "hourly|2026-11-30|10": true
+ "hourly|2026-11-30|10": true,
+ "news2h|2026-11-30|1002": true
 }
