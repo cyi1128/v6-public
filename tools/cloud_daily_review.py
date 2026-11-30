@@ -7902,272 +7902,166 @@ def _focus_stocks(d, news):
 
 
 def build_pre():
-    """盘前速递 08:30：今日操盘地图（外盘一句话→事件驱动主线→主线方向→板块风向→新闻四类→利好利空精选→操作清单）。"""
+    """盘前速递 08:30 · 盘前作战蓝图（证据制 v9）：
+    定调 → 隔夜背景 → 国家政策 → 证据主线（原文点名+因果句+精品/观察）→ 精品操作卡（确认/失效位）
+    → 排雷与不追 → 节奏锚点 → 早盘事件汇总（原样保留）。
+    旧版五维评分/板块风向/四类新闻/LLM操作清单全部下线：伪精度和概念沾边不再上卡。"""
     gl = get_global()
     gl_avg = sum(p for _, _, p in gl) / max(len(gl), 1) if gl else 0.0
-    news = get_news(40)
-    intel = _event_intel(news)
-    d = get_pools()
     one = _global_one_line()
-    w1, w2, w3 = _mainline_3(gl_avg, news, d)
-    strong, weak = _sector_wind(d, news)
-    cats, _ = _cat_news(news)
-    _pre_news_map = _pre_news_deep(news)
-    good, bad = _goodbad_action(news, _pre_news_map)
-    watch, avoid, hold_rows = _action_list(news, d, gl_avg, _pre_news_map)
-    # v80-D（用户 2026-11-10「⑧我明确禁止不让用明面的主营业务，要使用大模型的暗线」）：
-    # 可关注/坚决回避的票单独再深挖一轮，暗线只认模型输出；模型不回就**不印暗线行**，
-    # 绝不回落到 _dark_fact / _dark_solid 的主营构成（那正是用户反复否定的明面业务）。
-    _op_map = {}
-    try:
-        _oa_names = []
-        for _x in (list(watch) + list(avoid)):
-            _nmx = str(_x[0] if isinstance(_x, (list, tuple)) else _x).split('（')[0].split('(')[0].strip()
-            if _nmx and _nmx not in _oa_names:
-                _oa_names.append(_nmx)
-        _oa_focus = [(_nmx, (_name_to_code(_nmx) or _nmx), '—', '盘面', None, None, '关注')
-                     for _nmx in _oa_names[:8]]
-        if _oa_focus:
-            _op_map = _focus_deep(_oa_focus)
-        print('[pre] 操作清单暗线 模型覆盖 %d/%d' % (len(_op_map), len(_oa_focus)))
-    except Exception as _oe:
-        _op_map = {}
-        print('[pre] 操作清单暗线异常:', repr(_oe)[:80])
-    ds_html = _pre_ds(news, intel)
-    # —— 事件驱动主线小节（量化评分 Top3，紧跟时事核心）——
-    # v80-A18（用户指令「驱动主线展示暗线逻辑」）：每条事件主线补一条暗线，一次批量调用
-    _ev_lines = []
-    try:
-        _ml3 = (intel.get('mainlines') or [])[:3]
-        if _ml3:
-            _frE = ask_deepseek({
-                'task': 'pre_main_dark',
-                'items': [{'s': m['sec'], 't': '；'.join(m['tops'][:3]), 'd': m.get('latest', ''),
-                           'n': m['n'], 'net': m['net']} for m in _ml3],
-                'format': ('你是事件驱动主线量化评分分析师。给下面每条「事件驱动主线」做五维打分并映射到A股个股。\n'
-                           '评分权重：事件催化强度30%、资金认可深度25%、板块内部结构与情绪20%、持续性20%、风险约束5%。\n'
-                           '五维各给0-100整数分（s1~s5对应上述五维），total 为加权总分(0-100)。\n'
-                           '区分度是硬要求：不许三条都85分以上，主题发酵早期的主线必须明显低分，并在 qualify 里写「优先级低于前几条」。\n'
-                           '个股分三层，每层都要「名称+6位代码」：\n'
-                           '  t1 龙头锚：名称+代码+当日状态；\n'
-                           '  t2 连板梯队：名称+代码+第几板；\n'
-                           '  t3 首板/细分环节：名称+代码+环节定位。\n'
-                           '写不出具体票的那层就留空，不许拿行业名词占位。\n'
-                           'low=低位替代标的（1-3只）：名称+代码+低位逻辑（估值/位置/涨幅滞后，带具体数字）+主线贴合度+最大短板。\n'
-                           'dark=暗线贴合个股（1-2只）：名称+代码+隐形连接的具体形式（参股卡位/体外资产映射/技术同源/事件已发生但标签未贴/双重暗线交叉）'
-                           '+可证伪性(强/中强/中/偏弱)+验证节点。必须落到具体票，只写行业环节的一律不合格。\n'
-                           'qualify=核心定性一句话(≤20字)；next=次日关键观察(给具体指标)；concl=个股结构一句话小结。\n'
-                           '禁止万能句（值得关注/注意风险）、禁止设问句、禁止列表符号。\n'
-                           '只输出JSON：{"lines":[{"sec":"主线名","s1":88,"s2":75,"s3":60,"s4":70,"s5":55,"total":76,'
-                           '"qualify":"","next":"","t1":"","t2":"","t3":"","low":"","dark":"","concl":""}]}'),
-            }, purpose='pre_main_dark')
-            if _frE:
-                _fjE = json.loads(_frE[_frE.find('{'):_frE.rfind('}') + 1])
-                _ev_lines = [x for x in (_fjE.get('lines') or []) if isinstance(x, dict)]
-                print('[pre] 主线五维评分 条数=%d' % len(_ev_lines))
-    except Exception as _ee:
-        print('[pre] 主线评分异常:', repr(_ee)[:80])
-    _ev_rows = ''
-    if _ev_lines:
-        # ① 主线排序表
-        _tb = ('<div style="background:#1f2635;border-radius:6px;padding:6px 8px;margin:4px 0;">'
-               '<div style="font-size:11px;color:' + GREY + ';">排名 ｜ 主线 ｜ 综合分 ｜ 核心定性 ｜ 次日关键观察</div>')
-        for _k, _e in enumerate(_ev_lines[:3], 1):
-            _tb += ('<div style="font-size:12px;color:#e9ecef;margin-top:3px;line-height:1.5;">'
-                    + str(_k) + '. <b>' + str(_e.get('sec', '')) + '</b> '
-                    + '<span style="color:' + GOLD + ';font-weight:700;">' + str(_e.get('total', '')) + '分</span> '
-                    + '<span style="color:#c8d0e0;">' + str(_e.get('qualify', ''))[:30] + '</span> '
-                    + '<span style="color:' + TEAL + ';">观察：' + str(_e.get('next', ''))[:26] + '</span></div>')
-        _tb += '</div>'
-        _ev_rows += _tb
-        # ② 逐条展开（五维分项 + 三层个股 + 低位替代 + 暗线贴合 + 结论）
-        for _k, _e in enumerate(_ev_lines[:3], 1):
-            _srow = ' ｜ '.join('%s %s' % (n, _e.get(c))
-                                for n, c in (('催化', 's1'), ('资金', 's2'), ('结构', 's3'), ('持续', 's4'), ('风险', 's5'))
-                                if str(_e.get(c) or '').strip())
-            _ev_rows += ('<div style="background:#1f2635;border-left:3px solid ' + GOLD + ';border-radius:6px;padding:7px 9px;margin:5px 0;">'
-                         '<div style="font-size:13px;color:#fff;"><b>' + str(_k) + '. ' + str(_e.get('sec', '')) + '</b> '
-                         '<span style="color:' + GOLD + ';font-weight:700;">综合' + str(_e.get('total', '')) + '分</span>'
-                         '<span style="color:' + GREY + ';font-size:11px;"> ｜ ' + str(_e.get('qualify', '')) + '</span></div>'
-                         + ('<div style="font-size:11px;color:' + GREY + ';margin-top:2px;">📊 五维：' + _srow + '</div>' if _srow else '')
-                         + ('<div style="font-size:12px;color:#e9ecef;margin-top:3px;line-height:1.5;">🐉 ' + str(_e.get('t1', '')) + '</div>' if _e.get('t1') else '')
-                         + ('<div style="font-size:12px;color:#e9ecef;margin-top:1px;line-height:1.5;">🏛 ' + str(_e.get('t2', '')) + '</div>' if _e.get('t2') else '')
-                         + ('<div style="font-size:12px;color:#e9ecef;margin-top:1px;line-height:1.5;">🧲 ' + str(_e.get('t3', '')) + '</div>' if _e.get('t3') else '')
-                         + ('<div style="font-size:12px;color:' + TEAL + ';margin-top:3px;line-height:1.5;">🔁 低位替代：' + str(_e.get('low', '')) + '</div>' if _e.get('low') else '')
-                         + ('<div style="font-size:12px;color:#a78bfa;margin-top:2px;line-height:1.6;">🕳 暗线贴合：' + str(_e.get('dark', '')) + '</div>' if _e.get('dark') else '')
-                         + ('<div style="font-size:12px;color:' + GREY + ';margin-top:3px;line-height:1.5;">🧾 ' + str(_e.get('concl', '')) + '</div>' if _e.get('concl') else '')
-                         + '</div>')
-    if not _ev_rows:
-        # 模型没返回结构化评分：保留「事件条数+代表」简版，不印主营、不硬编暗线
-        for _im, m in enumerate(intel.get('mainlines') or []):
-            _lt = m['latest'][11:16] if len(m.get('latest', '')) >= 16 else m.get('latest', '')
-            _ev_rows += ('<div style="background:#1f2635;border-left:3px solid ' + GOLD + ';border-radius:6px;padding:6px 8px;margin:5px 0;">'
-                         '<div style="font-size:13px;color:#fff;"><b>' + m['sec'] + '</b> '
-                         '<span style="color:' + GREY + ';font-size:12px;">事件' + str(m['n']) + '条 ｜ 净情绪'
-                         + ('+' if m['net'] > 0 else '') + str(m['net']) + ' ｜ 最新' + _lt + '</span></div>'
-                         '<div style="font-size:12px;color:' + TEAL + ';">代表：' + '；'.join(m['tops'][:2]) + '</div></div>')
-    if not _ev_rows:
-        _ev_rows = '<div style="color:' + GREY + ';font-size:13px;">今天没有能带动板块的硬事件，消息面偏散，等明天的新催化</div>'
-    _ev_block = ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">📡 事件驱动主线（五维评分·紧跟时事）</div>' + _ev_rows)
-    def _sw_line(mark, col, sec, why, kind):
-        _dk2 = _SW_DARK.get((kind, sec), '')
-        return ('<div style="margin:5px 0;font-size:13px;">' + mark + ' <b style="color:' + col + ';">' + sec + '</b>'
-                + ' <span style="color:' + GREY + ';font-size:12px;">— ' + why + '</span>'
-                + (('<div style="color:#a78bfa;font-size:12px;line-height:1.6;margin:2px 0 0 16px;">🔍 暗线：' + _dk2 + '</div>') if _dk2 else '')
-                + '</div>')
-    s_strong = ''.join(_sw_line('🟢', RED, sec, why, '强') for sec, why in strong)
-    s_weak = ''.join(_sw_line('🔴', GREEN, sec, why, '弱') for sec, why in weak)
-    news_rows = ''
-    _hot_nm = []
-    for cat in ('政策/监管', '产业/行业', '公司大事', '国际/外围'):
-        items = cats[cat]
-        if not items:
+    # 盘前窗口=昨收→今晨：多页抓全隔夜电报，别只拿最新60条漏掉前半夜的硬事件
+    _yst = (_bj_now() - timedelta(days=1)).strftime('%Y-%m-%d')
+    _alln, _pg, _okn = _wk_fetch_multi(_yst, max_pages=6)
+    news = [x for x in _alln if (_wk_news_date(x) or '') >= _yst] or get_news(60)
+    d = get_pools()
+
+    # —— 证据扫描：原文点名 + 同句具体动作 + 精品/观察分级（与周末卡同一套铁律）——
+    _WK_DARK_USED.clear()
+    _ev, _hi, _neg = [], [], []
+    for _nw in news:
+        _dk = _wk_dark_news(_nw)
+        if _dk:
+            _ev.append((_nw, _dk))
             continue
-        rows = ''
-        for nw in items:
-            _dn = _pre_news_map.get(_pre_key(nw['title']))
-            if _dn and _dn.get('why'):
-                _gd, _bd = _dn.get('good') or '', _dn.get('bad') or ''
-                _lg, _wh, _ac = _dn.get('logic') or '', _dn['why'], _dn.get('act') or ''
-                _sec2 = _dn.get('sec') or ''
-                # v80-A18：产业/行业、国际/外围这两类只留一段暗线（利好/利空/大白话/操作/板块括注全砍）
-                if cat in ('产业/行业', '国际/外围'):
-                    plain = '🔍 暗线：' + (_lg or _wh)
-                else:
-                    plain = ('✅ ' + _gd + '<br>⚠️ ' + _bd + '<br>🧠 逻辑：' + _lg + '<br>👉 大白话：' + _wh
-                             + ('<br>💡 操作：' + _ac if _ac else '')
-                             + (('｜板块：' + _sec2) if _sec2 else ''))
-                _rg2 = bool(_gd) and ('无明显' not in _gd)
-                _rb2 = bool(_bd) and ('无明显' not in _bd)
-                tag = '利好' if (_rg2 and not _rb2) else ('利空' if (_rb2 and not _rg2) else ('双向' if (_rg2 and _rb2) else ''))
-            else:
-                # 模型未判读：不出规则版判读，但必须给真实主营实据暗线（v7.9x16）
-                plain = _news_dark((nw.get('title') or '') + ' ' + (nw.get('summary') or ''), _hot_nm)
-                if plain:
-                    plain = '🏷 主业：' + plain
-                _sec2 = ''
-                tag = ''
-            tag_html = (f'<span style="background:{RED if tag=="利好" else GREEN if tag=="利空" else GREY};'
-                        f'color:#161b26;border-radius:4px;padding:0 6px;font-size:11px;font-weight:700;">{tag}</span>') if tag else ''
-            rows += ('<div style="background:#1f2635;border-left:3px solid ' + GOLD + ';border-radius:6px;padding:6px 8px;margin:5px 0;">'
-                     '<div style="font-size:12px;color:' + GREY + ';">' + (nw['ts'][11:16] if len(nw.get('ts', '')) >= 16 else nw.get('ts', '')) + ' ' + tag_html + '</div>'
-                     '<div style="font-size:13px;color:#e9ecef;">' + nw['title'][:60] + '</div>'
-                     + (('<div style="font-size:12px;color:' + TEAL + ';line-height:1.6;">👉 ' + plain + (('｜板块：' + _sec2) if _sec2 else '') + '</div>') if plain else '') + '</div>')
-        news_rows += '<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">▍' + cat + '</div>' + rows
-    if not news_rows:
-        news_rows = '<div style="color:' + GREY + ';font-size:13px;">今日暂未获取到有效新闻（不伪造内容）</div>'
-    # ⑤ 重点个股参考（昨日主线龙头 + 新闻命中，带昨收/题材/操作提示）
-    focus = _focus_stocks(d, news)
-    _foc_map = _focus_deep(focus)
-    _hot_f = [str(x[0]) for x in (d.get('tops') or [])[:4] if x and x[0]]
-    _foc_rows = []
-    for nm, code, prev, sec, plain, tip, role in focus:
-        # v80-D（用户 2026-11-10 铁律）：暗线只认大模型，主营构成兜底全部删除
-        # v80-A5（用户指令）：只留暗线 + 近五日收盘涨幅，昨收/题材/角色/空 emoji 全部隐藏
-        _fp = _pure_code(code) or code
-        _fc5 = _chg5_of(_fp, prev)
-        _fcd = _chg5_daily(_fp)
-        # v80-A19（用户指令「把每天收盘涨跌幅展示出来」）：逐日摆开，不再只给一个累计数
-        if _fcd:
-            _days = ' ｜ '.join('%s %+.2f%%' % (x['d'], x['p']) for x in _fcd)
-            if isinstance(_fc5, (int, float)):
-                _cum = float(_fc5)
-            else:
-                _cum = 1.0
-                for x in _fcd:
-                    _cum *= (1.0 + x['p'] / 100.0)
-                _cum = round((_cum - 1) * 100, 2)
-            _fc5_html = ('<div style="color:#ced4da;font-size:12.5px;margin-top:5px;line-height:1.62;">'
-                         '📈 近5日收盘涨跌幅<br>' + _days
-                         + '<br><span style="color:%s;font-weight:700;">5日累计 %+.2f%%</span></div>'
-                         % (_c(_cum), _cum))
-        elif isinstance(_fc5, (int, float)):
-            _fc5_html = ('<div style="color:%s;font-size:13px;font-weight:700;margin-top:4px;">'
-                         '📈 近5日收盘涨幅 %+.2f%%</div>' % (_c(float(_fc5)), float(_fc5)))
-        else:
-            _fc5_html = ('<div style="color:%s;font-size:12px;margin-top:4px;">'
-                         '📈 近5日收盘涨幅：数据未取得</div>' % GREY)
-        _fpl = str((_foc_map.get(nm) or {}).get('plain', '') or '').strip()
-        _ftip = str((_foc_map.get(nm) or {}).get('tip', '') or '').strip()
-        # v80-A19：本质与暗线不再是两行——模型那段（本质→暗线业务→为什么是它→弹性风险）直接当暗线主体，
-        # 主营构成只有在模型没回时才补上来；「👉」独立行取消。
-        _ess = _fpl or ''
-        # v80-D（用户 2026-11-10「近五日重复，改成现价，实时涨跌幅」）：
-        # 右侧这行原来又把「近5日 +X%」印一遍，和下方逐日明细的累计重复。改成现价 + 实时涨跌幅。
-        _sym5 = ('sh' if str(_fp).startswith('6') else 'sz') + str(_fp)
-        try:
-            _q5 = _qt(_sym5) or {}
-        except Exception:
-            _q5 = {}
-        _pv5 = _q5.get('price') or 0
-        _pc5 = _q5.get('pct')
-        _prev5 = _q5.get('prev') or 0
-        if _pv5:
-            _fr = ('<span style="float:right;font-size:12px;">现价 <b style="color:#fff;">%.2f</b>'
-                   '<span style="color:%s;font-weight:700;">　%+.2f%%</span></span>'
-                   % (_pv5, _c(float(_pc5 or 0)), float(_pc5 or 0)))
-        elif _prev5:
-            # v80-E13：盘前/未开盘 price 取不到，用昨收顶上，涨跌幅取最近交易日真实收盘涨跌。
-            # 右侧不再印「近5日累计」（那正是用户说的重复），也绝不留空。
-            try:
-                _last_p5 = float(_fcd[0]['p']) if _fcd else (float(_pc5) if isinstance(_pc5, (int, float)) else None)
-            except Exception:
-                _last_p5 = None
-            _fr = ('<span style="float:right;font-size:12px;color:%s;">昨收 <b style="color:#fff;">%.2f</b>'
-                   '%s</span>'
-                   % (GREY, float(_prev5),
-                      ('<span style="color:%s;font-weight:700;">　%+.2f%%</span>' % (_c(_last_p5), _last_p5))
-                      if _last_p5 is not None else ''))
-        else:
-            _fr = ''
-        _foc_rows.append(
-            f"""<div style="background:#1f2635;border-left:3px solid #a78bfa;border-radius:8px;padding:10px 12px;margin:7px 0;">
-<b style="color:#fff;font-size:14px;">{nm}</b> <span style="color:{GREY};font-size:12px;">{code}</span>{_fr}
-{_fc5_html}
-<div style="color:#a78bfa;font-size:13px;margin-top:5px;line-height:1.66;">🔍 暗线：{_ess}</div>
-{('<div style="color:#94d4d0;font-size:13px;margin-top:4px;">🎯 ' + _ftip + '</div>')
-             if (_ftip and '无买点' not in _ftip and '不参与' not in _ftip and '不碰' not in _ftip) else ''}</div>""")
-    focus_rows = ''.join(_foc_rows)
-    focus_block = (f'<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">⑤ 重点个股参考（{len(focus)}只）</div>{focus_rows}'
-                   if focus_rows else '<div style="margin-top:10px;font-size:13px;color:' + GREY + ';">代码筛选下今日无未涨停低位标的（昨日涨停票不列）</div>')
-    g_rows = ''.join('<div style="margin:5px 0;font-size:13px;">🟢 ' + g + '</div>' for g in good)
-    b_rows = ''.join('<div style="margin:5px 0;font-size:13px;">🔴 ' + b + '</div>' for b in bad)
-    def _plain_nm(x):
-        return (x or '').split('（')[0].split('(')[0].strip()
+        _r = str(_nw.get('_wk_no') or '')
+        _mh = re.search(r'原文点名的(.+?)当日涨([0-9.]+)%', _r)
+        if _mh:
+            _hi.append((_mh.group(1), float(_mh.group(2))))
+        elif '偏空' in _r:
+            _mn = re.search(r'原文点名(.+?)，', _r)
+            if _mn:
+                _neg.append((_mn.group(1), str(_nw.get('title') or '')[:42]))
+    _prem = [(_nw, _p) for _nw, _dk in _ev for _nod, _p in _dk if _p.get('tier') == '精品']
+    _obsv = [(_nw, _p) for _nw, _dk in _ev for _nod, _p in _dk if _p.get('tier') != '精品']
 
-    def _op_line(mark, nm, why, tail=''):
-        # v80-A18（用户指令「废话太多，只粘下逻辑暗线连贯成一段话」）：
-        # 「昨日涨6.9%、量比2.2、换手4.6%、位置不高｜仓位」这类量价碎数全部不印，只留名称 + 暗线。
-        # v80-D：暗线只取大模型 _op_map，主营构成兜底彻底删除
-        _dk = str((_op_map.get(_plain_nm(nm)) or {}).get('plain') or '').strip()
-        _dkl = (f'<div style="color:#a78bfa;font-size:12.5px;margin:2px 0 0 14px;line-height:1.62;">🔍 暗线：{_dk}</div>' if _dk else '')
-        return ('<div style="margin:7px 0;font-size:13px;">' + mark + ' <b>' + nm + '</b>' + _dkl + '</div>')
+    # ① 今日定调：外盘均值 + 证据条数 + 精品数，三个真实数说了算
+    if gl_avg <= -0.5:
+        _tone = '隔夜外盘拖后腿（均值%+.2f%%），今天先守后攻，竞价不抢，等10点前资金表态' % gl_avg
+    elif _prem and gl_avg >= 0:
+        _tone = '隔夜顺风（均值%+.2f%%）+原文证据%d条、精品%d只，今天可以攻，但只攻精品池，池外一律不碰' % (gl_avg, len(_ev), len(_prem))
+    elif _ev:
+        _tone = '外盘中性（均值%+.2f%%），有%d条原文证据但还没跑出精品，今天等确认再动手，开盘价不是买点' % (gl_avg, len(_ev))
+    else:
+        _tone = '外盘均值%+.2f%%，今晨快讯里没有点名A股的硬事件，今天以持仓管理为主，不开新仓' % gl_avg
+    _tone_html = ('<div style="background:#1c2230;border-left:4px solid ' + GOLD + ';border-radius:8px;padding:10px 12px;margin-top:8px;">'
+                  '<div style="font-size:15px;font-weight:800;color:' + GOLD + ';">🎯 今日定调</div>'
+                  '<div style="font-size:13px;color:#e9ecef;line-height:1.7;margin-top:4px;">' + _tone + '</div></div>')
 
-    w_rows = ''.join(_op_line('✅', nm, why, '｜<span style="color:' + GOLD + ';">仓位 ' + pos + '</span>') for nm, why, pos in watch)
-    a_rows = ''.join(_op_line('⛔', nm, why) for nm, why in avoid)
-    h_rows = ''
-    if hold_rows:
-        h_rows = ('<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">▍已持仓提示</div>'
-                  + ''.join('<div style="margin:4px 0;font-size:13px;">🏦 ' + h + '</div>' for h in hold_rows))
-    ds_block = ('<div style="margin-top:10px;padding:10px;background:#1c2230;border-left:4px solid ' + GOLD + ';border-radius:8px;">'
-                '<div style="font-size:15px;font-weight:800;color:' + GOLD + ';">🤖 DeepSeek 大白话研判</div>' + ds_html + '</div>') if ds_html else ''
-    inner = ("""<div style="margin-top:8px;font-size:15px;font-weight:800;color:#ff922b;">🧭 今日操盘地图｜方向 + 买什么 + 避开什么</div>
-<div style="margin-top:8px;font-size:13px;color:#e9ecef;">🌏 隔夜外盘一句话：""" + one + """</div>
-""" + _ev_block + """
-""" + (('<div style="margin-top:10px;font-size:13px;color:#e9ecef;">' + w3 + '</div>') if w3 else '') + """
-<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">③ 板块风向标</div>
-<div style="font-size:13px;color:""" + RED + ';">强势风向（可关注）</div>' + s_strong + """
-<div style="margin-top:6px;font-size:13px;color:""" + GREEN + ';">弱势/回避（今天别碰）</div>' + s_weak + """
-""" + focus_block + """
-<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">⑥ 新闻汇总</div>""" + news_rows + """
-<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">⑦ 利好利空精选（行动版）</div>
-<div style="font-size:13px;color:""" + RED + ';">利好（≤3条）</div>' + (g_rows if g_rows else '<div style="font-size:13px;color:' + GREY + ';">今日暂无明确利好</div>') + """
-<div style="margin-top:6px;font-size:13px;color:""" + GREEN + ';">利空（≤3条）</div>' + (b_rows if b_rows else '<div style="font-size:13px;color:' + GREY + ';">今日暂无明确利空</div>') + """
-<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">⑧ 今日操作清单</div>
-<div style="font-size:13px;color:""" + RED + ';">可关注/可低吸（3-5只）</div>' + (w_rows if w_rows else '<div style="font-size:13px;color:' + GREY + ';">今日代码筛选无合适标的（买卖动作见本卡 AI 段）</div>') + """
-<div style="margin-top:6px;font-size:13px;color:""" + GREEN + ';">坚决回避（3-5只/板块）</div>' + (a_rows if a_rows else '<div style="font-size:13px;color:' + GREY + ';">今日暂无明确回避标的</div>') + h_rows + ds_block + """
-""" + build_events('pre') + pos_cap_line(_emotion_from_pools(d), None) + '"""')
-    return _wrap(inner, '🧭', '今日操盘地图')
+    # ② 隔夜背景：一句话总览 + 最多2条海外标题，只做背景不做映射（映射必须有原文点名，在证据主线里）
+    _abroad = [nw for nw in news if _wk_cat(nw) == '海外'][:2]
+    _ab_html = ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🌏 隔夜背景</div>'
+                '<div style="font-size:12.5px;color:#c8d0e0;line-height:1.7;margin-top:4px;">' + one + '</div>')
+    for _nw in _abroad:
+        _ab_html += ('<div style="font-size:12px;color:' + GREY + ';line-height:1.6;margin-top:3px;">· '
+                     + str(_nw.get('title') or '')[:48] + '</div>')
+    _ab_html += ('<div style="font-size:11.5px;color:' + GREY + ';margin-top:3px;">外盘只给情绪底色；要传导到个股，必须原文点名，见下方证据主线。</div>')
+
+    # ③ 国家政策：只认国家/部委主体+政策动作（_wk_gov_policy），公司事件混不进来
+    _pol = [nw for nw in news if _wk_cat(nw) == '政策'][:3]
+    _pol_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🏛 国家政策</div>'
+    if _pol:
+        for _nw in _pol:
+            _b1 = _wk_body(_nw, 90)
+            _pol_html += ('<div style="background:#1f2635;border-left:3px solid ' + GOLD + ';border-radius:6px;padding:6px 8px;margin:5px 0;">'
+                          '<div style="font-size:12.5px;color:#e9ecef;line-height:1.6;">' + str(_nw.get('title') or '')[:52] + '</div>'
+                          + (('<div style="font-size:11.5px;color:' + GREY + ';line-height:1.6;margin-top:2px;">' + _b1 + '</div>') if _b1 else '')
+                          + '</div>')
+        _pol_html += ('<div style="font-size:11.5px;color:' + GREY + ';margin-top:3px;">政策原文没点名公司的，不给"行业→公司"式联想票；点名了的会出现在证据主线。</div>')
+    else:
+        _pol_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今晨没有新的国家层面政策，别把公司事件当政策炒。</div>'
+
+    # ④ 证据主线：每条=事件+标的（昨收/昨日涨幅+精品/观察）+因果句
+    _ev_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🕵 证据主线（原文点名·因果一层）</div>'
+    if _ev:
+        for _nw, _dk in _ev[:6]:
+            _rows = []
+            for _nod, _p in _dk:
+                _tag = ('<span style="color:#f0b34a;font-weight:700;">● 精品</span>' if _p.get('tier') == '精品'
+                        else '<span style="color:#7d8699;">○ 观察·不追</span>')
+                _rows.append('<b style="color:#fff;">%s</b><span style="color:%s;">%s</span>'
+                             '（昨收%.2f·昨日<span style="color:%s;">%+.2f%%</span>）%s'
+                             % (str(_p['name']).replace(' ', ''), GREY, _p['code'], _p.get('price') or 0,
+                                '#f16063' if _p['pct'] >= 0 else '#4bd08b', _p['pct'], _tag))
+            _ev_html += ('<div style="background:#1f2635;border-left:3px solid ' + TEAL + ';border-radius:6px;padding:7px 9px;margin:5px 0;">'
+                         '<div style="font-size:12.5px;color:#e9ecef;line-height:1.6;">' + str(_nw.get('title') or '')[:52] + '</div>'
+                         '<div style="font-size:12.5px;line-height:1.8;margin-top:3px;">' + '；'.join(_rows) + '</div>'
+                         + ''.join(('<div style="font-size:11.5px;color:%s;line-height:1.6;margin-top:2px;">%s</div>'
+                                    % ('#e9d18a' if _p.get('tier') == '精品' else '#7d8699',
+                                       _p.get('causal') if _p.get('tier') == '精品'
+                                       else '观察不追：%s' % (_p.get('tier_why') or '')))
+                                   for _nod, _p in _dk)
+                         + '</div>')
+    else:
+        _ev_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今晨快讯没有点名A股且带具体动作的事件，证据主线空仓，不硬凑。</div>'
+
+    # ⑤ 精品操作卡：真实均线给确认/失效位，大白话执行句
+    _op_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">● 精品操作卡（确认位·失效位）</div>'
+    if _prem:
+        for _nw, _p in _prem[:3]:
+            _c = _p['code']
+            _sym = ('sh' if str(_c).startswith('6') else 'sz') + str(_c)
+            _k = _klines_em(_sym, 30)
+            _ma5 = _ma10 = _lo10 = _hi10 = None
+            if _k and len(_k) >= 10:
+                _cl = [x[2] for x in _k]
+                _ma5 = round(sum(_cl[-5:]) / 5, 2)
+                _ma10 = round(sum(_cl[-10:]) / 10, 2)
+                _lo10 = round(min(x[4] for x in _k[-10:]), 2)
+                _hi10 = round(max(x[3] for x in _k[-10:]), 2)
+            _px = _p.get('price') or 0
+            if _ma5 and _ma10:
+                _conf = _ma10 if _px < _ma10 else _hi10
+                _fail = _ma5 if _px > _ma5 else _lo10
+                _plan = ('开盘不追价。回踩%.2f（5日线）不破再考虑；放量站上%.2f才算确认，确认前只看不买；跌破%.2f直接放弃，不抗单。'
+                         % (_ma5, _conf, _fail))
+                _lv = ('<div style="font-size:12px;color:' + TEAL + ';margin-top:3px;">确认位 %.2f ｜ 失效位 %.2f ｜ 10日区间 %.2f–%.2f</div>'
+                       % (_conf, _fail, _lo10, _hi10))
+            else:
+                _plan = '均线数据没取到，今天只观察不动手。'
+                _lv = ''
+            _op_html += ('<div style="background:#1f2635;border-left:3px solid #f0b34a;border-radius:8px;padding:8px 10px;margin:6px 0;">'
+                         '<div style="font-size:13.5px;"><b style="color:#fff;">%s</b> <span style="color:%s;">%s</span>'
+                         ' <span style="color:#f0b34a;font-weight:700;">● 精品</span></div>'
+                         '<div style="font-size:11.5px;color:#e9d18a;line-height:1.6;margin-top:3px;">%s</div>'
+                         % (str(_p['name']).replace(' ', ''), GREY, _c, _p.get('causal') or '')
+                         + _lv
+                         + '<div style="font-size:12.5px;color:#e9ecef;line-height:1.7;margin-top:3px;">' + _plan + '</div>'
+                         + '<div style="font-size:11.5px;color:' + GREY + ';margin-top:2px;">仓位服从卡底总闸，单票不超过总闸的一半；精品=可以跟踪，不是无脑买。</div>'
+                         + '</div>')
+    else:
+        _op_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今天没有过三关（量化事件+2.5%–8.5%+量能承接）的精品，空仓等待也是操作。</div>'
+
+    # ⑥ 排雷与不追：偏空点名 + 昨日≥8.5%追高名单
+    _seen_n, _hi_u, _neg_u = set(), [], []
+    for _n, _pc in _hi:
+        if _n not in _seen_n:
+            _seen_n.add(_n); _hi_u.append((_n, _pc))
+    for _n, _t in _neg:
+        if _n not in _seen_n:
+            _seen_n.add(_n); _neg_u.append((_n, _t))
+    _mine_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">💣 今日排雷与不追</div>'
+    if _neg_u:
+        _mine_html += '<div style="font-size:12.5px;color:' + GREEN + ';margin-top:4px;">偏空点名（事件砸在自己头上）</div>'
+        for _n, _t in _neg_u[:5]:
+            _mine_html += ('<div style="font-size:12.5px;color:#e9ecef;margin:3px 0;">⛔ <b>' + _n + '</b>'
+                           ' <span style="color:' + GREY + ';font-size:11.5px;">' + _t + '</span></div>')
+    if _hi_u:
+        _mine_html += '<div style="font-size:12.5px;color:' + GREEN + ';margin-top:6px;">昨日大涨≥8.5%，今天开盘不追</div>'
+        _mine_html += ('<div style="font-size:12.5px;color:#e9ecef;line-height:1.8;margin-top:2px;">'
+                       + '；'.join('%s 昨%+.1f%%' % (_n, _pc) for _n, _pc in _hi_u[:8]) + '</div>')
+    if not _neg_u and not _hi_u:
+        _mine_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今晨扫描没有点名偏空或追高标的。</div>'
+
+    # ⑦ 节奏锚点：和真实推送时刻表对齐
+    _rhythm = ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">⏰ 今日节奏锚点</div>'
+               '<div style="font-size:12.5px;color:#c8d0e0;line-height:1.8;margin-top:4px;">'
+               '9:25–9:27 竞价卡看主力态度，精品池里谁被抢筹谁被砸一目了然；'
+               '早盘事件汇总在本卡下方，盘中异动另有推送；'
+               '14:55–14:58 尾盘竞价卡决定隔夜仓，精品没走到确认位就不留隔夜。</div>')
+
+    inner = (_tone_html + _ab_html + _pol_html + _ev_html + _op_html + _mine_html + _rhythm
+             + build_events('pre') + pos_cap_line(_emotion_from_pools(d), None))
+    return _wrap(inner, '🧭', '盘前作战蓝图')
 
 
 # ============ 各时段 ============
@@ -27272,7 +27166,7 @@ _WK_POLICY_KW = ('国常会', '国务院', '证监会', '央行', '人民银行'
                  '政府工作报告', '监管新规', '新规')
 _WK_POLICY_SOFT = ('政策', '规划', '意见', '条例', '通知', '监管', '补贴', '税收', '反垄断', '数据局', '能源局')
 _WK_VIEW_KW = ('为何', '如何', '解读', '透视', '观察', '评论', '盘点', '背后', '难见', '真相',
-               '深度', '调研', '本周', '记者获悉', '媒体人')
+               '深度', '调研', '本周', '记者获悉', '媒体人', '发声', '撰文', '呼吁', '罕见')
 # 执法/八卦噪音：造谣查处、罚没、热搜这类没有板块传导，直接降权
 _WK_JUNK_KW = ('造谣', '谣言', '查处', '行政处罚', '罚没', '没收违法', '判刑', '被捕', '热搜', '网暴')
 # 海外硬判定：这些词出现在标题里就不当国内政策算
@@ -27973,6 +27867,21 @@ _WK_NEG = ('终止', '亏损', '下滑', '立案', '处罚', '减持', '解约',
            '配售', '定向增发', '增发新股', '摊薄', '终止审核')
 
 
+def _wk_kquote(code):
+    """盘前/休市 ulist 无实时价时，用最近日K兜底：(price, pct, vr, tr)。取不到返回 None。"""
+    _sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
+    _k = _klines_em(_sym, 12)
+    if not _k or len(_k) < 6:
+        return None
+    _c1, _c0 = _k[-1][2], _k[-2][2]
+    if not _c0:
+        return None
+    _pct = (_c1 / _c0 - 1) * 100
+    _v5 = sum(x[5] for x in _k[-6:-1]) / 5
+    _vr = (_k[-1][5] / _v5) if _v5 else 0.0
+    return _c1, _pct, _vr, 0.0
+
+
 def _wk_dark_news(nw):
     """新闻→标的，只认原文点名（直接因果、最多一层），写不出因果句就不输出。
     返回 [(“原文点名”, 票)]，票里带 causal 因果句与 evid 证据句。"""
@@ -28011,11 +27920,14 @@ def _wk_dark_news(nw):
         try:
             _pr, _pct = float(_x.get('f2')), float(_x.get('f3'))
         except Exception:
-            continue
+            _kq = _wk_kquote(_c)
+            if not _kq:
+                continue
+            _pr, _pct = _kq[0], _kq[1]
         if _wk_limit_up(_c, _pct):
             nw['_wk_no'] = '原文点名的%s当日涨%.1f%%，追高不推' % (_n, _pct)
             continue
-        _ev = _wk_sentence(_t, _b, _n)
+        _ev = re.sub(r'^[【\[][^】\]]{1,60}[】\]]', '', _wk_sentence(_t, _wk_body(nw), _n) or '').strip()
         if not _ev or any(_k in _ev for _k in _WK_NEG):
             nw['_wk_no'] = '原文点名%s，但这条事件偏空或没有具体受益动作' % _n
             continue
@@ -28040,6 +27952,10 @@ def _wk_dark_news(nw):
             _tr = float(_x.get('f8') or 0)
         except Exception:
             _vr, _tr = 0.0, 0.0
+        if _vr <= 0 and _tr <= 0:
+            _kq2 = _wk_kquote(_c)
+            if _kq2:
+                _vr = _kq2[2]
         _strong = bool(re.search(r'\d+(?:\.\d+)?\s*(?:亿元|亿|万元|万千瓦|万台|万套|台|条|%)', _ev))
         _medium = any(_k in _ev for _k in ('定点', '中标', '并网', '投产', '订单', '合同', '签署', '量产'))
         _heat = 2.5 <= _pct <= 8.5
@@ -28053,7 +27969,8 @@ def _wk_dark_news(nw):
             elif not _heat:
                 _tw = '当日涨%.1f%%，市场还没反应，等启动确认' % _pct
             else:
-                _tw = '量比%.2f、换手%.1f%%，没有资金承接，无量拉升不追' % (_vr, _tr)
+                _tw = (('量比%.2f、换手%.1f%%，没有资金承接，无量拉升不追' % (_vr, _tr)) if _tr > 0
+                       else ('量比%.2f，没有资金承接，无量拉升不追' % _vr))
         _WK_DARK_USED.add(_c)
         _out.append(('原文点名', {'code': _c, 'name': _n, 'price': _pr, 'pct': _pct,
                                  'ind': _ind, 'why': '', 'causal': _causal, 'evid': _ev,
