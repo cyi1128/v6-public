@@ -535,5 +535,6 @@
  "ext|2026-11-27|2235": true,
  "evening|2026-11-27": true,
  "factor_weekly|2026-11-29": true,
- "ext|2026-11-30|0750": true
+ "ext|2026-11-30|0750": true,
+ "pre|2026-11-30": true
 }
