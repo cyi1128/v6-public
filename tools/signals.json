@@ -989,7 +989,7 @@
   "name": "先锋精科",
   "close": 63.78,
   "pct": 20.0,
-  "next_open_pct": null
+  "next_open_pct": 0.0
  },
  {
   "date": "2026-11-27",
@@ -997,7 +997,7 @@
   "name": "新相微",
   "close": 20.94,
   "pct": 20.0,
-  "next_open_pct": null
+  "next_open_pct": 1.384909264565426
  },
  {
   "date": "2026-11-27",
@@ -1005,7 +1005,7 @@
   "name": "盛合晶微",
   "close": 121.32,
   "pct": 20.0,
-  "next_open_pct": null
+  "next_open_pct": 3.033300362677216
  },
  {
   "date": "2026-11-27",
@@ -1013,7 +1013,7 @@
   "name": "鼎通科技",
   "close": 95.58,
   "pct": 20.0,
-  "next_open_pct": null
+  "next_open_pct": 3.7874032224314735
  },
  {
   "date": "2026-11-27",
@@ -1021,7 +1021,7 @@
   "name": "中石科技",
   "close": 58.42,
   "pct": 20.01,
-  "next_open_pct": null
+  "next_open_pct": -0.0342348510784074
  },
  {
   "date": "2026-11-27",
@@ -1029,6 +1029,6 @@
   "name": "仕佳光子",
   "close": 87.22,
   "pct": 20.01,
-  "next_open_pct": null
+  "next_open_pct": 4.345333639073612
  }
 ]
