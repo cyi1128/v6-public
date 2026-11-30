@@ -1848,3 +1848,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 20:05:08 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 11-30 20:05:22     notice| [notice] 公告第1页取数失败: The read operation timed out
 11-30 20:05:22     notice| SLOT notice PUSH True 执行成功
+11-30 20:05:24 持久化(notice)：已推送
+11-30 20:05:24 <<< 完成槽位 notice，用时 15.4s
+11-30 20:05:24 本段剩余时间内已无待跑槽位，提前让位退出
+11-30 20:05:24 滚动段调度结束（20:05），退出
+11-30 20:05:24 退出原因：roll-end
+11-30 20:05:24 今日已过窗未推 18 个槽：09:32w2s、10:35risk、15:20cycle、09:37break、09:52break、10:07break、10:22break、10:37break、10:52break、11:07break、11:22break、13:07break、13:22break、13:37break、13:52break、14:07break、14:22break、14:37break
