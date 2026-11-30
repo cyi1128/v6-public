@@ -19953,10 +19953,20 @@ def _watch_card(sg, mscore, ds_plain=None):
         _factor_line = ''
     # 2026-11-30 用户整改：异动提醒必须给真实拉升证据
     _evid_line = ''
+    _posln = ''
+    _sixln = ''
     try:
         _ev = _rise_evidence(sg.get('code'), sg.get('n') or '')
         if _ev.get('ok'):
             _evid_line = _evid_html(_ev)
+            try:
+                _posln = _pos_line(sg.get('code'), _ev.get('px') or 0)
+            except Exception:
+                _posln = ''
+            try:
+                _sixln = _logic_lines(sg.get('code'), sg.get('n') or '', _ev.get('hybk') or '')
+            except Exception:
+                _sixln = ''
     except Exception:
         _evid_line = ''
     fit = f'情绪档位 {mscore} 分'
@@ -19984,9 +19994,12 @@ def _watch_card(sg, mscore, ds_plain=None):
                 '', '',
                 f"{sg.get('buy_low', '—')} ~ {sg.get('buy_high', '—')}（技术位·代码算）",
                 str(sg.get('stop', '—')) + '（技术位·代码算）', '', t_tgt)
-        _logic_html = ('<div style="color:' + TEAL + ';font-size:12px;margin-top:4px;">🧠 个股逻辑：' + _logic + '</div>') if _logic else ''
-        _why_html = ('<div style="color:#e9ecef;font-size:12px;margin-top:2px;">👉 大白话：' + _why + '</div>') if _why else ''
-        _ai_block = _logic_html + _why_html
+        # 六层已把暗线讲透，模型这段再讲一遍就是重复（用户反复否决重复层）
+        _logic_html = ('<div style="color:' + TEAL + ';font-size:12px;margin-top:4px;">🧠 个股逻辑：' + _logic + '</div>') if (len(_logic or '') >= 24 and not _sixln) else ''
+        # 2026-11-30 用户整改：「大白话」整层撤掉（实测印出来全是板块情绪碎话），
+        # 逻辑改由核实库六层/东财公告事实承担。
+        _why_html = ''
+        _ai_block = _logic_html
     else:
         # 无模型判读：保留代码算出的技术位（买入区间/止损），操作与仓位不给规则结论
         st_color = GREY
@@ -19999,17 +20012,49 @@ def _watch_card(sg, mscore, ds_plain=None):
         _ai_block = ''
     _t_line = (f'🎯 做T目标 {_t_tgt2}；留多少出多少看盘口，冲涨停能不能追看量能。<br>'
                if _t_tgt2 else '')
-    return f"""<div style="background:#2a1518;border:2px solid {RED};border-radius:12px;padding:12px 14px;margin:10px 0;">
-<div style="font-size:17px;font-weight:900;color:{RED};">⚡ {sg['n']}（{sg['code']}）· {sg['type']} {(f'<span style="background:{st_color};color:#161b26;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;">{_head_txt}</span>') if _head_txt else ''}</div>
-<div style="color:#fff;font-size:13px;margin-top:6px;">所属题材：{(_dsp.get('theme') if _llm_ok and _dsp.get('theme') else sg['sec'])}｜得分 <b style="color:{GOLD}">{sg['score']}/10</b>{sg.get('life', '')}</div>
+    # 空仓档（看/观望/别追）不给“买入区间/止损”两个空壳字段，直接一句话
+    _zt_now = False
+    try:
+        _zt_now = bool(_ev.get('zt'))
+    except Exception:
+        _zt_now = False
+    if _zt_now:
+        # 已封板：今天买不进，给买入区间和做T目标都是假的
+        _price_line = (f'<div style="color:{TEAL};font-size:13px;margin-top:6px;border-top:1px dashed #2b3a52;'
+                       f'padding-top:6px;">💰 当前价 <b>{sg.get("cur", "—")}</b> ｜ '
+                       f'<b style="color:{RED}">已封涨停，今天买不进</b>，只做回踩均价不破的二封</div>')
+        _stop_line = ''
+        _t_line = ''
+    elif (('无买点' in _buy_txt) or ('不参与' in _buy_txt)):
+        _price_line = (f'<div style="color:{TEAL};font-size:13px;margin-top:6px;border-top:1px dashed #2b3a52;'
+                       f'padding-top:6px;">💰 当前价 <b>{sg.get("cur", "—")}</b> ｜ '
+                       f'<b style="color:{GOLD}">今日不参与</b>，等放量企稳信号</div>')
+        _stop_line = ''
+    else:
+        _price_line = (f'<div style="color:{TEAL};font-size:13px;margin-top:6px;border-top:1px dashed #2b3a52;'
+                       f'padding-top:6px;">💰 当前价 <b>{sg.get("cur", "—")}</b> ｜ 买入区间 '
+                       f'<b style="color:{GOLD}">{_buy_txt}</b></div>')
+        _stop_line = (f'<div style="color:{GREEN};font-size:13px;margin-top:3px;">🛑 止损 <b>{_stop_txt}</b></div>'
+                      if (_stop_txt and '不参与' not in str(_stop_txt)) else '')
+    _op_line = (f'<div style="color:{TEAL};font-size:13px;margin-top:4px;"><b>操作：{_act_txt}</b>'
+                f'{"｜仓位 <b>" + _pos_txt + "</b>" if _pos_txt else ""}</div>' if _act_txt else '')
+    if _zt_now:
+        _head_txt, st_color = '已封·不追', RED
+        _op_line = (f'<div style="color:{GOLD};font-size:13px;margin-top:4px;">'
+                    f'<b>操作：不追已涨停的票，明日只看竞价能否高开在均价上方</b></div>')
+    return f"""<div style="background:#161f2b;border:1px solid #25324a;border-left:4px solid {RED};border-radius:10px;padding:11px 13px;margin:10px 0;">
+<div style="font-size:15px;font-weight:900;color:#fff;">⚡ {sg['n']} <span style="color:{GREY};font-weight:400;font-size:12px;">{sg['code']}｜{sg['type']}</span> {(f'<span style="background:{st_color};color:#161b26;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700;">{_head_txt}</span>') if _head_txt else ''}</div>
+<div style="color:{GREY};font-size:12px;margin-top:3px;">所属题材：{(_dsp.get('theme') if _llm_ok and _dsp.get('theme') else sg['sec'])}｜得分 <b style="color:{GOLD}">{sg['score']}/10</b>{sg.get('life', '')}</div>
 {_factor_line}
 {_evid_line}
+{_posln}
+{_sixln}
 {_ai_block}
-<div style="color:{TEAL};font-size:13px;margin-top:6px;">💰 当前价 <b>{sg.get('cur', '—')}</b> ｜ 建议买入区间 <b style="color:{GOLD}">{_buy_txt}</b></div>
-<div style="color:{GREEN};font-size:13px;margin-top:3px;">🛑 止损 <b>{_stop_txt}</b></div>
-<div style="color:{TEAL};font-size:13px;margin-top:4px;"><b>操作：{_act_txt}</b>｜仓位建议 <b>{_pos_txt}</b></div>
-<div style="color:#ced4da;font-size:12px;margin-top:6px;border-top:1px dashed #444;padding-top:6px;">
-{_t_line}⚠️ 风险：{risk} 市场适配度：{fit}</div></div>"""
+{_price_line}
+{_stop_line}
+{_op_line}
+<div style="color:#ced4da;font-size:12px;margin-top:6px;border-top:1px dashed #2b3a52;padding-top:6px;">
+{_t_line}⚠️ 环境：{fit}</div></div>"""
 
 
 # ============ 板块启动雷达（提前预警 + 板块共振；最高优先级触发） ============
@@ -22946,9 +22991,9 @@ _OPEN_VERIFIED.update({
         'teach': '读法：明面是味精，暗线是"味精现金流养GPU算力+类ABF膜"，对标味之素跨界；订单是真的但回款/交付/租金是变量，别把签约额当利润。'},
     '600825': {
         'main': '图书发行/报刊经营/广告代理（上海新华书店、教材发行权），上海报业集团旗下（明面主营，只作锚）',
-        'dark': 'AI语料/出版可信数据空间＋并购界面财联社：把三审三校、版权清晰的出版内容变成大模型训练语料（"书通数联"可信数据空间）；拟发行股份收购界面财联社100%股权切入财经新媒体/金融信息服务',
+        'dark': 'AI语料/出版可信数据空间＋并购界面·财联社：把三审三校、版权清晰的出版内容变成大模型训练语料（"书通数联"可信数据空间）；拟发行股份收购界面·财联社100%股权切入财经新媒体/金融信息服务',
         'link': '同一套"内容资产+发行渠道"，从卖书伸到卖AI语料数据资产＋财经金融信息，国资传媒资产整合',
-        'evid': '公司官网"出版融合可信数据空间、高质量语料成AI训练燃料"；2026-11-19公告拟购界面财联社100%股权；国家新闻出版署"十五五"规划"人工智能赋能出版行动"',
+        'evid': '公司官网"出版融合可信数据空间、高质量语料成AI训练燃料"；2026-11-19公告拟购界面·财联社100%股权；国家新闻出版署"十五五"规划"人工智能赋能出版行动"',
         'src': '公司官网/重组公告/上证报/国家新闻出版署', 'date': '2026-01/09/11',
         'risk': 'AI语料商业化早期、版权确权/数据定价/收益分配无标准；重组尚需股东会+监管批准；盈利薄、估值偏高',
         'teach': '读法：明面是卖书/教材，暗线是"把版权内容变成AI语料数据资产+装进财联社金融信息"；叙事性感但语料变现和重组落地都还没兑现。'},
@@ -26323,20 +26368,20 @@ def _logic_lines(code, name='', hybk='', sib=None):
     except Exception:
         _anns = []
     _h = ['<div style="border-top:1px dashed #2b3a52;margin-top:6px;padding-top:6px;">']
+    _h.append('<div style="color:#e9d18a;font-size:11.5px;line-height:1.65;">① 库外未核实%s，'
+              '不拿主营顶替：这段只有板块事实，没有公司级硬证据，别照故事下单。</div>'
+              % (('（所属板块 %s' % hybk) + ('，今日该板块涨停 %d 家）' % sib if sib else '）') if hybk else ''))
     if _anns:
         _t = '；'.join('%s（%s%s）' % (a.get('t'), a.get('dt'), '·' + a['tag'] if a.get('tag') else '')
                       for a in _anns[:2])
-        _h.append('<div style="color:#66d9e8;font-size:11.5px;line-height:1.65;">④ 公司侧事实（东财公告·近7日）：%s</div>' % _t)
+        _h.append('<div style="color:#66d9e8;font-size:11.5px;line-height:1.65;margin-top:2px;">② 公司侧事实（东财公告·近7日）：%s</div>' % _t)
         if any(('风险提示' in str(a.get('t') or '') or '异常波动' in str(a.get('t') or '')) and a.get('tag') == '利空'
                for a in _anns):
             _h.append('<div style="color:#ff8787;font-size:11.5px;line-height:1.65;margin-top:2px;">'
-                      '公司自己在公告里提示风险，说明涨幅公司层不认可，接力要打折。</div>')
+                      '③ 公司自己在公告里提示风险，说明涨幅公司层不认可，接力要打折。</div>')
     else:
-        _h.append('<div style="color:%s;font-size:11.5px;line-height:1.65;">'
-                  '④ 公司侧事实：东财公告接口近7日无有效披露（定期报告/会议材料已滤）</div>' % GREY)
-    _h.append('<div style="color:#e9d18a;font-size:11.5px;line-height:1.65;">② 暗线：库外未核实%s%s，不拿主营顶替</div>'
-              % (('（所属板块 %s' % hybk) + ('，今日该板块涨停 %d 家）' % sib if sib else '）') if hybk else '',
-                 ''))
+        _h.append('<div style="color:%s;font-size:11.5px;line-height:1.65;margin-top:2px;">'
+                  '② 公司侧事实：东财公告接口近7日无有效披露（定期报告/会议材料已滤）</div>' % GREY)
     _h.append('</div>')
     return ''.join(_h)
 
