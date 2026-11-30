@@ -12870,6 +12870,53 @@ def _at_pn(v, bold=False):
     return ('<b style="color:%s;">%s</b>' % (col, s)) if bold else ('<span style="color:%s;">%s</span>' % (col, s))
 
 
+def _at_fz(v):
+    """百分比 → 模糊档。样本才十几笔，报两位小数是假精度，只说档位。"""
+    if v is None:
+        return '没数据'
+    a = abs(float(v))
+    w = '涨' if float(v) > 0 else '跌'
+    if a < 1.0:
+        return '基本没动'
+    if a < 2.5:
+        return w + '一两个点'
+    if a < 5.5:
+        return w + '三五个点'
+    if a < 9.0:
+        return w + '六七个点'
+    if a < 14.0:
+        return w + '一成上下'
+    if a < 19.0:
+        return w + '一成半'
+    if a < 26.0:
+        return w + '两成上下'
+    if a < 36.0:
+        return w + '三成左右'
+    if a < 42.0:
+        return w + '接近四成'
+    if a < 48.0:
+        return w + '四成半'
+    return w + '四成以上'
+
+
+def _at_fzwin(r):
+    """赚钱比例 → 口语档。"""
+    if r is None:
+        return '—'
+    r = float(r)
+    if r >= 95:
+        return '全中'
+    if r >= 70:
+        return '七成多'
+    if r >= 55:
+        return '一半略多'
+    if r >= 40:
+        return '四五成'
+    if r >= 15:
+        return '两三成'
+    return '十有九亏'
+
+
 def _at_sector_block(evals):
     """按所属行业板块统计：笔数、当前等权、T+1 胜率/均值。板块取东财 f127（缓存→单股接口）。"""
     try:
@@ -13142,14 +13189,13 @@ def build_auction_track():
         _dav = (sum(_dc) / len(_dc)) if _dc else None
         if _dav is not None:
             _nw = '这批' if len(new_today) > 1 else '这一只'
+            _upd = len([v for v in _dc if v > 0])
             inner += ('<div style="color:#adb5bd;font-size:12px;margin:2px 0 5px;line-height:1.7;">'
-                      '竞价价买进、拿今天收盘算，%s平均 <b style="color:%s;">%+.2f%%</b>%s</div>'
-                      % (_nw, _c(_dav), _dav,
-                         '，这一枪打对了' if _dav > 1 else
-                         ('，当天就吐回去了' if _dav < -1 else '，当天基本走平')))
+                      '竞价价买进、拿今天收盘算，%s平均 <b style="color:%s;">%s</b>，%d 只涨 %d 只跌。</div>'
+                      % (_nw, _c(_dav), _at_fz(_dav), _upd, len(_dc) - _upd))
         for x in sorted(new_today, key=lambda y: -(y.get('day') or -99)):
             _dv = x.get('day')
-            _right = ('<b style="color:%s;">%+.2f%%</b>' % (_c(_dv), _dv)) if _dv is not None \
+            _right = ('<b style="color:%s;">%+.1f%%</b>' % (_c(_dv), _dv)) if _dv is not None \
                 else '<span style="color:#6b7280;">待填</span>'
             _rows = []
             if _dv is not None:
@@ -13178,49 +13224,51 @@ def build_auction_track():
         _aw = (sum(_win) / len(_win)) if _win else 0.0
         _al = (sum(_los) / len(_los)) if _los else 0.0
         _rate = (_avg15 / _avghi * 100.0) if _avghi > 0 else None
-        _barrow = lambda _lbl, _v1, _v2, _v1c, _v2c: (
+        _barrow = lambda _lbl, _v, _best: (
             '<div style="display:flex;justify-content:space-between;align-items:baseline;'
             'padding:4px 0;border-bottom:1px dashed #262d3a;">'
             '<span style="color:#adb5bd;font-size:11.8px;">%s</span>'
-            '<span style="font-size:12.5px;"><b style="color:%s;">%s</b>'
-            '<span style="color:#6b7280;font-size:10.5px;">　最高 <b style="color:%s;">%s</b></span></span></div>'
-            % (_lbl, _v1c, _v1, _v2c, _v2))
+            '<span style="font-size:13px;min-width:178px;text-align:right;">'
+            '<b style="color:%s;">%s</b>'
+            '<span style="color:#6b7280;font-size:10.5px;font-weight:400;">　最好 %s</span>'
+            '</span></div>' % (_lbl, _c(_v), _at_fz(_v), _at_fz(_best)))
         inner += ('<div style="background:#1f2635;border-radius:8px;padding:6px 11px;margin:4px 0;">'
-                  + _barrow('15 天内最高摸到（溢价）', '%+.1f%%' % _avghi, '%+.1f%%' % _maxhi,
-                            _c(_avghi), _c(_maxhi))
-                  + _barrow('拿到第 15 天收盘（收益）', '%+.1f%%' % _avg15, '%+.1f%%' % _max15,
-                            _c(_avg15), _c(_max15))
+                  + _barrow('15 天内最高摸到（溢价）', _avghi, _maxhi)
+                  + _barrow('拿到第 15 天收盘（收益）', _avg15, _max15)
                   + '<div style="display:flex;justify-content:space-between;align-items:baseline;'
                   'padding:4px 0;">'
-                  '<span style="color:#adb5bd;font-size:11.8px;">赚 %d 笔 / 亏 %d 笔，%d 笔合计</span>'
-                  '<span style="font-size:12.5px;"><b style="color:#52c41a;">%+.1f%%</b>'
-                  '<span style="color:#6b7280;font-size:10.5px;">　赢均 %+.1f%%　亏均 %+.1f%%</span></span></div>'
-                  % (len(_win), len(_los), len(_r15), sum(_r15), _aw, _al)
+                  '<span style="color:#adb5bd;font-size:11.8px;">赚 %d 笔 / 亏 %d 笔</span>'
+                  '<span style="font-size:13px;color:#adb5bd;">合起来 '
+                  '<b style="color:%s;">%s</b></span></div>'
+                  '<div style="color:#6b7280;font-size:10.8px;padding:0 0 3px;">'
+                  '赢的均%s，亏的均%s</div>'
+                  % (len(_win), len(_los), _c(sum(_r15)), _at_fz(sum(_r15)),
+                     _at_fz(_aw), _at_fz(_al))
                   + '</div>')
         if _rate is not None:
             if _rate < 30:
-                _tx = ('摸到的高度平均 %+.1f%%，拿到第 15 天只剩 %+.1f%%，十倍里兑现不到三成 —— '
-                       '这批票会涨，但拿满 15 天基本等于白拿，卖点必须自己主动做，别等它自动到顶。'
-                       % (_avghi, _avg15))
+                _tx = ('摸到的高度看着不小，真拿到手几乎没剩什么，十成里兑现不到三成 —— '
+                       '这批票涨是能涨，可拿满 15 天跟白拿差不多。卖点得自己盯，'
+                       '指望它自己停在最高那一格，不现实。')
                 _tc = '#ff6b6b'
             elif _rate < 60:
-                _tx = ('摸到的高度平均 %+.1f%%，拿到手 %+.1f%%，一半以上还回去了 —— '
-                       '这批票不缺涨，缺的是卖，冲高不走等于替别人抬轿。' % (_avghi, _avg15))
+                _tx = ('摸到的高点不低，到手只剩一半多点，冲高那一口大半又还回去了 —— '
+                       '这批票不缺涨，缺的是走。')
                 _tc = '#fa8c16'
             elif _rate < 90:
-                _tx = ('摸到 %+.1f%%、拿到 %+.1f%%，兑现了大半，卖点算过得去；'
-                       '每回冲到两成上方都得当回事，别指望它自己停在最高那一格。' % (_avghi, _avg15))
+                _tx = ('摸到的和拿到的差不太远，兑现了大半，卖点算过得去；'
+                       '真冲到两成上方还是得当回事，别赌它停在最高那一格。')
                 _tc = '#ffb020'
             else:
-                _tx = ('摸到 %+.1f%%、拿到 %+.1f%%，摸到的高度基本都兑现了，这套票拿得住，'
-                       '卖点没大毛病，别自己加戏。' % (_avghi, _avg15))
+                _tx = ('摸到的基本都拿到手了，这套票拿得住，卖点没大毛病，别自己加戏。')
                 _tc = '#52c41a'
             inner += ('<div style="background:#1c2830;border-left:4px solid %s;border-radius:8px;'
                       'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
                       '%s</div>' % (_tc, _tx))
         if len(matured) < 30:
             inner += ('<div style="color:#6b7280;font-size:11px;margin:2px 0 0 2px;">'
-                      '满期的才 %d 笔，只够看方向；够 30 笔这些均数才算数。</div>' % len(matured))
+                      '满期的才 %d 笔，眼下这些档位就是个大概方向，凑到 30 笔再当真。</div>'
+                      % len(matured))
     else:
         _cv0 = [x['cur'] for x in running if x.get('cur') is not None]
         _avg0 = (sum(_cv0) / len(_cv0)) if _cv0 else None
@@ -13228,7 +13276,7 @@ def build_auction_track():
                   'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
                   '还没有一笔满 15 天，收益和溢价等第一笔跑完再出。现在在走 %d 笔%s。</div>'
                   % (len(running),
-                     ('，等权 <b style="color:%s;">%+.2f%%</b>' % (_c(_avg0), _avg0)) if _avg0 is not None else ''))
+                     ('，合起来 <b style="color:%s;">%s</b>' % (_c(_avg0), _at_fz(_avg0))) if _avg0 is not None else ''))
 
     # ——— 三、买到第几天卖，均价最高（同一批满期票，比同一批，不混样本） ———
     _hs = (1, 3, 5, 10, 15)
@@ -13249,37 +13297,34 @@ def build_auction_track():
                   + '<div style="background:#1f2635;border-radius:8px;padding:6px 11px;margin:4px 0;">'
                   '<div style="display:flex;color:#6b7280;font-size:10.5px;padding-bottom:3px;">'
                   '<span style="width:44px;">卖在</span><span style="width:62px;">已覆盖</span>'
-                  '<span style="flex:1;text-align:right;">平均涨幅</span>'
-                  '<span style="width:56px;text-align:right;">赚钱比例</span></div>')
+                  '<span style="flex:1;text-align:right;">大致涨跌</span>'
+                  '<span style="width:62px;text-align:right;">几成在赚</span></div>')
         for h, n, avg, rad in _rows3:
             inner += ('<div style="display:flex;align-items:baseline;padding:3.5px 0;'
                       'border-bottom:1px dashed #262d3a;font-size:12px;">'
                       '<span style="width:44px;color:#e9ecef;font-weight:700;">T+%d</span>'
                       '<span style="width:62px;color:#6b7280;font-size:10.5px;">%d 笔</span>'
-                      '<span style="flex:1;text-align:right;color:%s;font-weight:700;">%+.2f%%</span>'
-                      '<span style="width:56px;text-align:right;color:%s;font-size:11px;">%.0f%%</span>'
-                      '</div>' % (h, n, _c(avg), avg, _c(rad) if rad >= 50 else '#ff922b', rad))
+                      '<span style="flex:1;text-align:right;color:%s;font-weight:700;">%s</span>'
+                      '<span style="width:62px;text-align:right;color:%s;font-size:11px;">%s</span>'
+                      '</div>' % (h, n, _c(avg), _at_fz(avg),
+                                  _c(rad) if rad >= 50 else '#ff922b', _at_fzwin(rad)))
         inner += '</div>'
         _best = max(_rows3, key=lambda r: r[2])
         _first = _rows3[0]
         _last = _rows3[-1]
         if _best[0] == _first[0]:
             if _first[3] >= 95:
-                _tx3 = ('第 1 天卖平均 %+.2f%%，%d 笔全赚、一次没亏，是这几档里唯一稳的 —— '
-                        '这批票的肉就落在竞价买进去、次日冲高那一下，越拿越薄，到第 10 天已经翻绿。'
-                        '做的是超短，不是波段。' % (_best[2], len(_base3)))
+                _tx3 = ('第二天脱手的最舒服，这 %d 笔里没一笔亏；隔一夜就往下掉档，'
+                        '拖到中段基本不动，第十天前后已经倒亏。吃的是次日冲高那口，不是拿波段。'
+                        % len(_base3))
             else:
-                _tx3 = ('第 1 天卖平均 %+.2f%%，是这几档里最高的 —— 这批票的肉在次日冲高那一下，'
-                        '隔夜拿到第 3 天反而往下走，做的是超短不是波段。' % _best[2])
+                _tx3 = ('第二天脱手最像样，再往后一天比一天薄 —— 吃的是次日冲高那口，不是拿波段。')
         elif _best[0] == _last[0] and _last[2] > _first[2] * 1.5:
-            _tx3 = ('拿到第 %d 天平均 %+.2f%% 是这几档最高的，越拿越厚 —— '
-                    '这批票能做波段，别在头两天急着跑。' % (_best[0], _best[2]))
+            _tx3 = ('越往后越厚，第 %d 天前后最好 —— 这批票看着能多拿，头两天不用急着跑。' % _best[0])
         elif _best[0] == _last[0]:
-            _tx3 = ('第 %d 天 %+.2f%% 最高，但和前面几档差得不多，'
-                    '说明拿到中段就基本到顶，最后几天是磨不是涨。' % (_best[0], _best[2]))
+            _tx3 = ('第 %d 天最高，但跟前面几档差不太多，说明中段就差不多到顶，最后几天是磨不是涨。' % _best[0])
         else:
-            _tx3 = ('第 %d 天卖平均 %+.2f%% 是这几档里最高的，前后都比它低 —— '
-                    '这批票的主升段就在第 %d 天附近，再拿下去是回吐。' % (_best[0], _best[2], _best[0]))
+            _tx3 = ('第 %d 天前后最厚，两头都薄一些 —— 再拿下去是回吐，不划算。' % _best[0])
         inner += ('<div style="background:#1c2830;border-left:4px solid #52c41a;border-radius:8px;'
                   'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
                   '%s</div>' % _tx3)
@@ -13293,18 +13338,18 @@ def build_auction_track():
         _hi2 = [x['hi'] for x in running if x.get('hi') is not None]
         _avghi2 = (sum(_hi2) / len(_hi2)) if _hi2 else None
         _soon = sorted(running, key=lambda y: -int(y.get('held') or 0))[:3]
-        _soontx = '、'.join('%s 第 %d/%d 天 %+.1f%%'
-                           % (x['name'], int(x.get('held') or 0), _AT_MAX, x.get('cur') or 0)
+        _soontx = '、'.join('%s 第 %d/%d 天，%s'
+                           % (x['name'], int(x.get('held') or 0), _AT_MAX, _at_fz(x.get('cur')))
                            for x in _soon)
         inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
                   '🚶 手上还在走的 %d 笔</div>'
                   '<div style="background:#1f2635;border-radius:8px;padding:7px 10px;margin:4px 0;'
                   'font-size:12px;color:#ced4da;line-height:1.78;">'
-                  '现在等权 <b style="color:%s;">%s</b>，赚 %d 只、亏 %d 只%s。<br>'
+                  '现在合起来 <b style="color:%s;">%s</b>，赚 %d 只、亏 %d 只%s。<br>'
                   '<span style="color:#adb5bd;">快要结算的：%s</span></div>'
                   % (len(running), _c(_avg if _avg is not None else 0),
-                     ('%+.1f%%' % _avg) if _avg is not None else '—', _pw, _pl2,
-                     ('；到目前平均已经摸到过 %+.1f%%' % _avghi2) if _avghi2 is not None else '',
+                     _at_fz(_avg) if _avg is not None else '—', _pw, _pl2,
+                     ('，手头这批普遍摸到过 %s' % _at_fz(_avghi2)) if _avghi2 is not None else '',
                      _soontx))
 
     # ——— 口径（一行） ———
