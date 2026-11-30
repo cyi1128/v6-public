@@ -1713,3 +1713,8 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 14:04:07     news2h| [news2h] 完整版构建异常: NameError name '_N2H_SEEN' is not defined
 11-30 14:04:07     news2h| [news2h] 异常最后一行: NameError: name '_N2H_SEEN' is not defined
 11-30 14:04:07     news2h| SLOT news2h PUSH True 执行成功
+11-30 14:04:08 持久化(news2h)：已推送
+11-30 14:04:08 <<< 完成槽位 news2h，用时 106.1s
+11-30 14:15:09 >>> 执行槽位 watch @ 14:15:09
+11-30 14:15:09 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+11-30 14:19:10     watch| SLOT watch: 无异动或构建失败，不推送
