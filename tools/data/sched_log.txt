@@ -1797,3 +1797,16 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 15:38:31 >>> 计划槽时刻 1535（去重键按此生成，防补跑重复推）
 11-30 15:38:31 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 11-30 15:43:35     news| SLOT news PUSH True 执行成功
+11-30 15:43:35 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+11-30 15:43:37 持久化(news)：已推送
+11-30 15:43:37 <<< 完成槽位 news，用时 305.8s
+11-30 15:43:37 >>> 执行槽位 pool @ 15:43:37
+11-30 15:43:37 >>> 计划槽时刻 1540（去重键按此生成，防补跑重复推）
+11-30 15:43:37 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+11-30 15:47:53     pool| [pulse] 板块榜第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
+11-30 15:47:53     pool| [stock_f10] conception 失败: 300363 Expecting value: line 1 column 1 (char 0)
+11-30 15:47:53     pool| [stock_f10] conception 失败: 301052 Expecting value: line 1 column 1 (char 0)
+11-30 15:47:53     pool| [stock_f10] conception 失败: 002945 Expecting value: line 1 column 1 (char 0)
+11-30 15:47:53     pool| SLOT pool PUSH True 执行成功
