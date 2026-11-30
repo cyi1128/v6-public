@@ -24387,6 +24387,19 @@ def build_intraday():
         return int(_f.get('vol') or 0) >= 14
 
     _ok2 = [x for x in _items if _give2(x)]
+    # 2026-11-30 用户整改④：④候选必须归得上③展示的主线链，前后对应，不塞别的链
+    _kw2 = set()
+    for _b2 in _ign_blocks[:2]:
+        _nm2 = str(_b2['name']).replace('概念', '')
+        _kw2.add(_nm2)
+        _chstr = ' '.join(_N2H_CHAIN.get(_n2h_cluster(_b2['name']), ('', '')))
+        for _tk in re.split(r'[、，,→\s]+', _chstr):
+            if len(_tk) >= 2:
+                _kw2.add(_tk)
+    def _belong2(x):
+        _blob = '%s%s%s' % (x.get('sec') or '', x.get('dark') or '', x.get('name') or '')
+        return any(k in _blob for k in _kw2 if k)
+    _ok2 = [x for x in _ok2 if _belong2(x)]
     _no2 = [x for x in _items if x not in _ok2]
 
     def _prow2(it, idx):
@@ -24430,12 +24443,22 @@ def build_intraday():
         if _med and _capv:
             _ratio = _capv / _med
             _val = ('流通市值 %.0f亿 vs 同链中位 %.0f亿 → %s'
-                    % (_capv / 1e8, _med / 1e8,
+                    % (_capv, _med,
                        ('低于同行·小盘弹性大' if _ratio < 0.8 else ('高于同行·龙头溢价' if _ratio > 1.3 else '与同行相当·估值中性'))))
         else:
             _val = '同链市值样本不足，估值对比待补'
         _peer_html = '<div style="font-size:10.5px;color:#74c0fc;margin-top:2px;">估值同行：%s</div>' % _val
-        _six_html = _open_logic_block(it['code'], it['name'], None, _pc, extra_dark=it['dark'], show_levels=False)
+        _mine2 = None
+        if it['code'] not in _OPEN_VERIFIED:
+            _mo2 = _mainop_of(it['code'])
+            _mine2 = {'main': (_open_ind(it['code']) or it['sec']),
+                      'dark': it['dark'] or '待调研核实（不拿明面顶替）',
+                      'link': '与 %s 同链，资金外溢承接' % it['sec'],
+                      'evid': '实时量比 %.2f／换手 %.1f%%／涨幅 %+.2f%%' % (_lb, _tn, _pc),
+                      'src': '实时盘面', 'date': now.strftime('%m-%d'),
+                      'risk': '早期未封板，量比回落或跌破低吸位则逻辑失效',
+                      'teach': '量比先放大＋位置低＝早期；等回踩低吸位不破再进，不追现价'}
+        _six_html = _open_logic_block(it['code'], it['name'], None, _pc, extra_dark=it['dark'], mine=_mine2, show_levels=False)
         return ('<div style="margin-top:8px;padding-top:6px;border-top:1px solid #232b36;">'
                 '<div style="font-size:13px;font-weight:800;color:#fff;">%d %s'
                 '<span style="font-weight:400;font-size:10.5px;color:%s;"> %s</span>'
@@ -24540,12 +24563,40 @@ def build_intraday():
             _nl.append('%s %d 分（%s）' % (x['name'], _s2, _w2))
         _ok_html += ('<div style="font-size:10.5px;color:%s;margin-top:6px;">'
                      '进了池但不给位子：%s</div>' % (_MUTE, '；'.join(_nl)))
+    # 早期观察池：还没大涨但位置低/量比已动的同链票，等触发再进（不追高）
+    _watch_html = ''
+    if not _ok2:
+        _VER_NAME = {'002838': '道恩股份', '002815': '崇达技术', '301528': '多浦乐', '301259': '艾布鲁',
+                     '300765': '石药创新', '301018': '申菱环境', '300531': '优博讯', '300488': '恒锋工具',
+                     '301529': '福赛科技', '600186': '莲花控股', '600825': '新华传媒', '300416': '苏试试验',
+                     '300829': '金丹科技'}
+        _wl = []
+        for _wc in list(_OPEN_VERIFIED):
+            _wq = _qt(('sh' if _wc.startswith('6') else 'sz') + _wc) or {}
+            _wp = float(_wq.get('pct') or 0)
+            if _wp >= 8.5 or _wp <= -2:
+                continue
+            _wpos = _intra_pos60(_wc, float(_wq.get('price') or 0))
+            if _wpos is None or _wpos > 0.60:
+                continue
+            _wl.append((_wc, _wq, _wpos))
+        _wl.sort(key=lambda t: -float(t[1].get('lb') or 0))
+        for _wc, _wq, _wpos in _wl[:3]:
+            _wma, _wnear = _intra_ma5_price(_wc, float(_wq.get('price') or 0))
+            _wabs = _wma if (_wma and _wma < float(_wq.get('price') or 0)) else float(_wq.get('price') or 0) * 0.985
+            _wl_name = _VER_NAME.get(_wc, _wc)
+            _watch_html += ('<div style="font-size:11px;color:#e9ecef;margin-top:4px;">'
+                            '<b>%s</b> %s 现价%.2f <span style="color:%s;">%+.2f%%</span>｜量比%.1f｜60日位置%d%%'
+                            '<div style="font-size:10.5px;color:%s;">观察：等量比≥2 且回踩 %.2f 低吸位不破再进，不追现价</div></div>'
+                            % (_wl_name, _wc, float(_wq.get('price') or 0),
+                               _cu2(float(_wq.get('pct') or 0)), float(_wq.get('pct') or 0),
+                               float(_wq.get('lb') or 0), int(_wpos * 100), _MUTE, _wabs))
+        if _watch_html:
+            _watch_html = ('<div style="font-size:10.5px;color:%s;margin-top:6px;font-weight:700;">'
+                           '早期观察池（位置低·等量比触发，先看不买）：</div>' % _GOLD2) + _watch_html
     _pick_html = (_sec2('#66d9e8', '④ 早期发现·可底气买',
-                        '只在 0.3~4.5%% 早期低位未涨停里选，给位子 %d 只' % min(len(_ok2), 3))
-                  + ('<div style="font-size:10px;color:%s;">共振口径：%s</div>' % (_MUTE, _reso_txt))
-                  + ('<div style="font-size:10px;color:%s;">技术分＝趋势30＋量能25＋位置20＋动量15＋形态10</div>'
-                     % _MUTE)
-                  + _ok_html + '</div>')
+                        '量比先放大＋板块共振＋60日低位，才给低吸位 %d 只' % min(len(_ok2), 3))
+                  + _ok_html + _watch_html + '</div>')
 
     _dark_rows2 = []
     for it in _ok2[:3]:
@@ -24556,15 +24607,7 @@ def build_intraday():
         _dk = _TAIL_DARK.get(h['code'][-6:], '')
         if _dk:
             _dark_rows2.append((h['name'], str(_dk), '只作情绪参考'))
-    if _dark_rows2:
-        _dark_html = (_sec2(_PUR, '🕵️ 暗线·不是主营的那条腿', '一行一只，只写非主营的产业方向')
-                      + ''.join('<div style="font-size:11px;color:#e9ecef;margin-top:3px;">'
-                                '<b>%s</b> <span style="color:%s;">暗线：</span>%s'
-                                '<span style="color:%s;font-size:10px;">　%s</span></div>'
-                                % (nm, _PUR, dk, _MUTE, lb3) for nm, dk, lb3 in _dark_rows2[:5])
-                      + '</div>')
-    else:
-        _dark_html = ''
+    _dark_html = ''  # 暗线并入④每只候选的六层，不再单独一行流
 
     if hold_hits:
         _hold_line = ('<div style="font-size:11px;color:%s;margin-top:3px;">持仓：%s（已封板别追）</div>'
