@@ -3454,6 +3454,64 @@ def _clist_gainers():
     return rows
 
 
+def _clist_early():
+    """2026-11-30 用户整改：早期发现按【量比】排序取数（fid=f10），而非涨幅榜。
+    涨幅榜前100全是已大涨票，早期低位票排在几百名外取不到；量比榜能把"还没大涨、
+    但今天量已经异常放大"的早期票顶到前面，正是"通过量比提前发现"的入口。
+    只留 0.3~4.5% + 量比>=2 + 换手>=2.5 + 成交额>=6千万 + 未涨停。失败返回 []。"""
+    rows = []
+    for scheme in ('https', 'http'):
+        merged = []
+        for pn in (1, 2):
+            url = (scheme + '://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
+                   '&fid=f10&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
+                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f26,f127') % pn
+            try:
+                txt, ok = _getm(url, 'clist_early')
+                if not ok or not txt:
+                    break
+                d = json.loads(txt)
+                for x in (d.get('data') or {}).get('diff') or []:
+                    c12 = str(x.get('f12', '')).strip()
+                    c14 = str(x.get('f14', '')).strip()
+                    if not c12 or not c14:
+                        continue
+                    merged.append(x)
+            except Exception:
+                break
+        if not merged:
+            continue
+        seen = set()
+        for x in merged:
+            try:
+                code = str(x.get('f12', '')).strip()
+                if code in seen:
+                    continue
+                seen.add(code)
+                pct = float(x.get('f3') or 0)
+                lb = float(x.get('f10') or 0)
+                turn = float(x.get('f8') or 0)
+                amt = float(x.get('f6') or 0)
+                price = float(x.get('f2') or 0)
+                if not (0.3 <= pct < 4.5) or price <= 0:
+                    continue
+                if lb < 2.0 or turn < 2.5 or amt < 6.0e7:
+                    continue
+                nm = str(x.get('f14', '')).strip()
+                if 'ST' in nm or '退' in nm:
+                    continue
+                rows.append({'code': code, 'name': nm, 'price': price, 'pct': pct,
+                             'vol': float(x.get('f5') or 0), 'amount': amt, 'turn': turn, 'lb': lb,
+                             'high': float(x.get('f15') or 0), 'low': float(x.get('f16') or 0),
+                             'prev': float(x.get('f18') or 0), 'list_date': str(x.get('f26') or ''),
+                             'industry': _safe_industry(x.get('f127'))})
+            except Exception:
+                continue
+        if rows:
+            break
+    return rows
+
+
 def _clist_gainers_alt():
     """东财 clist 不可用（收盘后/断连）时的当日盘面替代源：新浪 hs_a 涨幅排行 + 腾讯批量补量比。
     字段对齐 _clist_gainers：code/name/price/pct/vol(手)/amount/turn/lb/high/low/prev/industry/list_date。
@@ -24178,11 +24236,16 @@ def build_intraday():
         print('[intra] 起爆源取数异常:', repr(_ie)[:50])
     try:
         _gain = _c23_merge(_gain, _c23_unsealed(10))
+        _gain = _c23_merge(_gain, _clist_early())   # 2026-11-30 量比榜早期票补进宇宙
     except Exception as _se:
         print('[intra] 未涨停扫描异常:', repr(_se)[:50])
     _secs_all = list(dict.fromkeys(main_secs + [b['name'] for b in _ign_blocks]))
-    _cands = _c23_pick_theme(_gain, _ign_blocks, [], 50, 2.5, 8.5,
+    _cands = _c23_pick_theme(_gain, _ign_blocks, [], 50, 0.3, 4.5,
                              2.0, 2.5, 6.0e7, 4, probe_n=30)
+    # 2026-11-30 用户整改①：前后对应——_c23_pick_theme 已用③的起爆链 blocks 做归属门，
+    # ④只保留归得上③主线链的票；这里再按"有真实非主营暗线或已核实"收紧，剔除纯蹭概念的高位票。
+    _cands = [g for g in (_cands or [])
+              if (str(g.get('code') or '') in _OPEN_VERIFIED) or _board_dark_link((_mainop_of(str(g.get('code') or '')) or ('', []))[1])[0]]
     print(f'[intra] 主线={main_secs} 涨幅榜={len(_gain)} 未涨停候选={len(_cands)} 起爆源={len(_ign_blocks)}')
 
     def _ign_of(sec):
@@ -24284,6 +24347,12 @@ def build_intraday():
             _lead2 = ''
         ma5, _near5 = _intra_ma5_price(code, price)
         pos60 = _intra_pos60(code, price)
+        # 2026-11-30 用户整改②：早期发现——60日位置已>65%的高位票不给位子，
+        # 只留还在区间下沿、量比已起的早期票，让用户敢买/有底气买。
+        if pos60 is not None and pos60 > 0.65:
+            continue
+        _qcap = _qt(('sh' if code.startswith('6') else 'sz') + code) or {}
+        _cap = float(_qcap.get('cap') or 0)
         try:
             _tsc, _tlb, _tf, _tma = _tech_score({'code': code, 'price': price, 'pct': pct, 'lb': lb})
         except Exception:
@@ -24305,7 +24374,7 @@ def build_intraday():
                        'turn': turn, 'high': high, 'low': low_i, 'sec': sec, 'grp': _grp,
                        'lbc': _lbc_max, 'lead': _lead2, 'ma5': ma5, 'pos60': pos60,
                        'ts': _tsc, 'tl': _tlb, 'tf': _tf, 'dark': _dark,
-                       'stop': _stop_px, 'stop_lab': _stop_lab})
+                       'cap': _cap, 'stop': _stop_px, 'stop_lab': _stop_lab})
     _items.sort(key=lambda x: (str(x['tl']) == '缺K线', -int(x['ts'] or 0)))
 
     def _give2(it):
@@ -24354,6 +24423,19 @@ def build_intraday():
                                              ('位置', _f.get('pos')), ('动量', _f.get('mom')),
                                              ('形态', _f.get('shape'))))
         _pos = ('2成' if _pc <= 5.0 and _lb >= 2.0 else ('1成试探' if _pc <= 6.5 else '1成，别追高'))
+        # 2026-11-30 用户整改③：估值/市值与同链同行对比 + 六层公司逻辑深挖
+        _peers = [x.get('cap') or 0 for x in _items if x.get('sec') == it['sec'] and (x.get('cap') or 0) > 0]
+        _med = sorted(_peers)[len(_peers) // 2] if _peers else 0
+        _capv = it.get('cap') or 0
+        if _med and _capv:
+            _ratio = _capv / _med
+            _val = ('流通市值 %.0f亿 vs 同链中位 %.0f亿 → %s'
+                    % (_capv / 1e8, _med / 1e8,
+                       ('低于同行·小盘弹性大' if _ratio < 0.8 else ('高于同行·龙头溢价' if _ratio > 1.3 else '与同行相当·估值中性'))))
+        else:
+            _val = '同链市值样本不足，估值对比待补'
+        _peer_html = '<div style="font-size:10.5px;color:#74c0fc;margin-top:2px;">估值同行：%s</div>' % _val
+        _six_html = _open_logic_block(it['code'], it['name'], None, _pc, extra_dark=it['dark'], show_levels=False)
         return ('<div style="margin-top:8px;padding-top:6px;border-top:1px solid #232b36;">'
                 '<div style="font-size:13px;font-weight:800;color:#fff;">%d %s'
                 '<span style="font-weight:400;font-size:10.5px;color:%s;"> %s</span>'
@@ -24372,7 +24454,7 @@ def build_intraday():
                 % (idx, it['name'], _MUTE, it['code'], _cu2(_pc), _pc, _tc,
                    int(it['ts'] or 0), _MUTE, _MUTE, _lb, _tn, _pos_t, _tc, _l,
                    _minitxt, _buy, _UP, it['stop'], it['stop_lab'],
-                   abs((1 - it['stop'] / _px) * 100), _MUTE, _pos, _why))
+                   abs((1 - it['stop'] / _px) * 100), _MUTE, _pos, _why)) + _peer_html + _six_html
 
     _idx_html = (_sec2(_BLUE, '① 盘面温度', '数据时点 ' + now.strftime('%H:%M'))
                  + '<div style="margin-top:4px;">'
@@ -24458,8 +24540,8 @@ def build_intraday():
             _nl.append('%s %d 分（%s）' % (x['name'], _s2, _w2))
         _ok_html += ('<div style="font-size:10.5px;color:%s;margin-top:6px;">'
                      '进了池但不给位子：%s</div>' % (_MUTE, '；'.join(_nl)))
-    _pick_html = (_sec2('#66d9e8', '④ 可上车·技术评分榜',
-                        '只在 2.5~8.5%% 未涨停里选，给位子 %d 只' % min(len(_ok2), 3))
+    _pick_html = (_sec2('#66d9e8', '④ 早期发现·可底气买',
+                        '只在 0.3~4.5%% 早期低位未涨停里选，给位子 %d 只' % min(len(_ok2), 3))
                   + ('<div style="font-size:10px;color:%s;">共振口径：%s</div>' % (_MUTE, _reso_txt))
                   + ('<div style="font-size:10px;color:%s;">技术分＝趋势30＋量能25＋位置20＋动量15＋形态10</div>'
                      % _MUTE)
@@ -24467,8 +24549,9 @@ def build_intraday():
 
     _dark_rows2 = []
     for it in _ok2[:3]:
-        if it['dark']:
-            _dark_rows2.append((it['name'], _short2(it['dark'], 26), '只看不追'))
+        _dv = (_OPEN_VERIFIED.get(it['code']) or {}).get('dark') or it['dark']
+        if _dv:
+            _dark_rows2.append((it['name'], _short2(_dv, 26), '早期·可研究' if it['pct'] <= 4.5 else '只看不追'))
     for h in HOLDINGS:
         _dk = _TAIL_DARK.get(h['code'][-6:], '')
         if _dk:
@@ -24490,10 +24573,11 @@ def build_intraday():
         _hold_line = ''
     if _ok2:
         _t1 = _ok2[0]
-        _concl = ('今天只做 %s 这一只：%s 一带进，跌破 %.2f 走人，仓位 %s；'
-                  '封住的票别追，等它回踩再说'
-                  % (_t1['name'], ('%.2f' % _t1['price']), _t1['stop'],
-                     ('2成' if _t1['pct'] <= 5.0 and _t1['lb'] >= 2.0 else '1成')))
+        _absorb = _t1['ma5'] if (_t1['ma5'] and _t1['ma5'] < _t1['price']) else _t1['price'] * 0.985
+        _concl = ('今天早期低位只盯 %s 这一只：回踩 %.2f（5日线/低吸位）不破再进，不追现价；'
+                  '跌破 %.2f 走人，仓位 %s；已大涨/封住的票一律不追'
+                  % (_t1['name'], _absorb, _t1['stop'],
+                     ('2成' if _t1['pct'] <= 4.5 and _t1['lb'] >= 2.0 else '1成')))
     else:
         _concl = ('这一轮空仓不动：能涨停的路标不算机会，等回踩或等量能补上再看，不硬做')
     _end_html = (_sec2('#8ce99a', '⑤ 一句话')
