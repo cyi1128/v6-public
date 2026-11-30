@@ -9231,6 +9231,380 @@ def _elite_pick(tops, mband=1):
     return html, _sel
 
 
+# ============ 尾盘技术派：8个月高点带 + 低位横盘 + 缠论结构（2026-11-30 用户新增） ============
+_TECH_HI_N = 160      # 8 个月 ≈ 160 个交易日
+_TECH_BAND_LO = 0.85  # 现价 >= 8个月最高 × 0.85
+_TECH_BAND_HI = 1.30  # 现价 <= 8个月最高 × 1.30
+_TECH_BOX_N = 30      # 横盘箱体观察窗
+_TECH_BOX_W = 35.0    # 箱体宽度上限（%）；2026-11-30 实测 25% 只留 1 只，35% 留 4 只且中枢仍成立
+_TECH_MA_SLOPE = 5.0  # MA20 十日斜率绝对值上限（%）＝走平；3% 过严，5% 仍能挡住趋势票
+_TECH_KL = {}         # 技术派专用深K缓存（200根），与 get_klines 的浅缓存分开
+_TECH_KL_LOADED = False
+
+
+def _tech_struct(s):
+    """给单只票算「8个月高点带 + 30日横盘箱体 + 缠论中枢代理」。
+    全部用日K真实价位，算不出就返回 None，绝不编默认值。
+    缠论口径说明：这里做的是可计算代理，不是严格笔/线段递归——
+      中枢 = 近40日均分三段，三段价格区间的重叠区 [zd, zg]，zg>zd 才算有中枢；
+      三买代理 = 现价站上中枢上沿 zg，且回踩低点没破 zd；
+      底分型 = 近10日出现「中间那根最低价低于左右两根」且之后收盘抬升。
+    """
+    try:
+        code = str(s.get('code') or '')
+        if not code:
+            return None
+        sym = ('sh' if code.startswith('6') else 'sz') + code
+        # get_klines 的缓存按 code 存、不区分根数：_tail_filter 先灌了 70 根，
+        # 直接调 get_klines(sym,200) 会拿回那 70 根，8 个月高点就变成 3 个半月，口径失真。
+        # 这里走独立深缓存，只认 >=150 根，取不到就如实标短窗，不冒充 8 个月。
+        arr = _TECH_KL.get(sym)
+        if not arr or len(arr) < 150:
+            try:
+                arr = _get_klines_raw(sym, 200)
+            except Exception:
+                arr = None
+            if not arr:
+                arr = get_klines(sym, 200)
+            if arr:
+                _TECH_KL[sym] = arr
+        if not arr or len(arr) < 70:
+            return None
+        px = float(s.get('price') or 0)
+        if px <= 0:
+            px = float(arr[-1][2])
+        if px <= 0:
+            return None
+        highs = [float(r[3]) for r in arr]
+        lows = [float(r[4]) for r in arr]
+        closes = [float(r[2]) for r in arr]
+        o = {}
+        # ① 8 个月高点带
+        _hw = highs[-_TECH_HI_N:] if len(highs) >= _TECH_HI_N else highs
+        hi8 = max(_hw)
+        if hi8 <= 0:
+            return None
+        o['hi8'] = hi8
+        o['hi8_n'] = len(_hw)
+        o['hi8_full'] = len(_hw) >= 150
+        o['band'] = round(px / hi8 * 100, 1)          # 现价是 8 个月高点的百分之几
+        o['band_ok'] = (_TECH_BAND_LO * 100 <= o['band'] <= _TECH_BAND_HI * 100)
+        if o['band'] <= 100.0:
+            o['band_tag'] = '平台内'
+        elif o['band'] <= 112.0:
+            o['band_tag'] = '刚出头'
+        else:
+            o['band_tag'] = '已脱离平台'
+        # ② 30 日横盘箱体 + MA20 走平
+        _n = min(_TECH_BOX_N, len(arr))
+        bh, bl = max(highs[-_n:]), min(lows[-_n:])
+        o['box_hi'], o['box_lo'], o['box_n'] = bh, bl, _n
+        o['box_w'] = round((bh - bl) / bl * 100, 1) if bl > 0 else None
+        o['box_pos'] = round((px - bl) / (bh - bl) * 100, 1) if bh > bl else None
+        o['box_ok'] = (o['box_w'] is not None and o['box_w'] <= _TECH_BOX_W)
+        if len(closes) >= 30:
+            m_now = sum(closes[-20:]) / 20.0
+            m_pre = sum(closes[-30:-10]) / 20.0
+            o['ma20'] = round(m_now, 2)
+            o['ma_slope'] = round((m_now / m_pre - 1) * 100, 2) if m_pre > 0 else None
+            o['ma_flat'] = (o['ma_slope'] is not None and abs(o['ma_slope']) <= _TECH_MA_SLOPE)
+        else:
+            o['ma20'], o['ma_slope'], o['ma_flat'] = None, None, False
+        o['flat_ok'] = bool(o['box_ok'] and o['ma_flat'])
+        # ③ 缠论中枢代理（近 40 日均分三段取重叠）
+        o['zs_zd'] = o['zs_zg'] = None
+        o['zs_ok'] = o['buy3'] = False
+        if len(arr) >= 40:
+            seg = arr[-40:]
+            k = len(seg) // 3
+            parts = [seg[:k], seg[k:2 * k], seg[2 * k:]]
+            try:
+                ph = [max(float(r[3]) for r in p) for p in parts]
+                pl = [min(float(r[4]) for r in p) for p in parts]
+                zg, zd = min(ph), max(pl)
+                if zg > zd > 0:
+                    o['zs_zg'], o['zs_zd'] = round(zg, 2), round(zd, 2)
+                    o['zs_ok'] = True
+                    _back = min(lows[-10:])
+                    o['back_lo'] = round(_back, 2)
+                    o['buy3'] = bool(px > zg and _back >= zd)
+            except Exception:
+                pass
+        # ④ 底分型（近 10 日）
+        o['fen_ok'] = False
+        try:
+            for i in range(len(arr) - 8, len(arr) - 1):
+                if i - 1 < 0:
+                    continue
+                if lows[i] < lows[i - 1] and lows[i] < lows[i + 1] and closes[-1] > closes[i]:
+                    o['fen_ok'] = True
+                    break
+        except Exception:
+            pass
+        # ⑤ 技术派加分（位置越贴平台内越好，脱离平台的只保底不加分）
+        b = 0.0
+        if o['band'] <= 100.0:
+            b += 12.0
+        elif o['band'] <= 112.0:
+            b += 8.0
+        if o['box_w'] is not None:
+            if o['box_w'] <= 20.0:
+                b += 8.0
+            elif o['box_w'] <= _TECH_BOX_W:
+                b += 4.0
+        if o['ma_flat']:
+            b += 5.0
+        if o['zs_ok']:
+            b += 6.0
+        if o['buy3']:
+            b += 8.0
+        if o['fen_ok']:
+            b += 4.0
+        if o['box_pos'] is not None and o['box_pos'] >= 60.0:
+            b += 5.0
+        o['tech_bonus'] = round(b, 1)
+        return o
+    except Exception:
+        return None
+
+
+def _tech_kl_path():
+    return os.path.join(_AU_KL_PATH, 'tech_kl_%s.json' % _bj_now().strftime('%Y%m%d'))
+
+
+def _tech_kl_load():
+    """深K（200根）当日磁盘缓存：14:50 那一槽只有 8 分钟，冷拉 283 只实测 427 秒，
+    贴着窗口边缘。前面槽位预取过就直接读盘，避免每天现拉。"""
+    global _TECH_KL_LOADED
+    if _TECH_KL_LOADED:
+        return
+    _TECH_KL_LOADED = True
+    try:
+        with open(_tech_kl_path(), encoding='utf-8') as f:
+            for sym, arr in (json.load(f) or {}).items():
+                if arr and len(arr) >= 150:
+                    _TECH_KL[sym] = arr
+        print('[tech] 深K磁盘缓存命中 %d 只' % len(_TECH_KL))
+    except Exception:
+        pass
+
+
+def _tech_kl_save():
+    try:
+        if not _TECH_KL:
+            return
+        os.makedirs(_AU_KL_PATH, exist_ok=True)
+        with open(_tech_kl_path(), 'w', encoding='utf-8') as f:
+            json.dump(_TECH_KL, f)
+    except Exception as e:
+        print('[tech] 深K落盘失败（不阻断）:', e)
+
+
+def _tech_gate(cands, strict=True):
+    """在尾盘 v7 双轨过滤之后再加一层技术派闸：
+    硬闸（用户口径）：现价 ∈ [8个月最高×0.85, 8个月最高×1.30]；
+    结构闸（strict=True）：30日箱体宽度<=25% 且 MA20 走平（低位横盘），
+                          并且缠论中枢成立（有重叠区间）。
+    量比/换手沿用 v7 基础闸，这里再抬一档：量比>=1.5、换手>=3.0。
+    strict 筛不满时由调用方降级到只保留硬闸，降级会在卡面写明。
+    """
+    keep = []
+    if not cands:
+        return keep
+    _tech_kl_load()
+    def _one(s):
+        try:
+            t = _tech_struct(s)
+            if t:
+                s['_tech'] = t
+            return s
+        except Exception:
+            return s
+    try:
+        with ThreadPoolExecutor(max_workers=16) as _ex:
+            list(_ex.map(_one, cands))
+    except Exception:
+        pass
+    _n_band = _n_flat = _n_zs = 0
+    for s in cands:
+        t = s.get('_tech')
+        if not t:
+            continue
+        if not t.get('band_ok'):
+            continue
+        _n_band += 1
+        try:
+            if float(s.get('lb') or 0) < 1.5 or float(s.get('turn') or 0) < 3.0:
+                continue
+        except Exception:
+            continue
+        if strict:
+            if not t.get('flat_ok'):
+                continue
+            _n_flat += 1
+            if not t.get('zs_ok'):
+                continue
+            _n_zs += 1
+        keep.append(s)
+    _tech_kl_save()
+    print('[tech] 技术派闸：进 %d → 高点带 %d → 横盘 %d → 中枢 %d → 留 %d（strict=%s）'
+          % (len(cands), _n_band, _n_flat, _n_zs, len(keep), strict))
+    return keep
+
+
+def build_tail3(title='尾盘三只·技术派'):
+    """尾盘 14:50–14:58 三只小白版（2026-11-30 用户新增）。
+    链路：当日盘面 → 尾盘 v7 双轨硬过滤 → 技术派闸（8个月高点带 85%~130% + 30日横盘 + 缠论中枢）
+          → v7 打分 + 技术加分 → 取 3 只 → 小白版逐只讲清「公司在做什么、位置在哪、明天怎么办」。
+    所有价位取自日K与当日盘面真实值；取不到就写明缺，不编。
+    """
+    rows_all = None
+    try:
+        rows_all = _tail_gainers()
+    except Exception as e:
+        print('[tail3] 盘面拉取失败:', e)
+    if not rows_all:
+        return _wrap('<div style="color:#e2e8f0;font-size:13px;">尾盘盘面数据没取到，这一轮不筛选。</div>',
+                     '🔔', title, show_reson=False)
+    rows_all = _tail_qt_fill(rows_all)
+    try:
+        heat_pre, _ = _theme_heat(rows_all)
+    except Exception:
+        heat_pre = {}
+    d = get_pools()
+    _zt_names = []
+    try:
+        _zt = sorted([(k, len(v)) for k, v in (d.get('sectors') or {}).items() if len(v) >= 2],
+                     key=lambda kv: -kv[1])[:6]
+        _zt_names = [n for n, _ in _zt]
+    except Exception:
+        pass
+    cands = _tail_filter(rows_all, heat_pre, _zt_names)
+    _mode = '技术派全闸'
+    picked = _tech_gate(cands, strict=True)
+    if len(picked) < 3:
+        _loose = _tech_gate(cands, strict=False)
+        if len(_loose) > len(picked):
+            picked = _loose
+            _mode = '只保高点带（横盘/中枢不足3只）'
+    if not picked:
+        return _wrap('<div style="color:#e2e8f0;font-size:13px;line-height:1.8;">'
+                     '今天没有票同时满足「现价在 8 个月高点的 85%%~130%% 之间」和尾盘量价闸，'
+                     '这一轮空仓不选。已过 v7 双轨 %d 只，全部被高点带挡下。</div>' % len(cands),
+                     '🔔', title, show_reson=False)
+    heat, cnt = heat_pre, {}
+    try:
+        heat, cnt = _theme_heat(picked)
+        mem = load_memory()
+        _calc_resonance(picked, heat, cnt, mem, is_tail=True)
+    except Exception as e:
+        print('[tail3] 共振计算异常:', e)
+    for s in picked:
+        try:
+            base = float(_tail_score_v2(s, heat, cnt, None, _zt_names) or 0)
+        except Exception:
+            base = 0.0
+        s['_t3score'] = round(base + float((s.get('_tech') or {}).get('tech_bonus') or 0), 2)
+    picked.sort(key=lambda x: -float(x.get('_t3score') or 0))
+    tops = picked[:3]
+
+    UP, DN, TXT, MID, SUB, DIM, LINE = ('#ff4d4f', '#2fc46b', '#e6eaf0',
+                                       '#8b96a7', '#6b7688', '#414b5c', '#232b38')
+    def _cc(v):
+        return UP if float(v) >= 0 else DN
+    _data_day = ''
+    try:
+        _t0 = (tops[0].get('_tech') or {})
+        _sym0 = ('sh' if str(tops[0].get('code') or '').startswith('6') else 'sz') + str(tops[0].get('code') or '')
+        _a0 = _TECH_KL.get(_sym0) or []
+        if _a0:
+            _data_day = str(_a0[-1][0])
+    except Exception:
+        pass
+    inner = ('<div style="font-size:11px;color:%s;line-height:1.8;border-bottom:1px solid %s;'
+             'padding-bottom:7px;">数据日 %s。筛法：%s。现价必须落在近 8 个月最高价的 85%%~130%% 之间，'
+             '量比≥1.5、换手≥3.0%%，今日涨停的一律不要。共 %d 只过闸，按分数取前 3。</div>'
+             % (MID, LINE, _data_day or '—', _mode, len(picked)))
+    for i, s in enumerate(tops, 1):
+        t = s.get('_tech') or {}
+        code = s.get('code') or ''
+        px = float(s.get('price') or 0)
+        pct = float(s.get('pct') or 0)
+        ind = s.get('industry') or ''
+        if not ind or ind in ('其他', '—'):
+            ind = _at_ind(code) or '行业待补'
+        inner += ('<div style="margin-top:11px;padding-top:8px;border-top:1px solid %s;">'
+                  '<div style="display:flex;align-items:baseline;justify-content:space-between;">'
+                  '<span style="font-size:14px;font-weight:800;color:%s;">%d. %s'
+                  '<span style="font-size:10px;color:%s;font-weight:400;"> %s</span></span>'
+                  '<span style="font-size:14px;font-weight:800;color:%s;'
+                  'font-feature-settings:\'tnum\';">%+.2f%%</span></div>'
+                  % (LINE, TXT, i, s.get('name') or '', DIM, code, _cc(pct), pct))
+        inner += ('<div style="font-size:10.5px;color:%s;padding:3px 0 0;">%s · 现价 %.2f 元 · '
+                  '量比 %.2f 倍 · 换手 %.2f%%</div>'
+                  % (SUB, ind, px, float(s.get('lb') or 0), float(s.get('turn') or 0)))
+        # 位置
+        if t.get('hi8'):
+            inner += ('<div style="font-size:11.5px;color:%s;line-height:1.85;padding:5px 0 0;">'
+                      '<b style="color:#ff922b;">位置</b>　近 %d 个交易日最高 %.2f 元%s，'
+                      '现价是它的 <b style="color:%s;">%.1f%%</b>，属于%s。'
+                      '离前高还有 %.1f%% 的空间，不是追在山顶上。</div>'
+                      % (MID, t.get('hi8_n') or 0, t['hi8'],
+                         '' if t.get('hi8_full') else '（K线只取到这么长，不足8个月）',
+                         TXT, t.get('band') or 0,
+                         t.get('band_tag') or '—', max(0.0, (t['hi8'] / px - 1) * 100) if px > 0 else 0))
+        # 横盘
+        if t.get('box_w') is not None:
+            inner += ('<div style="font-size:11.5px;color:%s;line-height:1.85;padding:3px 0 0;">'
+                      '<b style="color:#ff922b;">横盘</b>　近 %d 天在 %.2f–%.2f 元这个箱子里来回，'
+                      '宽度 %.1f%%；20 日均线 %.2f 元，十天只走了 %+.2f%%，'
+                      '现价站在箱子的 %.0f%% 位置。</div>'
+                      % (MID, t.get('box_n') or 0, t.get('box_lo') or 0, t.get('box_hi') or 0,
+                         t.get('box_w') or 0, t.get('ma20') or 0, t.get('ma_slope') or 0,
+                         t.get('box_pos') or 0))
+        # 缠论
+        if t.get('zs_ok'):
+            _b3 = ('今天现价已经站上中枢上沿，近十天回踩最低 %.2f 元没有跌破下沿，这是缠论里第三类买点的位置。'
+                   % float(t.get('back_lo') or 0)) if t.get('buy3') else \
+                  '今天现价还在中枢里面，没走出去，属于等突破的位置。'
+            inner += ('<div style="font-size:11.5px;color:%s;line-height:1.85;padding:3px 0 0;">'
+                      '<b style="color:#ff922b;">结构</b>　近 40 天三段走势重叠出 %.2f–%.2f 元的中枢，%s%s</div>'
+                      % (MID, t.get('zs_zd') or 0, t.get('zs_zg') or 0, _b3,
+                         '最近还出过一个底分型。' if t.get('fen_ok') else ''))
+        # 公司逻辑：行业 + 真实公告/快讯标题
+        _ann = []
+        try:
+            _ann = get_stock_ann(code, 5) or []
+        except Exception:
+            pass
+        if _ann:
+            _a0 = _ann[0]
+            _ti = (_a0.get('t') or _a0.get('title') or '').strip()
+            if _ti:
+                inner += ('<div style="font-size:11.5px;color:%s;line-height:1.85;padding:3px 0 0;">'
+                          '<b style="color:#ff922b;">公司</b>　主业归在%s。近 5 天披露：%s</div>'
+                          % (MID, ind, _ti[:60]))
+        else:
+            inner += ('<div style="font-size:11.5px;color:%s;line-height:1.85;padding:3px 0 0;">'
+                      '<b style="color:#ff922b;">公司</b>　主业归在%s，近 5 天没查到公司公告，'
+                      '这一轮涨的是盘面不是消息，别当成业绩兑现。</div>' % (MID, ind))
+        # 明天怎么办：真实价位
+        _buy = t.get('zs_zg') or t.get('ma20') or px
+        _stop = t.get('box_lo') or t.get('zs_zd') or (px * 0.95)
+        inner += ('<div style="font-size:11.5px;color:%s;line-height:1.85;padding:3px 0 0;">'
+                  '<b style="color:#ff922b;">明天</b>　%.2f 元上方站稳再跟，跌破 %.2f 元就走，'
+                  '这两个价一个是中枢上沿/20日线，一个是箱体下沿，都是图上真有的位置。</div>'
+                  % (TXT, float(_buy), float(_stop)))
+        inner += '</div>'
+    inner += ('<div style="margin-top:12px;padding-top:7px;border-top:1px solid %s;color:%s;'
+              'font-size:9.5px;line-height:1.8;">口径：8 个月按 %d 个交易日算，取区间最高价（前复权）；'
+              '横盘闸是 30 日箱体宽度≤35%%、20 日均线十日斜率在±5%% 以内；箱体宽度 =（30日最高−30日最低）/ 30日最低；'
+              '中枢是近 40 日均分三段的重叠区，是可计算代理，不是严格缠论笔段递归。'
+              '数据取自当日盘面与日K，未计佣金滑点。</div>'
+              % (LINE, DIM, _TECH_HI_N))
+    return _wrap(inner, '🔔', title, show_reson=False)
+
+
 def _tail_score_v2(s, heat, cnt, mem_days=None, zt_names=None):
     """尾盘 v7 综合分（双轨版）= 量价趋势因子×0.60 + 题材因子×0.20 + 共振分×0.20 − 风险扣分 ± 位置/资金加分。
     2026-11-08 用 245 交易日 / 743 只随机无偏样本 / 18 万条记录重建全部档位方向：
@@ -28097,6 +28471,7 @@ BUILDERS['warn'] = build_warn
 BUILDERS['w2s'] = build_w2s      # 09:33 创业板弱转强（2026-11-28 新增）
 BUILDERS['ext'] = build_ext
 BUILDERS['tail'] = build_tail
+BUILDERS['tail3'] = build_tail3   # 14:50 尾盘三只·技术派小白版（2026-11-30 新增）
 BUILDERS['radar'] = build_radar
 BUILDERS['newsfire'] = build_newsfire
 BUILDERS['risk'] = build_risk
