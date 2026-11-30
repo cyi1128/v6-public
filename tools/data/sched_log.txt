@@ -1735,3 +1735,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 14:47:10     watch| [stock_f10] survey 失败: 300339 Expecting value: line 1 column 1 (char 0)
 11-30 14:47:10     watch| SLOT watch PUSH True 执行成功; 执行成功
 11-30 14:47:10     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
+11-30 14:47:11 持久化(watch)：已推送
+11-30 14:47:11 <<< 完成槽位 watch，用时 122.4s
+11-30 14:47:11 本段剩余时间内已无待跑槽位，提前让位退出
+11-30 14:47:11 滚动段调度结束（14:47），退出
+11-30 14:47:11 退出原因：roll-end
+11-30 14:47:11 今日已过窗未推 3 个槽：09:32w2s、10:35risk、10:00news2h
