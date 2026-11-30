@@ -4634,3 +4634,13 @@
 12:01:57 [llm] OK purpose=holiday_ds len=1691
 12:02:38 [llm] OK purpose=holiday_ds len=310
 23:51:15 [llm] OK purpose=ext_window len=480
+00:31:22 [llm] OK purpose=sec_wind_dark len=445
+00:32:09 [llm] OK purpose=pre_news_deep len=1834
+00:33:13 [llm] OK purpose=pre_news_deep len=2037
+00:34:21 [llm] OK purpose=pre_news_deep len=2061
+00:35:10 [llm] OK purpose=pre_news_deep len=1810
+00:36:22 [llm] OK purpose=focus_deep len=1299
+00:37:22 [llm] OK purpose=pre len=335
+00:38:28 [llm] OK purpose=pre_main_dark len=12
+00:39:39 [llm] OK purpose=focus_deep len=1411
+00:40:57 [llm] OK purpose=event_dark len=665
