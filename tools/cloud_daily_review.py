@@ -12658,9 +12658,9 @@ def _factor_signal_settle():
 # 到底赚多少、胜率多少、盈亏比多少」，并由助手定推送时刻（定 17:00，见卡面与部署记录）。
 # 账本独立落 data/auction_track.json：竞价仓 auction_pool.json 只留 10 天，算不了 15 日窗。
 _AT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'auction_track.json')
-_AT_MAX = 15                 # 观察窗：入场后第 15 个交易日收盘
+_AT_MAX = 10                 # 观察窗：入场后第 10 个交易日收盘
 _AT_KEEP = 45                # 账本保留天数（满窗后仍留档，便于回看）
-_AT_HS = (1, 3, 5, 10, 15)   # 分周期口径
+_AT_HS = (1, 2, 3, 5, 7, 10)   # 分周期口径
 # 2026-11-30 用户口径：账本从这天起清零重记，之前的批次（口径混杂、回填价偏高）一律不进账。
 _AT_START = '2026-11-30'
 _AT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13154,9 +13154,9 @@ def _at_line(name, code, right, rows, accent='#1f2635'):
 
 
 def build_auction_track():
-    """竞价账本（2026-11-30 第五版：清零重记 · 逐日跟踪）。
+    """竞价账本（2026-11-30 第六版：清零重记 · 10 日观察）。
     口径：账本从 11-30 起重记，早盘 9:25 筛出的票，收盘按收盘价入账，
-    往后 D1–D15 逐日填格子，满 15 个交易日才结算收益率和盈亏比。"""
+    往后 D1–D10 一天一格，看的是持到第几天利润最高、拿久了会不会反过来亏。"""
     d = _at_load()
     # 2026-11-30：渲染前先裁掉起始日之前的旧批次，避免第一次跑还把旧账摊到卡上
     try:
@@ -13180,10 +13180,12 @@ def build_auction_track():
     if not evals:
         inner = ('<div style="color:#98a2b3;font-size:12.5px;line-height:1.85;">'
                  '账本已清零，从 %s 起重记。9:25 竞价筛出的票，收盘落一笔，'
-                 '往后 D1 到 D15 一天填一格，满 15 个交易日才结算。</div>' % _AT_START)
+                 '往后 D1 到 D%d 一天填一格，走满 %d 个交易日结算。</div>'
+                 % (_AT_START, _AT_MAX, _AT_MAX))
         return _wrap(inner, '📒', '竞价账本')
 
-    matured = [x for x in evals if int(x.get('held') or 0) >= _AT_MAX and x.get('r15') is not None]
+    _RK = 'r%d' % _AT_MAX
+    matured = [x for x in evals if int(x.get('held') or 0) >= _AT_MAX and x.get(_RK) is not None]
     running = [x for x in evals if 1 <= int(x.get('held') or 0) < _AT_MAX]
     new_today = [x for x in evals if str(x.get('d') or '') == today]
 
@@ -13204,31 +13206,6 @@ def build_auction_track():
                 '<span style="font-size:13.5px;font-weight:800;color:#ff922b;letter-spacing:.5px;">%s</span>'
                 '<span style="font-size:9.5px;color:%s;letter-spacing:1px;">%s</span></div>' % (t, DIM, note))
 
-    def _cell(h, v):
-        if v is None:
-            return ('<span style="display:inline-block;width:47px;">'
-                    '<span style="color:%s;font-size:8.5px;">D%d</span>'
-                    '<span style="color:%s;font-size:9px;"> —</span></span>' % (DIM, h, '#2b3340'))
-        return ('<span style="display:inline-block;width:47px;">'
-                '<span style="color:%s;font-size:8.5px;">D%d</span>'
-                '<b style="color:%s;font-size:9px;"> %+.1f</b></span>' % (DIM, h, _cc(v), v))
-
-    def _grid(x):
-        _g = x.get('r%d' % 1) is not None
-        _rows = []
-        for _s in ((1, 8), (9, 15)):
-            _rows.append(''.join(_cell(h, x.get('r%d' % h)) for h in range(_s[0], _s[1] + 1)))
-        return ('<div style="padding:7px 0 5px;border-bottom:1px solid #1b222d;">'
-                '<div style="display:flex;justify-content:space-between;align-items:baseline;">'
-                '<span style="color:%s;font-size:11.5px;font-weight:600;">%s'
-                '<span style="color:%s;font-weight:400;font-size:9.5px;"> %s · %s</span></span>'
-                '<span style="font-weight:700;font-size:12px;color:%s;font-feature-settings:\'tnum\';'
-                '">%s</span></div>'
-                '<div style="font-size:9px;line-height:1.95;font-feature-settings:\'tnum\';margin-top:2px;">'
-                '%s<br>%s</div></div>'
-                % (TXT, x['name'], DIM, x['code'], (_at_ind(x['code']) or '板块待补'),
-                   _cc(_pick_cur(x)), _pn(_pick_cur(x)), _rows[0], _rows[1]))
-
     def _pick_cur(x):
         _c1 = x.get('cur')
         if _c1 is None:
@@ -13238,12 +13215,28 @@ def build_auction_track():
     def _pn(v):
         return ('%+.1f%%' % v) if v is not None else '—'
 
+    def _row(x):
+        _cs = []
+        for h in range(1, _AT_MAX + 1):
+            v = x.get('r%d' % h)
+            if v is None:
+                _cs.append('<span style="flex:1;text-align:right;color:#39424f;">—</span>')
+            else:
+                _cs.append('<span style="flex:1;text-align:right;color:%s;'
+                           'font-feature-settings:\'tnum\';">%+.1f</span>' % (_cc(v), v))
+        return ('<div style="display:flex;align-items:baseline;padding:3.5px 0;'
+                'border-bottom:1px solid #1b222d;">'
+                '<span style="width:112px;font-size:9.5px;font-weight:600;color:%s;">%s'
+                '<span style="color:%s;font-weight:400;font-size:8px;"> %s</span></span>'
+                '<span style="flex:1;display:flex;font-size:8px;line-height:1.55;">%s</span></div>'
+                % (TXT, x['name'], DIM, str(x.get('code') or ''), ''.join(_cs)))
+
     # ——— 顶部 ———
     _h_r = ['从 %s 起 <b style="color:%s;">%d</b> 笔' % (_AT_START[5:], TXT, len(evals)),
-            '走满 15 日 <b style="color:%s;">%d</b> 笔' % (TXT, len(matured))]
+            '走满 %d 日 <b style="color:%s;">%d</b> 笔' % (_AT_MAX, TXT, len(matured))]
     if matured:
-        _r15 = [x['r15'] for x in matured if x.get('r15') is not None]
-        _av = sum(_r15) / len(_r15)
+        _rN = [x[_RK] for x in matured if x.get(_RK) is not None]
+        _av = sum(_rN) / len(_rN)
         _bc, _big = _cc(_av), '%+.1f%%' % _av
         _h_r.append('均收益 <b style="color:%s;">%s</b>' % (TXT, _big))
     else:
@@ -13290,17 +13283,28 @@ def build_auction_track():
         inner += ('<div style="color:%s;font-size:12px;padding:3px 0;">'
                   '今天没有新票落账，早盘没筛出合格的。</div>' % MID)
 
-    # ——— 二、逐日跟踪 D1–D15 ———
-    inner += _sec('逐日跟踪', 'D1–D15 收盘对入场价（%）')
+    # ——— 二、逐日跟踪 D1–D10：一票一行，10 天全摊 ———
+    inner += _sec('逐日跟踪', 'D1–D%d 收盘对入场价（%%）' % _AT_MAX)
+    _watch = [x for x in evals if int(x.get('held') or 0) < _AT_MAX]
     if not any(x.get('r1') is not None for x in evals):
         inner += ('<div style="font-size:9.5px;color:%s;padding-bottom:2px;">'
-                  '今天刚入账 %d 笔，明天收盘出 D1，之后一天填一格。</div>' % (DIM, len(evals)))
-    _show = sorted(evals, key=lambda x: (str(x.get('d') or ''), -(x.get('day') or -99)))[-24:]
-    if len(_show) < len(evals):
-        inner += ('<div style="font-size:9.5px;color:%s;padding-bottom:2px;">'
-                  '只列最近 %d 笔，更早的已滚进下面的统计。</div>' % (DIM, len(_show)))
-    for x in _show:
-        inner += _grid(x)
+                  '今天刚入账 %d 笔，明天收盘出 D1，之后一天填一格，走满 %d 天结算。</div>'
+                  % (DIM, len(evals), _AT_MAX))
+    if _watch:
+        _hdr = ''.join('<span style="flex:1;text-align:right;">D%d</span>' % h
+                       for h in range(1, _AT_MAX + 1))
+        inner += ('<div style="display:flex;align-items:baseline;font-size:8.5px;color:%s;'
+                  'padding:1px 0 3px;border-bottom:1px solid #1b222d;">'
+                  '<span style="width:112px;">票 · 代码</span>'
+                  '<span style="flex:1;display:flex;">%s</span></div>' % (DIM, _hdr))
+        for x in sorted(_watch, key=lambda y: (str(y.get('d') or ''), -(y.get('day') or -99))):
+            inner += _row(x)
+        if matured:
+            inner += ('<div style="font-size:9px;color:%s;padding:3px 0 0;text-align:right;">'
+                      '走满 %d 天的 %d 笔已收进下面的结算</div>' % (DIM, _AT_MAX, len(matured)))
+    else:
+        inner += ('<div style="font-size:11px;color:%s;padding:2px 0;">'
+                  '观察期里的票都走完了，成绩全在下面的结算里。</div>' % MID)
 
     # ——— 三、板块题材 ———
     try:
@@ -13323,24 +13327,24 @@ def build_auction_track():
     except Exception as e:
         print('[atrack] 板块统计异常:', e)
 
-    # ——— 四、结算（满 15 日才出） ———
+    # ——— 四、结算（走满 10 日才出） ———
     if matured:
-        _r15 = [x['r15'] for x in matured if x.get('r15') is not None]
+        _rN = [x[_RK] for x in matured if x.get(_RK) is not None]
         _hi = [x['hi'] for x in matured if x.get('hi') is not None]
         _avghi = sum(_hi) / len(_hi)
-        _avg15 = sum(_r15) / len(_r15)
-        _win = [v for v in _r15 if v > 0]
-        _los = [v for v in _r15 if v <= 0]
+        _avgN = sum(_rN) / len(_rN)
+        _win = [v for v in _rN if v > 0]
+        _los = [v for v in _rN if v <= 0]
         _aw = (sum(_win) / len(_win)) if _win else 0.0
         _al = (sum(_los) / len(_los)) if _los else 0.0
         _pk = (abs(_aw) / abs(_al)) if _al else None
-        inner += _sec('已结算', '满 15 日 %d 笔' % len(matured))
+        inner += _sec('已结算', '走满 %d 日 %d 笔' % (_AT_MAX, len(matured)))
         inner += ('<div style="display:flex;font-size:9.5px;color:%s;letter-spacing:1px;'
                   'padding-bottom:3px;">'
                   '<span style="flex:1;"></span><span style="width:72px;text-align:right;">均值</span>'
                   '<span style="width:72px;text-align:right;">最好</span></div>' % DIM)
         for _lb, _v1, _v2 in (('窗口最高摸到', _avghi, max(_hi)),
-                              ('T+15 收盘', _avg15, max(_r15))):
+                              ('D%d 收盘' % _AT_MAX, _avgN, max(_rN))):
             inner += ('<div style="display:flex;align-items:baseline;font-size:12px;padding:4px 0;'
                       'border-bottom:1px solid %s;">'
                       '<span style="flex:1;color:%s;font-size:11.5px;">%s</span>'
@@ -13353,12 +13357,11 @@ def build_auction_track():
                   'color:%s;padding:7px 0 0;">'
                   '<span>赚 <b style="color:%s;">%d</b> 笔 均 <b style="color:%s;">%+.1f%%</b></span>'
                   '<span>亏 <b style="color:%s;">%d</b> 笔 均 <b style="color:%s;">%+.1f%%</b></span>'
-                  '<span>盈亏比 <b style="color:%s;">%s</b></span></div>'
+                  '<span>胜负 <b style="color:%s;">%s</b></span></div>'
                   % (MID, UP, len(_win), _cc(_aw), _aw, DN, len(_los), _cc(_al), _al, TXT,
                      ('%.2f' % _pk) if _pk is not None else '—'))
-        _hs = (1, 3, 5, 10, 15)
         _rows3 = []
-        for h in _hs:
+        for h in _AT_HS:
             _v = [x['r%d' % h] for x in matured if x.get('r%d' % h) is not None]
             if _v:
                 _rows3.append((h, sum(_v) / len(_v), len([y for y in _v if y > 0]), len(_v)))
@@ -13379,12 +13382,11 @@ def build_auction_track():
                           'font-feature-settings:\'tnum\';">%d/%d</span></div>'
                           % (LINE, TXT, h, _cc(avg), avg, MID, wn, n))
     else:
-        _need = _AT_MAX
-        inner += _sec('结算', '满 15 日才出')
+        inner += _sec('结算', '走满 %d 日才出' % _AT_MAX)
         inner += ('<div style="font-size:11px;color:%s;line-height:1.75;'
-                  'padding:2px 0;">第一批要等走满 %d 个交易日，收益率和盈亏比到那时才出数。'
+                  'padding:2px 0;">第一批要等走满 %d 个交易日，收益率和胜负比到那时才出数。'
                   '现在账上 %d 笔，最远的一天走到 D%d。</div>'
-                  % (MID, _need, len(evals), max([int(x.get('held') or 0) for x in evals] + [0])))
+                  % (MID, _AT_MAX, len(evals), max([int(x.get('held') or 0) for x in evals] + [0])))
 
     # ——— 五、在走 ———
     if running:
@@ -13392,7 +13394,7 @@ def build_auction_track():
         _avg = (sum(_cv) / len(_cv)) if _cv else None
         _pw = len([v for v in _cv if v > 0])
         _pl = len([v for v in _cv if v <= 0])
-        inner += _sec('在走 %d 笔' % len(running), '未满 15 日')
+        inner += _sec('在走 %d 笔' % len(running), '未满 %d 日' % _AT_MAX)
         if _avg is not None:
             inner += ('<div style="display:flex;justify-content:space-between;align-items:baseline;'
                       'font-size:12px;padding:2px 0;">'
@@ -13417,9 +13419,9 @@ def build_auction_track():
     inner += ('<div style="margin-top:14px;padding-top:7px;border-top:1px solid %s;'
               'color:%s;font-size:9.5px;line-height:1.8;">'
               '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；D_n = 第 n 个交易日收盘 / 入场 − 1；'
-              '窗口最高 = 入场后 15 日内最高 / 入场 − 1；未计佣金滑点。'
+              '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点。'
               '账本 %s 起重记，之前的批次已清空。</div>'
-              % (LINE, DIM, _AT_START))
+              % (LINE, DIM, _AT_MAX, _AT_START))
     return _wrap(inner, '📒', '竞价账本')
 
 
