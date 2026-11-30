@@ -105,11 +105,9 @@ FIXED_SLOTS = [
     (13, 35, 'risk', 20, 60),
     (13, 50, 'pulse', 10, 60),      # 盘中全景四览（午后档）
     (14, 0, 'hourly', 20, 60),
-    (10, 35, 'follow', 20, 40),    # 跟涨三步走·盘中一档（开盘一小时后首批补涨刚启动，埋伏来得及）
     (14, 30, 'preclose', 5, 10),  # 尾盘前决策·过不过夜（过点不补，15:00 后再推是废卡）
     (14, 55, 'tail', 20, 60),      # 尾盘竞价筛选
     (15, 0, 'eod', 45, 120),       # 收盘复盘（窗口长，允许补跑）
-    (13, 35, 'follow', 20, 40),    # 跟涨三步走·盘中二档（午后第一波，收盘后不再推：过了买点是废话）
     (15, 10, 'news', 20, 60),      # 尾盘事件简报
     (15, 20, 'cycle', 20, 60),     # 多周期视角研判
     (16, 25, 'darkline', 20, 60),
@@ -903,7 +901,6 @@ def _selftest() -> int:
     expect('hourly 键', slot_done_key(10, 0, 'hourly'), f'hourly|{_t}|10')
     expect('news 11:40 键', slot_done_key(11, 40, 'news'), f'news|{_t}|1140')
     expect('news 15:35 键', slot_done_key(15, 35, 'news'), f'news|{_t}|1535')
-    expect('follow 10:35 键', slot_done_key(10, 35, 'follow'), f'follow|{_t}|1035')
     expect('ext 21:38 键', slot_done_key(21, 38, 'ext'), f'ext|{_t}|2135')
     expect('pulse 10:20 键', slot_done_key(10, 20, 'pulse'), f'pulse|{_t}|1020')
     expect('pulse 13:50 键', slot_done_key(13, 50, 'pulse'), f'pulse|{_t}|1350')

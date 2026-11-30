@@ -23,7 +23,7 @@ on:
         description: '强制时段（演示/手动）：pre/auction/tail/hourly/noon/eod/watch/warn/ext/darkline/news/news2h/evening/notice/follow/deep6/zscan/radar/newsfire/risk/cycle/pulse/atrack，留空=按当前时刻；填 scheduler=手动启动云端自驱调度器（覆盖整段）'
         required: false
         type: choice
-        options: ['scheduler', 'pre', 'auction', 'w2s', 'tail', 'hourly', 'noon', 'eod', 'watch', 'warn', 'ext', 'darkline', 'news', 'evening', 'notice', 'follow', 'deep6', 'zscan', 'radar', 'newsfire', 'risk', 'cycle', 'pulse', 'atrack', 'demo-all', 'demo-0', 'demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5', 'demo-6']
+        options: ['scheduler', 'pre', 'auction', 'w2s', 'tail', 'hourly', 'noon', 'eod', 'watch', 'warn', 'ext', 'darkline', 'news', 'evening', 'notice', 'deep6', 'zscan', 'radar', 'newsfire', 'risk', 'cycle', 'pulse', 'atrack', 'demo-all', 'demo-0', 'demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5', 'demo-6']
   schedule:
     # —— 2026-11-07 全天候改造：判槽从"run 启动时刻"改为"北京时间 + 欠槽补跑"——
     # 原 6 条分散 cron 的实测问题：
@@ -135,8 +135,6 @@ jobs:
             03:4[0-4])      T=news ;;       # 11:40-11:44 午间事件简报
             02:3[0-4]|05:3[0-4]) T=newsfire ;;  # 10:30-34/13:30-34 新闻发酵10条汇总
             02:3[5-9]|05:3[5-9]) T=risk ;;     # 10:35-39/13:35-39 盘中风险体检（红橙黄才推，绿静默）
-            06:0[5-7])      T=follow ;;     # 14:05-14:07 跟涨三步走·盘中
-            07:0[5-8])      T=follow ;;     # 15:05-15:08 跟涨三步走·收盘
             07:2[0-4])      T=cycle ;;      # 15:20-15:24 多周期视角研判（新增独立推送项目；周期标注不进竞价）
             07:1[0-4])      T=news ;;       # 15:10-15:14 尾盘事件简报
             07:3[5-9])      T=news ;;       # 15:35-15:39 尾盘事件简报
@@ -150,7 +148,7 @@ jobs:
           esac
           # 2026-11-09：push 带 [run-now] 时，一次跑完这几张改造过的卡并真推送（--force 跳过去重）。
           if [ "${{ contains(github.event.head_commit.message, '[run-now]') }}" = "true" ]; then
-            for SL in risk newsfire follow noon pre; do
+            for SL in risk newsfire noon pre; do
               echo "===== RUN-NOW $SL =====" 2>&1 | tee -a $LOG
               python3 -u tools/cloud_daily_review.py --time "$SL" --force "$SL" 2>&1 | tee -a $LOG
             done
