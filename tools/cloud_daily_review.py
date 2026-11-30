@@ -22777,57 +22777,147 @@ def _live_fact_block(sn, extra=''):
                sn['score'][0], sn['score'][1], _sec_txt, extra))
 
 
+# ---- 开盘验证·公司逻辑深挖（道恩范本法）----
+# 核实库：只放已用公告/投资者关系/董秘回复核实过的"明面主营→非主营暗线延伸"，
+# 每条带来源+日期+风险锚，绝不编造。库外个股走快讯证据或诚实留白。
+_OPEN_VERIFIED = {
+    '002838': {
+        'main': '热塑性弹性体TPV/改性塑料/色母粒，下游汽车交通、家电（明面主营，只作锚）',
+        'dark': '人形机器人柔性仿生材料：仿生皮肤SiTPV、人工肌肉TPE、导电TPE、温感/光感变色TPE、3D打印弹性体',
+        'link': '同一套动态硫化弹性体技术平台：做汽车TPV的工艺，拿去做机器人皮肤/肌肉，是非主营产业延伸而非跨界猜概念',
+        'evid': '已开发出超软人工皮肤SiTPV、人工肌肉TPE、导电TPE及温感/光感变色TPE；导电TPE低电阻率可为机器人本体直接印刷电路',
+        'src': '公司投资者关系活动记录/董秘回复（证券之星转载）', 'date': '2026-10-28/11-13',
+        'risk': '董秘明说"机器人业务当前收入占比极小"，部分小批量/部分客户验证——是期权不是业绩，炒的是预期',
+        'teach': '读法：先认明面（汽车弹性体），再找同源技术伸出去的新赛道（机器人皮肤），最后用"收入占比极小"给自己泼冷水——逻辑真≠马上兑现。'},
+    '002815': {
+        'main': 'PCB印制电路板，传统下游汽车/工控/通信（明面主营，只作锚）',
+        'dark': 'AI算力服务器板：高多层/高速板供GPU、AI加速卡、服务器主板、光模块PCB',
+        'link': '同一套高多层/高速PCB工艺：从汽车/工控板伸到AI服务器板，客户结构升级而非换行业',
+        'evid': '已与中兴、新华三、浪潮等国内主流服务器厂商批量合作，为相关AI加速卡、服务器提供PCB配套；数据中心高价值客户占比提高带动收入上行',
+        'src': '董秘回复/投资者关系活动记录表', 'date': '2026-11-23/11-06',
+        'risk': '海外算力客户导入"按计划推进"属长周期认证、未披露正式订单——国产已批量、海外仍是期权',
+        'teach': '读法：明面是PCB厂，暗线是"板子卖给谁"——从汽车/工控换成AI服务器/GPU，单价和景气度完全不同；国产批量是实、海外认证是虚，分开掂量。'},
+}
+
+
+def _open_levels(code):
+    sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
+    k = _klines_em(sym, 12)
+    if not k or len(k) < 10:
+        return None
+    c = [x[2] for x in k]
+    return {'close': c[-1], 'ma5': sum(c[-5:]) / 5, 'ma10': sum(c[-10:]) / 10,
+            'hi': max(x[3] for x in k[-10:]), 'lo': min(x[4] for x in k[-10:])}
+
+
+def _open_ind(code):
+    rows = _wk_ulist([str(code)])
+    return (rows[0].get('f100') or '') if rows else ''
+
+
+def _open_dark_live(code, name):
+    try:
+        _st = (_bj_now() - timedelta(days=6)).strftime('%Y-%m-%d')
+        news, _, _ = _wk_fetch_multi(_st, max_pages=6)
+    except Exception:
+        return None
+    _WK_DARK_USED.clear()
+    for nw in news:
+        if name not in (str(nw.get('title') or '') + str(nw.get('summary') or '')):
+            continue
+        for _, p in _wk_dark_news(nw):
+            if p['name'] == name and p.get('causal'):
+                return p
+    return None
+
+
+def _open_band(code, now_pct):
+    if _wk_limit_up(code, now_pct) or now_pct > 8.5:
+        return ('不追', GREEN, '已大涨/涨停，开盘不追，只看不买')
+    if 2.5 <= now_pct <= 8.5:
+        return ('可研究', RED, '落在2.5%–8.5%量价带，可按点位研究')
+    return ('未启动·观察', GREY, '还没启动或已回落，等确认不预判')
+
+
+def _open_logic_block(code, name, bid_pct, now_pct):
+    lv = _open_levels(code)
+    ind = _open_ind(code)
+    ver = _OPEN_VERIFIED.get(str(code))
+    live = None if ver else _open_dark_live(code, name)
+    band, bcol, bwhy = _open_band(code, now_pct)
+    h = ['<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:9px 11px;margin:7px 0;">']
+    h.append('<div style="font-size:14.5px;font-weight:800;color:#e9ecef;">%s <span style="color:%s;font-weight:400;">%s</span>'
+             '　<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;padding:1px 6px;">%s</span></div>'
+             % (name, GREY, code, bcol, bcol, band))
+    h.append('<div style="font-size:12px;color:%s;margin-top:2px;">竞价高开 %.2f%% → 现在 <b style="color:%s">%+.2f%%</b>　%s</div>'
+             % (GREY, bid_pct, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
+    h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">🏭 明面主营锚：%s</div>'
+             % (ver['main'] if ver else (ind or '行业未取得')))
+    if ver:
+        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 暗线延伸（非主营）：%s</div>' % ver['dark'])
+        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">🔗 同源逻辑：%s</div>' % ver['link'])
+        h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">📄 证据：%s（%s·%s）</div>' % (ver['evid'], ver['src'], ver['date']))
+        h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⚠️ 风险锚：%s</div>' % ver['risk'])
+        h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">🧠 %s</div>' % ver['teach'])
+    elif live:
+        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 快讯证据：%s</div>' % live.get('causal', ''))
+    else:
+        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">🕵 快讯暂无点名延伸证据；延伸逻辑需查调研/公告（照下方道恩范本自己挖），不硬凑。</div>')
+    if lv:
+        _conf = lv['ma10'] if lv['close'] < lv['ma10'] else lv['hi']
+        _fail = lv['ma5'] if lv['close'] > lv['ma5'] else lv['lo']
+        h.append('<div style="font-size:12.5px;color:#66d9e8;line-height:1.7;margin-top:4px;">确认位 %.2f｜失效位 %.2f｜10日区间 %.2f–%.2f</div>'
+                 % (_conf, _fail, lv['lo'], lv['hi']))
+        h.append('<div style="font-size:12px;color:#dfe4ee;line-height:1.7;margin-top:2px;">执行：开盘不追价；回踩%.2f不破再考虑，放量站上%.2f才确认，跌破%.2f放弃。</div>'
+                 % (_fail, _conf, _fail))
+    h.append('</div>')
+    return ''.join(h)
+
+
+def _dawn_exemplar():
+    v = _OPEN_VERIFIED['002838']
+    lv = _open_levels('002838')
+    h = ['<div style="background:#1a2130;border:1px solid #3a465c;border-radius:10px;padding:9px 11px;margin:8px 0;">']
+    h.append('<div style="font-size:14px;font-weight:800;color:#ff922b;">📚 范本·道恩股份 002838：新材料+机器人皮肤怎么读</div>')
+    h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.8;margin-top:4px;">① 明面：%s</div>' % v['main'])
+    h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.8;margin-top:2px;">② 暗线：%s</div>' % v['dark'])
+    h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.75;margin-top:2px;">③ 同源：%s</div>' % v['link'])
+    h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.75;margin-top:2px;">④ 证据：%s（%s·%s）</div>' % (v['evid'], v['src'], v['date']))
+    h.append('<div style="font-size:12px;color:#ff8787;line-height:1.75;margin-top:2px;">⑤ 风险锚：%s</div>' % v['risk'])
+    if lv:
+        _cf = lv['ma10'] if lv['close'] < lv['ma10'] else lv['hi']
+        _fl = lv['ma5'] if lv['close'] > lv['ma5'] else lv['lo']
+        h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">现价位 %.2f｜确认 %.2f｜失效 %.2f｜10日 %.2f–%.2f</div>'
+                 % (lv['close'], _cf, _fl, lv['lo'], lv['hi']))
+    h.append('<div style="font-size:12px;color:#b197fc;line-height:1.75;margin-top:3px;">🧠 %s</div>' % v['teach'])
+    h.append('</div>')
+    return ''.join(h)
+
+
 def build_open_check():
-    """09:35 开盘验证·30分钟定调 —— 竞价票兑现度 + 今天这盘是什么性质。"""
+    """09:35 开盘验证·30分钟定调 —— 竞价票分档 + 逐只公司逻辑深挖（道恩范本法）+ 仓位。"""
     sn = _live_snap()
-    if not sn['ok']:
-        print('[open] 涨停池未取得，跳过不推')
-        return ''
+    fact = _live_fact_block(sn) if sn['ok'] else ''
     batch = _auction_today_batch()
-    chk, chk_txt = [], ''
-    if batch:
-        lines = []
-        for it in batch[:3]:
-            code = str(it.get('code') or '')
-            sym = ('sh' if code.startswith('6') else 'sz') + code
-            q = _qt(sym)
-            if not q or not q.get('prev'):
-                continue
-            now_pct = (q['price'] / q['prev'] - 1) * 100
-            bid_pct = float(it.get('pct') or 0)
-            chk.append({'n': it.get('name') or code, 'c': code,
-                        'bid': round(bid_pct, 2), 'now': round(now_pct, 2),
-                        'd': round(now_pct - bid_pct, 2)})
-            _col = RED if now_pct >= bid_pct else GREEN
-            lines.append('<div style="font-size:13px;color:#e9ecef;line-height:1.8;margin-top:3px;">'
-                         '· %s <span style="color:%s">%s</span>　竞价高开 %.2f%% → 现在 <b style="color:%s">%+.2f%%</b>'
-                         '（相对竞价 <b style="color:%s">%+.2f%%</b>）</div>'
-                         % (it.get('name') or code, GREY, code, bid_pct, _col, now_pct, _col, now_pct - bid_pct))
-        if lines:
-            chk_txt = ('<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">'
-                       '🎯 09:25 竞价那张卡，开盘兑现了没有</div>' + ''.join(lines))
-    _fmt = (_TRADER_RULES + '\n'
-            + '现在是 09:35，开盘刚走 5 分钟。下面是竞价票的兑现情况和当前盘面，请按三段写，全大白话：\n'
-            + '【这盘是什么性质】高开是真强还是虚的，钱跟不跟，落到具体板块和最近的领涨票（点名+代码）\n'
-            + '【竞价给的那几张票】逐只判：是给面子的（高开低走）还是给钱的（越走越强），说清为什么\n'
-            + '【第一笔钱怎么下】先说今天处在哪一档（冰点：空仓不算错；修复：容错率最高可以做；过热：该兑现不该追高；退潮：只做减法），再给仓位几成、买什么形态、今天什么绝对不能碰\n'
-            + '硬规矩：全篇不超过200字，三段各2-3句，段间必须真空行；禁自问自答、禁模板句、禁「注意风险」空话。')
-    payload = {'task': 'open_check',
-               'time': _bj_now().strftime('%H:%M'),
-               'idx': [{'n': x['name'], 'pct': x['pct']} for x in sn['idx'][:5]],
-               'lu': sn['lu'], 'zb': sn['zb'], 'dt': sn['dt'],
-               'mood': sn['score'][1], 'score': sn['score'][0],
-               'sectors': [{'n': k, 'cnt': v} for k, v in _live_sec_top(sn, 4)],
-               'pool': _live_pool_names(sn, 5),
-               'auction_checks': chk,
-               'gauge': sn['gauge'].get('suggest', ''),
-               'cycle': _cycle_stage(sn),
-               'format': _fmt}
-    t = ask_deepseek(payload, purpose='open_check')
-    if not t:
-        print('[open] 模型未返回，不推送（不允许规则化兜底）')
-        return ''
-    return _wrap(_live_fact_block(sn, chk_txt) + md2html(t), '🕘', '开盘验证·30分钟定调')
+    blocks = []
+    for it in batch[:4]:
+        code = str(it.get('code') or '')
+        name = it.get('name') or code
+        sym = ('sh' if code.startswith('6') else 'sz') + code
+        q = _qt(sym)
+        now_pct = float(q['pct']) if q and q.get('prev') else float(it.get('pct') or 0)
+        blocks.append(_open_logic_block(code, name, float(it.get('pct') or 0), now_pct))
+    if not blocks:
+        blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">今日竞价池为空，不硬凑个股；先读下方道恩范本掌握挖逻辑的方法。</div>')
+    body = ('<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">🎯 竞价票逐只深挖（明面锚→暗线延伸→证据→点位）</div>'
+            + ''.join(blocks) + _dawn_exemplar())
+    cap = ''
+    if sn['ok']:
+        try:
+            cap = pos_cap_line(sn['score'][1], sn['score'][1], sn['score'][0])
+        except Exception:
+            cap = ''
+    return _wrap(fact + body + cap, '🕘', '开盘验证·30分钟定调')
 
 
 # ============ 2026-11-23 尾盘/接力/消息卡（数据面板版）公共件 ============
