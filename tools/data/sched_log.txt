@@ -1773,3 +1773,12 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 14:56:52 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
 11-30 15:10:42     tail| [tail] v7过滤：进 271（A低吸 197 / B二波 74）/ 待判 452（剔除双高超限/近5日超限/K线失败）
 11-30 15:10:42     tail| SLOT tail PUSH True 执行成功
+11-30 15:10:42 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+11-30 15:10:44 持久化(tail)：已推送
+11-30 15:10:44 <<< 完成槽位 tail，用时 832.3s
+11-30 15:10:44 >>> 执行槽位 news @ 15:10:44
+11-30 15:10:44 >>> 计划槽时刻 1510（去重键按此生成，防补跑重复推）
+11-30 15:10:44 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+11-30 15:15:48     news| SLOT news PUSH True 执行成功
