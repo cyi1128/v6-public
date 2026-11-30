@@ -1718,3 +1718,12 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 14:15:09 >>> 执行槽位 watch @ 14:15:09
 11-30 14:15:09 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 11-30 14:19:10     watch| SLOT watch: 无异动或构建失败，不推送
+11-30 14:19:11 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+11-30 14:19:12 持久化(watch)：已推送
+11-30 14:19:12 <<< 完成槽位 watch，用时 242.8s
+11-30 14:30:13 >>> 执行槽位 preclose @ 14:30:13
+11-30 14:30:13 >>> 计划槽时刻 1430（去重键按此生成，防补跑重复推）
+11-30 14:30:13 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+11-30 14:31:20     preclose| SLOT preclose PUSH True 执行成功
