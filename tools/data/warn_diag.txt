@@ -4699,3 +4699,7 @@
 06:03:17 [news2h] 完整版异常 NameError: name '_N2H_SEEN' is not defined
 06:53:54 [llm] OK purpose=break len=2
 06:55:02 [llm] OK purpose=break len=616
+07:03:30 [llm] OK purpose=tail len=1780
+07:04:32 [llm] OK purpose=tail len=1483
+07:05:41 [llm] OK purpose=tail len=1595
+07:06:40 [llm] OK purpose=tail len=677
