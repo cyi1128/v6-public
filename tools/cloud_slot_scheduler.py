@@ -99,15 +99,12 @@ FIXED_SLOTS = [
     (11, 0, 'hourly', 20, 60),
     (11, 30, 'noon', 20, 60),      # 午间作战
     (11, 40, 'news', 20, 60),      # 午间事件简报
-    (10, 0, 'news2h', 20, 60),     # 两小时消息汇总（上午首档，v80-A13 补：全天每 2 小时）
-    (12, 0, 'news2h', 20, 60),     # 两小时消息汇总（午间，原先裸靠 cron）
     (13, 5, 'pmopen', 5, 15),     # 午后接力·钱往哪去（过点不补，别撞 13:30 newsfire）
     (13, 0, 'hourly', 20, 60),
     (13, 30, 'newsfire', 20, 60),
     (13, 35, 'risk', 20, 60),
     (13, 50, 'pulse', 10, 60),      # 盘中全景四览（午后档）
     (14, 0, 'hourly', 20, 60),
-    (14, 1, 'news2h', 4, 60),      # 两小时消息汇总（午后，窗口窄防抢 hourly）
     (10, 35, 'follow', 20, 40),    # 跟涨三步走·盘中一档（开盘一小时后首批补涨刚启动，埋伏来得及）
     (14, 30, 'preclose', 5, 10),  # 尾盘前决策·过不过夜（过点不补，15:00 后再推是废卡）
     (14, 55, 'tail', 20, 60),      # 尾盘竞价筛选
@@ -119,12 +116,8 @@ FIXED_SLOTS = [
     (17, 0, 'atrack', 20, 60),      # 竞价账本·15个交易日跟踪（2026-11-29 新增，替代周日因子体检；窗口 17:00-17:20）  # 暗线情报与爆发点预警（收盘后挖次日可跟踪的暗线）
     (15, 35, 'news', 20, 60),      # 尾盘事件简报
     (15, 40, 'pool', 20, 60),      # 双池选股（周期池/五日线池，2026-11-22 用户新增）
-    (16, 0, 'news2h', 20, 90),     # 16:00 两小时消息汇总（原先裸靠 cron）
-    (18, 0, 'news2h', 20, 90),     # 18:00 两小时消息汇总（v80-A13 补）
-    (20, 0, 'news2h', 20, 90),     # 20:00 两小时消息汇总（v80-A13 补）
     (20, 5, 'notice', 20, 90),     # 20:05 全市场公告利好晚报（2026-11-16 用户新增：晚间复盘当天
                                    #   盘后到次日披露的全市场公告，只挑对个股有实质利好的）
-    (22, 0, 'news2h', 20, 90),     # 22:00 两小时消息汇总（v80-A13 补）
     (21, 38, 'ext', 10, 40),       # 外盘窗口（原先裸靠 cron）
     (22, 38, 'ext', 10, 40),
     (22, 50, 'evening', 20, 60),   # 晚间消息汇总（原先裸靠 cron）
@@ -843,9 +836,9 @@ def _selftest() -> int:
     # 正点选槽（executed 为空）
     for hh, mm, want in ((9, 12, 'warn'), (8, 30, 'pre'), (9, 26, 'auction'),
                          (10, 0, 'hourly'), (10, 20, 'pulse'), (10, 31, 'newsfire'), (10, 36, 'risk'),
-                         (11, 40, 'news'), (12, 0, 'news2h'), (14, 1, 'news2h'), (13, 50, 'pulse'),
+                         (11, 40, 'news'), (12, 0, 'news'), (14, 1, 'hourly'), (13, 50, 'pulse'),
                          (14, 55, 'tail'), (15, 2, 'eod'), (15, 20, 'cycle'),
-                         (16, 0, 'news2h'), (16, 25, 'darkline'),
+                         (16, 0, 'pool'), (16, 25, 'darkline'),
                          (21, 38, 'ext'), (22, 38, 'ext'),
                          (22, 50, 'evening')):
         expect(f'{hh:02d}:{mm:02d} 选槽', pick_slot(at(hh, mm), set()), want)
@@ -860,24 +853,22 @@ def _selftest() -> int:
     expect('10:07 选突发 break', pick_slot(at(10, 7), set()), 'break')
     expect('13:22 选突发 break', pick_slot(at(13, 22), set()), 'break')
     expect('10:15 仍为 watch 不被 break 抢', pick_slot(at(10, 15), set()), 'watch')
-    expect('12:18 反查 news2h 计划时刻', plan_of('news2h', at(12, 18)), (12, 0))
     expect('14:03 反查 hourly 计划时刻', plan_of('hourly', at(14, 3)), (14, 0))
-    expect('14:03 反查 news2h 计划时刻', plan_of('news2h', at(14, 3)), (14, 1))
     expect('15:56 news 窗口已过不选 news（落在 pool 15:40-16:00 窗口）', pick_slot(at(15, 56), set()), 'pool')
     expect('16:22 所有窗口都已过 -> 不选槽', pick_slot(at(16, 22), set()), None)
 
     # 同一 run 内记忆防重
     s = set()
     expect('14:00 首次', pick_slot(at(14, 0), s), 'hourly')
-    expect('14:01 已记忆', pick_slot(at(14, 1), s), 'news2h')
+    expect('14:01 hourly 已记忆不再选', pick_slot(at(14, 1), s), None)
 
     # 补跑宽容窗（warn 09:12+45=09:57 还没过窗，09:30 时 pre 与 warn 都要补）
     expect('09:30 补跑清单', [x[2] for x in backfill_pending(at(9, 30), set(), done={})],
            ['pre', 'warn'])
-    expect('10:05 补跑清单', [x[2] for x in backfill_pending(at(10, 5), set(), done={})], ['hourly', 'news2h'])
+    expect('10:05 补跑清单', [x[2] for x in backfill_pending(at(10, 5), set(), done={})], ['hourly'])
     _today = datetime.datetime.now(BJ).strftime('%Y-%m-%d')
     expect('10:05 已完成不补',
-           [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], ['news2h'])
+           [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], [])
     expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['ext'])
 
     # 班次判定
@@ -890,11 +881,11 @@ def _selftest() -> int:
 
     # 滚动占段：段尾无槽时提前让位（否则一个 run 白占 5 小时 runner）
     expect('09:59 段内仍有待跑槽', pending_within(at(9, 59), at(14, 59), set(), done={}), True)
-    expect('17:20 仍在 news2h 宽容窗内', pending_within(at(17, 20), at(19, 0), set(), done={}), True)
-    expect('17:40 段内仍有 18:00 news2h', pending_within(at(17, 40), at(19, 0), set(), done={}), True)
+    expect('17:20 段内仍有 atrack 宽容窗', pending_within(at(17, 20), at(19, 0), set(), done={}), True)
+    expect('17:40 段内仍有 atrack 宽容窗', pending_within(at(17, 40), at(19, 0), set(), done={}), True)
     _seed_day = datetime.datetime.now(BJ).strftime('%Y-%m-%d')   # slot_done_key 取的是"今天"，注入日期不参与
     expect('23:05 evening 与 ext 都已推过则无槽', pending_within(at(23, 5), at(23, 10), set(),
-             done={f'evening|{_seed_day}': True, f'ext|{_seed_day}|2235': True}), True)
+             done={f'evening|{_seed_day}': True, f'ext|{_seed_day}|2235': True}), False)
 
     # 滚动段终点（300 分钟 + 段尾 45 分钟延伸，杜绝"恰好把下一槽截在段外"）
     expect('10:00 启动终点（300 分钟+硬上限320，停在 15:20）', rolling_end(at(10, 0)).strftime('%H:%M'), '15:20')
@@ -914,7 +905,6 @@ def _selftest() -> int:
     expect('news 15:35 键', slot_done_key(15, 35, 'news'), f'news|{_t}|1535')
     expect('follow 10:35 键', slot_done_key(10, 35, 'follow'), f'follow|{_t}|1035')
     expect('ext 21:38 键', slot_done_key(21, 38, 'ext'), f'ext|{_t}|2135')
-    expect('news2h 14:01 键', slot_done_key(14, 1, 'news2h'), f'news2h|{_t}|1400')
     expect('pulse 10:20 键', slot_done_key(10, 20, 'pulse'), f'pulse|{_t}|1020')
     expect('pulse 13:50 键', slot_done_key(13, 50, 'pulse'), f'pulse|{_t}|1350')
 
