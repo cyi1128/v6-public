@@ -660,12 +660,14 @@ def _qt(code):
             return {'price': float(f[3]), 'pct': float(f[32]), 'open': float(f[5]),
                     'prev': float(f[4]), 'lb': float(f[49] or 0), 'vol': float(f[6] or 0),
                     'avg': avg, 'out': _o, 'in': _i2, 'cap': _cp, 'turn': _tn,
-                    'high': _fv(33), 'low': _fv(34), 'amount': _fv(37) * 10000.0}
+                    'high': _fv(33), 'low': _fv(34), 'amount': _fv(37) * 10000.0,
+                    'pe': _fv(39), 'pb': _fv(46), 'tcap': _fv(45)}
         except ValueError:
             return {'price': float(f[3]), 'pct': float(f[32]), 'open': float(f[5]),
                     'prev': float(f[4]), 'lb': 0.0, 'vol': float(f[6] or 0), 'avg': avg,
                     'out': _o, 'in': _i2, 'cap': _cp, 'turn': _tn,
-                    'high': _fv(33), 'low': _fv(34), 'amount': _fv(37) * 10000.0}
+                    'high': _fv(33), 'low': _fv(34), 'amount': _fv(37) * 10000.0,
+                    'pe': _fv(39), 'pb': _fv(46), 'tcap': _fv(45)}
     return None
 
 
@@ -26048,7 +26050,10 @@ def _qt_batch(codes, chunk=50):
                 _avg = 0.0
             out[_code] = {'name': _f[1], 'price': _fv(3), 'pct': _fv(32), 'prev': _fv(4),
                           'lb': _fv(49), 'turn': _fv(38), 'cap': _fv(44),
-                          'amount': _fv(37) * 10000.0, 'high': _fv(33), 'low': _fv(34), 'avg': _avg}
+                          'amount': _fv(37) * 10000.0, 'high': _fv(33), 'low': _fv(34), 'avg': _avg,
+                          # 2026-11-30 估值层：腾讯原始字段实测（88 段）
+                          #   f[39]=市盈率TTM  f[52]=市盈率(动)  f[46]=市净率  f[45]=总市值(亿)  f[44]=流通市值(亿)
+                          'pe': _fv(39), 'pe_dyn': _fv(52), 'pb': _fv(46), 'tcap': _fv(45)}
     return out
 
 
@@ -26130,6 +26135,12 @@ def _rs_scan(pool_today, max_pick=2, min_sample=4):
         if len(_items) < min_sample:
             continue
         _avg = sum(x[1]['pct'] for x in _items) / len(_items)
+        # 同行估值基准（中位数，只认正数）：量比/PE/PB/流通市值四项都拿同板块活跃票当同行
+        _pe_med = _med([x[1].get('pe') for x in _items])
+        _pb_med = _med([x[1].get('pb') for x in _items])
+        _cap_med = _med([x[1].get('cap') for x in _items])
+        _lb_med = _med([x[1].get('lb') for x in _items])
+        _loss = sum(1 for x in _items if (x[1].get('pe') or 0) < 0)
         _boards.append({'b': _b, 'n': len(_items), 'avg': _avg, 'zt': _ztn.get(_b, 0)})
         for _c, _d in _items:
             if not _d.get('price'):
@@ -26143,6 +26154,10 @@ def _rs_scan(pool_today, max_pick=2, min_sample=4):
             _row = {'code': _c, 'name': _d['name'], 'hybk': _b, 'px': _d['price'], 'prev': _d['prev'],
                     'pct': _pct, 'lb': _d['lb'], 'turn': _d['turn'], 'amount': _d['amount'],
                     'cap': _d['cap'], 'avg': _d['avg'], 'high': _d['high'], 'low': _d['low'],
+                    'pe': _d.get('pe'), 'pe_dyn': _d.get('pe_dyn'), 'pb': _d.get('pb'),
+                    'tcap': _d.get('tcap'),
+                    'board_pe_med': _pe_med, 'board_pb_med': _pb_med,
+                    'board_cap_med': _cap_med, 'board_lb_med': _lb_med, 'board_loss': _loss,
                     'board_avg': _avg, 'board_n': len(_items), 'board_zt': _ztn.get(_b, 0),
                     'rs': _pct - _avg}
             if _avg <= -0.5 and _pct >= 0.3 and _d['lb'] >= 1.5 and _d['amount'] >= 3e7:
@@ -26191,6 +26206,7 @@ def _rs_block(rows, title, color, kind='lead'):
                   % (_px, GOLD if _r['lb'] >= 2 else GREY, _r['lb'], _r['turn'],
                      _r['amount'] / 1e8, _r['cap'], _gap, _lim))
         _h.append(_pos_html_v(_r.get('posv') or {}))
+        _h.append(_val_line(_r))
         _h.append(_logic_lines(_r['code'], _r['name'], _r['hybk'], int(_r['board_zt'] or 0)))
         if kind == 'cold':
             _ex = ('板块在跌它还在涨，这是资金只认它一个的信号；但逆势红盘靠的是它自己，板块一旦回暖它往往是补涨最慢的。'
@@ -26258,6 +26274,12 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
         if not _cand:
             continue
         _q = _qt_batch(_cand[:200])
+        # 同行基准就用这批同板块票本身（最真实的同板块口径）
+        _pe_med = _med([v.get('pe') for v in _q.values()])
+        _pb_med = _med([v.get('pb') for v in _q.values()])
+        _cap_med = _med([v.get('cap') for v in _q.values()])
+        _lb_med = _med([v.get('lb') for v in _q.values()])
+        _loss = sum(1 for v in _q.values() if (v.get('pe') or 0) < 0)
         _rows = []
         for _c, _d in _q.items():
             if _c in _zt_codes or not _d.get('price'):
@@ -26274,6 +26296,10 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
                           'px': _d['price'], 'prev': _d['prev'], 'pct': _pct, 'lb': _lb, 'turn': _tn,
                           'amount': _d['amount'], 'cap': _d['cap'], 'avg': _d['avg'],
                           'high': _d['high'], 'low': _d['low'], '_s': _lb * 2.0 + _pct + _tn / 2.0,
+                          'pe': _d.get('pe'), 'pe_dyn': _d.get('pe_dyn'), 'pb': _d.get('pb'),
+                          'tcap': _d.get('tcap'),
+                          'board_pe_med': _pe_med, 'board_pb_med': _pb_med,
+                          'board_cap_med': _cap_med, 'board_lb_med': _lb_med, 'board_loss': _loss,
                           'board_n': _b['n'], 'leader': _b['leaders'][0] if _b['leaders'] else None})
         _rows.sort(key=lambda x: -x['_s'])
         for _r in _rows[:max_pick]:
@@ -26299,6 +26325,16 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
         _zb_rows.append((_c, x))
     if _zb_rows:
         _q = _qt_batch([c for c, _ in _zb_rows])
+        # 炸板票的同行基准：同板块缓存票（同口径），按板块算一次
+        _bmed = {}
+        for _hy in {str(x.get('hybk') or '') for _c, x in _zb_rows}:
+            _peers = [c for c, ind in list(_IND_CACHE.items()) if str(ind or '').strip() == _hy]
+            _qc = _qt_batch(_peers[:200]) if _peers else {}
+            _bmed[_hy] = {'pe': _med([v.get('pe') for v in _qc.values()]),
+                          'pb': _med([v.get('pb') for v in _qc.values()]),
+                          'cap': _med([v.get('cap') for v in _qc.values()]),
+                          'lb': _med([v.get('lb') for v in _qc.values()]),
+                          'loss': sum(1 for v in _qc.values() if (v.get('pe') or 0) < 0)}
         _add = []
         for _c, _x in _zb_rows:
             _d = _q.get(_c) or {}
@@ -26313,10 +26349,16 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
             if _av and _d['price'] < _av * 0.995:      # 跌破均价＝走坏，不算待涨
                 continue
             _b = _main[_hy]
+            _m = _bmed.get(_hy) or {}
             _add.append({'code': _c, 'name': _d['name'], 'hybk': _hy, 'src': '今日炸板',
                          'px': _d['price'], 'prev': _d['prev'], 'pct': _pct, 'lb': _d['lb'],
                          'turn': _d['turn'], 'amount': _d['amount'], 'cap': _d['cap'],
                          'avg': _av, 'high': _d['high'], 'low': _d['low'],
+                         'pe': _d.get('pe'), 'pe_dyn': _d.get('pe_dyn'), 'pb': _d.get('pb'),
+                         'tcap': _d.get('tcap'),
+                         'board_pe_med': _m.get('pe') or 0, 'board_pb_med': _m.get('pb') or 0,
+                         'board_cap_med': _m.get('cap') or 0, 'board_lb_med': _m.get('lb') or 0,
+                         'board_loss': _m.get('loss') or 0,
                          '_s': _d['lb'] * 2.0 + _pct + _d['turn'] / 2.0 + 3.0,
                          'board_n': _b['n'], 'leader': _b['leaders'][0] if _b['leaders'] else None})
         _add.sort(key=lambda x: -x['_s'])
@@ -26354,6 +26396,9 @@ def _rise_evidence(code, name=''):
     ev['high'] = float(q.get('high') or 0)
     ev['low'] = float(q.get('low') or 0)
     ev['avg'] = float(q.get('avg') or 0) or 0.0
+    ev['pe'] = float(q.get('pe') or 0)
+    ev['pb'] = float(q.get('pb') or 0)
+    ev['tcap'] = float(q.get('tcap') or 0)
     ev['out'] = float(q.get('out') or 0)
     ev['in'] = float(q.get('in') or 0)
     if ev['avg'] > 0:
@@ -26427,6 +26472,13 @@ def _evid_html(ev, compact=False):
     _h = ('<div style="color:#dfe4ee;font-size:11.5px;margin-top:3px;line-height:1.7;">📈 拉升证据：%s</div>' % l1)
     if l2 and not compact:
         _h += ('<div style="color:#dfe4ee;font-size:11.5px;margin-top:1px;line-height:1.7;">　　%s</div>' % l2)
+    if not compact and (ev.get('pe') or ev.get('pb')):
+        _bm = _board_med(ev.get('hybk') or '')
+        _h += _val_line({'pe': ev.get('pe'), 'pb': ev.get('pb'), 'cap': ev.get('cap'),
+                         'tcap': ev.get('tcap'), 'lb': ev.get('lb'),
+                         'board_pe_med': _bm.get('pe') or 0, 'board_pb_med': _bm.get('pb') or 0,
+                         'board_cap_med': _bm.get('cap') or 0, 'board_lb_med': _bm.get('lb') or 0,
+                         'board_loss': _bm.get('loss') or 0, 'board_n': _bm.get('n') or 0})
     return _h
 
 
@@ -26659,16 +26711,9 @@ def _pos_line(code, px):
         _parts.append('60日 %.2f–%.2f，位置 %d%%（%s）'
                       % (_lo, _hi, int(_pos * 100),
                          '低位' if _pos <= 0.3 else ('中位' if _pos <= 0.7 else '高位')))
-    try:
-        _ma5, _ = _intra_ma5_price(code, px)
-    except Exception:
-        _ma5 = None
-    if _ma5 and px and 0.5 < _ma5 / px < 2.0:
-        _d = (px / _ma5 - 1.0) * 100.0
-        _parts.append('5日线 %.2f（现价%s %.1f%%）' % (_ma5, '高出' if _d >= 0 else '低', abs(_d)))
     if not _parts:
         return ''
-    return ('<div style="color:#9aa4b2;font-size:11.5px;margin-top:3px;line-height:1.6;">📍 位置：%s</div>'
+    return ('<div style="color:#9aa4b2;font-size:11.5px;margin-top:3px;line-height:1.6;">📍 价格位置：%s</div>'
             % '｜'.join(_parts))
 
 
@@ -26845,14 +26890,130 @@ def _pos_html_v(v):
         _parts.append('60日 %.2f–%.2f，位置 %d%%（%s）'
                       % (v['lo'], v['hi'], int(_p * 100),
                          '低位' if _p <= 0.3 else ('中位' if _p <= 0.7 else '高位')))
-    if v.get('ma5'):
-        _d = v['ma5d']
-        if _d is not None:
-            _parts.append('5日线 %.2f（现价%s %.1f%%）' % (v['ma5'], '高出' if _d >= 0 else '低', abs(_d)))
     if not _parts:
         return ''
-    return ('<div style="color:#9aa4b2;font-size:11.5px;margin-top:3px;line-height:1.6;">📍 位置：%s</div>'
+    return ('<div style="color:#9aa4b2;font-size:11.5px;margin-top:3px;line-height:1.6;">📍 价格位置：%s</div>'
             % '｜'.join(_parts))
+
+
+def _med(vs):
+    """中位数：只认正数，取不到返回 0。"""
+    v = sorted(x for x in (vs or []) if x and x > 0)
+    if not v:
+        return 0.0
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0
+
+
+def _val_judge(x, med):
+    """与同行中位数比：返回 (结论, 折溢价%)。x 或 med 缺失返回 (None, 0)。"""
+    if not x or not med:
+        return None, 0.0
+    _r = (x / med - 1.0) * 100.0
+    if _r <= -15.0:
+        return '低于同行', _r
+    if _r >= 15.0:
+        return '高于同行', _r
+    return '与同行平行', _r
+
+
+_BMED_CACHE = {}
+
+
+def _board_med(hybk):
+    """同板块同行基准（中位数）。样本＝ind_cache 里同板块的票，一个板块只取一次行情。"""
+    _k = str(hybk or '').strip()
+    if not _k:
+        return {}
+    if _k in _BMED_CACHE:
+        return _BMED_CACHE[_k]
+    if len(_IND_CACHE) < 50:
+        try:
+            _ind_cache_load()
+        except Exception:
+            pass
+    _peers = {c for c, ind in list(_IND_CACHE.items()) if str(ind or '').strip() == _k}
+    try:
+        # 行业缓存只有 247 条，单板块常不足 3 只；并入近几日涨停池并集（同一批活跃票）才有可比样本
+        _peers |= {c for c, ind in _recent_zt_union(4).items() if str(ind or '').strip() == _k}
+    except Exception:
+        pass
+    _q = _qt_batch(sorted(_peers)[:200]) if _peers else {}
+    _m = {'pe': _med([v.get('pe') for v in _q.values()]),
+          'pb': _med([v.get('pb') for v in _q.values()]),
+          'cap': _med([v.get('cap') for v in _q.values()]),
+          'lb': _med([v.get('lb') for v in _q.values()]),
+          'loss': sum(1 for v in _q.values() if (v.get('pe') or 0) < 0),
+          'n': len(_q)}
+    _BMED_CACHE[_k] = _m
+    return _m
+
+
+def _val_line(r):
+    """量比/估值/市值 与同板块中位的对比行。用户 2026-11-30：不看均线看这些。
+    同行样本少于 3 只不做对比（否则中位数就是它自己，判定必然“平行 +0%”，那是假精度）。"""
+    _seg = []
+    _pe, _pb = r.get('pe') or 0, r.get('pb') or 0
+    _pe_m, _pb_m = r.get('board_pe_med') or 0, r.get('board_pb_med') or 0
+    _cap, _cap_m = r.get('cap') or 0, r.get('board_cap_med') or 0
+    _lb, _lb_m = r.get('lb') or 0, r.get('board_lb_med') or 0
+    _loss = r.get('board_loss') or 0
+    _bn = int(r.get('board_n') or 0)
+
+    if _bn < 3:
+        _abs = []
+        if _pe > 0:
+            _abs.append('PE(TTM) %.2f' % _pe)
+        elif _pe < 0:
+            _abs.append('PE 为负（亏损）')
+        if _pb > 0:
+            _abs.append('PB %.2f' % _pb)
+        if _cap:
+            _abs.append('流通 %.0f 亿' % _cap)
+        if _lb:
+            _abs.append('量比 %.2f' % _lb)
+        if not _abs:
+            return ''
+        return ('<div style="color:#c9d1d9;font-size:11.5px;margin-top:3px;line-height:1.7;">'
+                '<b style="color:#ffd43b;">估值·市值</b>：%s　<span style="color:%s;">'
+                '（同板块可比样本只有 %d 只，不做“低于/平行/高于同行”的判定）</span></div>'
+                % ('　｜　'.join(_abs), GREY, _bn))
+
+    if _pe < 0:
+        _seg.append('PE：本票亏损（TTM 为负），同行 %d 家里还有 %d 家也在亏，估值没法比' % (int(r.get('board_n') or 0), int(_loss)))
+    elif _pe > 0:
+        _jt, _d = _val_judge(_pe, _pe_m)
+        if _jt:
+            _seg.append('PE(TTM) %.2f 对同行中位 %.2f，%s（%+.0f%%）' % (_pe, _pe_m, _jt, _d))
+            if _jt == '高于同行':
+                _seg[-1] += '，贵在预期不在当期利润'
+            elif _jt == '低于同行':
+                _seg[-1] += '，同行里算便宜的一档'
+        else:
+            _seg.append('PE(TTM) %.2f（同行样本不足，不做对比）' % _pe)
+
+    _jt2, _d2 = _val_judge(_pb, _pb_m)
+    if _jt2:
+        _seg.append('PB %.2f 对同行中位 %.2f，%s（%+.0f%%）' % (_pb, _pb_m, _jt2, _d2))
+
+    if _cap and _cap_m:
+        _dtxt = '小于同行' if _cap < _cap_m else ('大于同行' if _cap > _cap_m else '与同行平行')
+        _seg.append('流通 %.0f 亿对同行中位 %.0f 亿，%s（%+.0f%%）' % (_cap, _cap_m, _dtxt, _cap / _cap_m * 100.0 - 100.0))
+        if _cap < _cap_m * 0.7:
+            _seg[-1] += '，小盘弹性大、机构难重仓'
+        elif _cap > _cap_m * 1.5:
+            _seg[-1] += '，盘子偏大、要走得动得看资金体量'
+
+    if _lb and _lb_m:
+        _jr2 = (_lb / _lb_m - 1.0) * 100.0
+        _lt = '高于同行' if _jr2 >= 15 else ('低于同行' if _jr2 <= -15 else '与同行平行')
+        _seg.append('量比 %.2f 对同行中位 %.2f，%s（%+.0f%%）%s'
+                    % (_lb, _lb_m, _lt, _jr2, '，今天资金对它的关注度明显强过板块平均' if _jr2 >= 15 else ''))
+
+    if not _seg:
+        return ''
+    return ('<div style="color:#c9d1d9;font-size:11.5px;margin-top:3px;line-height:1.7;">'
+            '<b style="color:#ffd43b;">量比·估值·市值对同行</b>：%s</div>' % '　｜　'.join(_seg))
 
 
 def _pend_block(rows, title, color, note, start=1):
@@ -26884,6 +27045,7 @@ def _pend_block(rows, title, color, note, start=1):
                      ('　板块龙头 %s %d连板' % (_ld.get('name', ''), int(_ld.get('lbc') or 0))
                       if _ld.get('name') else '')))
         _h.append(_pos_html_v(_r.get('posv') or {}))
+        _h.append(_val_line(_r))
         _h.append(_logic_lines(_r['code'], _r['name'], _r['hybk'], int(_r.get('board_n') or 0)))
         _ev = {'ok': True, 'px': _px, 'pct': _r['pct'], 'avg': _r.get('avg') or 0,
                'high': _r.get('high') or 0, 'low': _r.get('low') or 0, 'zt': False}
