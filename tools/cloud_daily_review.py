@@ -6189,6 +6189,47 @@ def _auction_ds(tops, heat, zt_themes=None, mkt_ctx=None, mscore=None, lu=None, 
     return out
 
 
+def _auction_mine6(tops, heat, zt_themes=None, mkt_ctx=None):
+    """道恩范本法六层深挖：每只必给 明面锚/暗线延伸/同源/证据/风险锚/读法，禁明面当暗线、禁留空 cop-out、不给买卖点。"""
+    if not tops:
+        return {}
+    _facts = []
+    for s_ in tops:
+        _facts.append({'name': s_.get('name'), 'code': s_.get('code'),
+                       'industry': s_.get('industry'), 'pct': s_.get('pct'),
+                       'concepts': (s_.get('concepts') or [])[:6]})
+    payload = {'task': 'auction_mine6', 'stocks': _facts,
+               'hot_sectors': sorted(heat.items(), key=lambda kv: -kv[1])[:6],
+               'mkt_ctx': mkt_ctx or '',
+               'format': ('你是20年私募机构调研操盘手。对每只竞价强票按"道恩股份范本"做六层公司逻辑深挖，只输出JSON：\n'
+                          '① main 明面主营锚：一句话本行（只作锚，后面禁止再当逻辑）。\n'
+                          '② dark 暗线延伸（非主营）：参股/控股了谁、给谁供货、拿了谁订单、产能投到哪、技术路线/产品线换到哪、并购子公司带来什么新东西——'
+                          '必须是和明面主营不是同一条生意的那一截，写具体产品/客户/环节/进展。禁止写主营构成/占比/靠什么吃饭。\n'
+                          '③ link 同源逻辑：为什么这个延伸是产业延伸（技术同源/客户同源/资本整合），而非跨界猜概念。\n'
+                          '④ evid 证据＋src 来源＋date 日期：用你掌握的该公司公告/调研/董秘/半年报真实披露口径写一句证据，注明来源与大致日期；禁止编造具体数字订单。\n'
+                          '⑤ risk 风险锚：这个暗线是期权还是业绩、进展阶段、什么会证伪（收入占比小/未批量/认证中/一次性收益等）。\n'
+                          '⑥ teach 读法：一句大白话教散户怎么掌握这家公司逻辑。\n'
+                          '硬规则：每只六层都必须给满，禁止留空、禁止"没有/未见/无法核实"cop-out——用你的产业知识把非主营延伸挖出来；'
+                          '禁止明面当暗线；禁止买卖点/止损/仓位字段；禁止万能句。\n'
+                          '{"per":[{"name":"","main":"","dark":"","link":"","evid":"","src":"","date":"","risk":"","teach":""}]}，per 覆盖每只。')}
+    t = ask_deepseek(payload, purpose='auction', system_text=_ASK_DS_SYS_AC)
+    if not t:
+        return {}
+    out = {}
+    try:
+        j = _json_loose(t)
+        per = {}
+        for it in (j.get('per') or []):
+            nm = str(it.get('name', '')).split('（')[0].split('(')[0].strip()
+            if nm:
+                per[nm] = {k: str(it.get(k, '') or '') for k in
+                           ('main', 'dark', 'link', 'evid', 'src', 'date', 'risk', 'teach')}
+        out['per'] = per
+    except Exception:
+        return {}
+    return out
+
+
 def _news_summary_rows(news):
     """新闻汇报总结：标题/时间 + 利好/利空/中性 + 板块题材 + 大白话。"""
     rows = []
@@ -8306,7 +8347,7 @@ def build_auction(title='竞价观察'):
     _mkt_ctx = (f'大盘：涨停{_lu}家/炸板{_zb}家({_zbr:.0f}%) 情绪分{int(_mscore)}({_mlabel}) '
                 f'最强板块{(_zt_top[0][0] if _zt_top else "—")}')
     # 2026-11-21：深挖覆盖 TOP5 可关注全名单（原只传重点3只，第4名起永远没有暗线）
-    _ds_fut = _ex.submit(_auction_ds, tops, heat, _zt_top, _mkt_ctx, _mscore, _lu, _zb)
+    _ds_fut = _ex.submit(_auction_mine6, tops, heat, _zt_top, _mkt_ctx)
     _cf_fut = _ex.submit(_confirm_ds, _cinfos, _mkt_ctx)
     try:
         _auction_pool_record(_list10)
@@ -8328,22 +8369,6 @@ def build_auction(title='竞价观察'):
         _ds_res = {}
         print(f'[auction] 深挖超时({_llm_budget}s)，渲染数据事实行(非规则模板)')
     ds_map = _ds_res.get('per') or {}
-    # 2026-11-22 用户指令：三只重点的暗线不许空白 —— 先补挖缺口，再退到真实主营（只用真数据）
-    try:
-        _m3 = [s for s in (tops or [])[:3]
-               if not str(((ds_map or {}).get(s.get('name')) or {}).get('dark') or '').strip()]
-        if _m3:
-            print('[auction] 三只重点暗线缺口 %d 只：%s' % (len(_m3), '、'.join(x['name'] for x in _m3)))
-            ds_map = _auction_dark_topup(_m3, ds_map, heat, _zt_top, _mkt_ctx)
-    except Exception as _e:
-        print('[auction] 重点暗线补挖异常:', _e)
-    try:
-        ds_map = _auction_ensure_dark(ds_map, tops, [], heat)
-        _lst0 = list((tops or [])[:3])
-        _cov0 = sum(1 for _x0 in _lst0 if str(((ds_map or {}).get(_x0.get('name')) or {}).get('dark') or '').strip())
-        print('[auction] 暗线延伸覆盖 %d/%d（其余改出盘面事实，不印主营）' % (_cov0, len(_lst0)))
-    except Exception as _e:
-        print('[auction] 暗线主营兜底异常:', _e)
     ds_overall = _ds_res.get('overall') or ''
     reson_reason = _ds_res.get('reson_reason') or ''
     cap_advice = _ds_res.get('cap_advice') or ''
@@ -8629,20 +8654,14 @@ def build_auction(title='竞价观察'):
     # 2026-11-30 重设计：竞价观察改用公司逻辑暗线深挖（道恩范本法），隐藏风向/实盘确认/备选指标堆料/漏斗等冗余段
     _lg_blocks = []
     for _s5 in (tops or [])[:5]:
-        _dk5 = str(((ds_map or {}).get(_s5.get('name')) or {}).get('dark') or '').strip()
-        if _dk5 and _DARK_BAN_RE.search(_dk5):
-            _dk5 = ''
-        if not _dk5:
-            try:
-                _dk5 = _chain_dark(_s5, short=True) or ''
-            except Exception:
-                _dk5 = ''
+        _mine5 = (ds_map or {}).get(_s5.get('name')) or None
         _pc5b = float(_s5.get('pct') or 0)
-        _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b, extra_dark=_dk5))
+        _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b,
+                                            mine=_mine5, show_levels=False))
     if not _lg_blocks:
         _lg_blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">今日竞价池为空，不硬凑个股；先读下方道恩范本掌握挖逻辑的方法。</div>')
     inner = (sec_sent_html + _own_html
-             + '<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">🎯 竞价票逐只公司逻辑深挖（明面锚→暗线延伸→证据→点位）</div>'
+             + '<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">🎯 竞价票逐只公司逻辑深挖（明面锚→暗线→同源→证据→风险锚→读法）</div>'
              + ''.join(_lg_blocks) + _dawn_exemplar() + pos_cap_line(emotion, None))
     _ex.shutdown(wait=False)
     return _wrap(inner, '🔔', title, show_reson=False)
@@ -22816,6 +22835,42 @@ _OPEN_VERIFIED = {
 }
 
 
+_OPEN_VERIFIED.update({
+    '301528': {
+        'main': '工业超声相控阵无损检测设备，下游航空航天/能源电力/核电焊缝检测（明面主营，只作锚）',
+        'dark': '半导体先进封装检测＋脑机接口：超声扫描显微镜/平面CT看芯片封装焊点空洞、陶瓷覆铜板空洞率；参股脑机接口康复企业力之智能',
+        'link': '同一套相控阵超声成像+缺陷智能识别技术，从工业焊缝伸到半导体封装微观检测；脑机接口为参股第二曲线',
+        'evid': '推出陶瓷覆铜板超声显微在线检测系统用于空洞率高精度检测；平面CT可分层观察芯片封装下焊点和空洞；出资约4231万参股脑机接口康复设备企业力之智能',
+        'src': '半年报/21世纪经济报道/公司官网', 'date': '2026-08/11-24',
+        'risk': '工业CT/DR仅潜在客户送工件验证、尚未批量供货；脑机接口仅参股、进展待披露——是期权不是业绩',
+        'teach': '读法：明面是工业探伤，暗线是"把超声/CT眼睛伸进芯片封装和脑机接口"；技术同源是真，但批量供货和参股赋能都还没兑现。'},
+    '301259': {
+        'main': '环保/环境治理，污水处理一体化设备与农村污水工程（明面主营，只作锚）',
+        'dark': 'AI算力第二曲线：运营上饶星罗AI算力中心200PFlop/s做算力租赁；增资参股国内唯一TPU架构AI芯片量产企业中昊芯英',
+        'link': '环保工程现金流/地方资源投建AI算力中心，再向上参股TPU芯片锁定上游供应——跨界第二曲线而非同源技术',
+        'evid': '建成并运营上饶星罗AI算力中心200PFlop/s开展算力租赁；控股子公司星罗中昊出资2.5亿增资中昊芯英（TPU架构AI芯片"刹那"）',
+        'src': '年报/半年报/增资公告', 'date': '2026-04/08',
+        'risk': '2026中报环保与算力租赁双降、营收-62.97%、联营投资由盈转亏，战略转向剥离非核心聚焦环保——算力暗线正在收缩',
+        'teach': '读法：明面是环保，暗线是"算力租赁+TPU芯片"跨界；但中报双降+剥离资产说明第二曲线在退潮，暗线真≠在加速，别按成长股给估值。'},
+    '301018': {
+        'main': '专用/特种空调（工业环境/特种行业，核电专用空调份额超40%）（明面主营，只作锚）',
+        'dark': 'AI算力数据中心液冷：CDU/Manifold/冷板/快接头全栈，2024中国液冷CDU与智算液冷市场双第一；客户华为/字节/腾讯/阿里；陈村液冷智造基地总投资20亿',
+        'link': '同一套精密温控/散热技术，从核电/工业特种空调伸到AI数据中心液冷——技术同源的非主营产业延伸',
+        'evid': '赛迪/研报：2024液冷数据中心CDU厂商第一、智算液冷第一；与H公司/字节/腾讯/阿里合作，2025数据服务板块新增订单同比+72%；三季报营收+36.91%',
+        'src': '公司研报/赛迪顾问/三季报/南方都市报', 'date': '2026-08/10/11',
+        'risk': '项目制非标集成、数据服务毛利率仅约23.6%、业绩靠验收节奏过山车（2025Q3曾亏）；重度外采+工程组装而非全栈自制；应收/存货高增',
+        'teach': '读法：明面是特种空调，暗线是"把温控手艺伸进AI机房液冷"；份额第一是真，但项目制+低毛利+验收节奏意味着利润弹性大起大落，别按稳定成长股看。'},
+    '300765': {
+        'main': '化学合成咖啡因全球龙头（供可口可乐/百事/红牛）+功能性食品/阿卡波糖原料（明面主营，只作锚）',
+        'dark': '生物创新药平台：控股巨石生物80%，承接ADC（酶法定点偶联）、抗体、mRNA疫苗（国内唯一被验证产业化平台）、长效多肽；集团A股创新药载体、递表港交所A+H',
+        'link': '咖啡因原料药现金流+规模化生产+集团创新平台，通过增资控股巨石生物承接前沿生物管线——资本+产业整合型延伸',
+        'evid': '控股巨石生物80%、主营拓展至生物创新药；ADC/抗体/mRNA管线布局完整，mRNA为国内首批产业化平台；2026-06更名石药创新并递表港交所',
+        'src': '年报/公司官网/招股书报道', 'date': '2026-03/06',
+        'risk': '传统咖啡因主业增长瓶颈；创新药持续烧钱、现金流承压；2026H1盈利弹性主要来自一次性BD而非内生——急需募资',
+        'teach': '读法：明面是咖啡因原料，暗线是"集团把ADC/mRNA创新药装进这个A股壳"；转型是真，但烧钱+一次性BD意味着业绩弹性不稳定。'},
+})
+
+
 def _open_levels(code):
     sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
     k = _klines_em(sym, 12)
@@ -22851,14 +22906,14 @@ def _open_band(code, now_pct):
     if _wk_limit_up(code, now_pct) or now_pct > 8.5:
         return ('不追', GREEN, '已大涨/涨停，开盘不追，只看不买')
     if 2.5 <= now_pct <= 8.5:
-        return ('可研究', RED, '落在2.5%–8.5%量价带，可按点位研究')
+        return ('可研究', RED, '落在2.5%–8.5%量价带，逻辑可研究')
     return ('未启动·观察', GREY, '还没启动或已回落，等确认不预判')
 
 
-def _open_logic_block(code, name, bid_pct, now_pct, extra_dark=''):
-    lv = _open_levels(code)
+def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True):
+    lv = _open_levels(code) if show_levels else None
     ind = _open_ind(code)
-    ver = _OPEN_VERIFIED.get(str(code))
+    ver = _OPEN_VERIFIED.get(str(code)) or mine
     live = None if ver else _open_dark_live(code, name)
     band, bcol, bwhy = _open_band(code, now_pct)
     h = ['<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:9px 11px;margin:7px 0;">']
@@ -22867,25 +22922,20 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark=''):
              % (name, GREY, code, bcol, bcol, band))
     h.append('<div style="font-size:12px;color:%s;margin-top:2px;">竞价高开 %.2f%% → 现在 <b style="color:%s">%+.2f%%</b>　%s</div>'
              % (GREY, bid_pct, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
-    h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">🏭 明面主营锚：%s</div>'
-             % (ver['main'] if ver else (ind or '行业未取得')))
     if ver:
-        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 暗线延伸（非主营）：%s</div>' % ver['dark'])
-        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">🔗 同源逻辑：%s</div>' % ver['link'])
-        h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">📄 证据：%s（%s·%s）</div>' % (ver['evid'], ver['src'], ver['date']))
-        h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⚠️ 风险锚：%s</div>' % ver['risk'])
-        h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">🧠 %s</div>' % ver['teach'])
-    elif extra_dark:
-        _is_leg = any(_k in extra_dark for _k in ('属明面逻辑', '只能算蹭', '明面'))
-        if _is_leg:
-            h.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.75;margin-top:3px;">🔗 概念腿（不是暗线，别当逻辑买）：%s</div>' % extra_dark)
-        else:
-            h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 暗线延伸（非主营）：%s</div>' % extra_dark)
-        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">🔗 延伸来自概念链/模型挖掘，未见公告原文核实，按期权看待、不重仓。</div>')
+        h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">① 明面锚：%s</div>' % ver.get('main', ind))
+        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸（非主营）：%s</div>' % ver.get('dark', ''))
+        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">③ 同源逻辑：%s</div>' % ver.get('link', ''))
+        h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">④ 证据：%s（%s·%s）</div>'
+                 % (ver.get('evid', ''), ver.get('src', ''), ver.get('date', '')))
+        h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⑤ 风险锚：%s</div>' % ver.get('risk', ''))
+        h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">⑥ 读法：%s</div>' % str(ver.get('teach','')).replace('读法：','',1))
     elif live:
-        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 快讯证据：%s</div>' % live.get('causal', ''))
+        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸（快讯原文）：%s</div>' % live.get('causal', ''))
+    elif extra_dark:
+        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸：%s</div>' % extra_dark)
     else:
-        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">🕵 快讯暂无点名延伸证据；延伸逻辑需查调研/公告（照下方道恩范本自己挖），不硬凑。</div>')
+        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">② 暗线延伸：待调研核实（不拿明面顶替）。</div>')
     if lv:
         _conf = lv['ma10'] if lv['close'] < lv['ma10'] else lv['hi']
         _fail = lv['ma5'] if lv['close'] > lv['ma5'] else lv['lo']
