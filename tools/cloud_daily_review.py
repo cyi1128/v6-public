@@ -26018,6 +26018,155 @@ def _qt_sym(code):
     return 'sz' + _c
 
 
+def _qt_batch(codes, chunk=50):
+    """腾讯批量行情（一次 50 只）。返回 {code: dict}，取不到的 code 直接缺席，不代填。"""
+    out = {}
+    _codes = [str(c) for c in codes if str(c).strip()]
+    for _i in range(0, len(_codes), chunk):
+        _part = _codes[_i:_i + chunk]
+        try:
+            txt = _get('http://qt.gtimg.cn/q=' + ','.join(_qt_sym(c) for c in _part), encoding='gbk')
+        except Exception:
+            continue
+        for _line in txt.split(';'):
+            if '="' not in _line:
+                continue
+            _f = _line.split('="')[-1].strip('"\r\n ').split('~')
+            if len(_f) < 52:
+                continue
+            _code = str(_f[2] or '')
+            if not _code:
+                continue
+
+            def _fv(j):
+                try:
+                    return float(_f[j] or 0)
+                except Exception:
+                    return 0.0
+            _avg = _fv(51)
+            if not (_avg > 0 and 0.25 < _avg / max(_fv(3), 0.01) < 3.0):
+                _avg = 0.0
+            out[_code] = {'name': _f[1], 'price': _fv(3), 'pct': _fv(32), 'prev': _fv(4),
+                          'lb': _fv(49), 'turn': _fv(38), 'cap': _fv(44),
+                          'amount': _fv(37) * 10000.0, 'high': _fv(33), 'low': _fv(34), 'avg': _avg}
+    return out
+
+
+def _board_hots(pool, max_boards=3, min_zt=3):
+    """今日资金主线：涨停池按所属行业聚合，家数从多到少。返回 [{hybk, n, leaders[]}]。"""
+    _agg = {}
+    for _s in (pool or []):
+        _hy = str(_s.get('hybk') or '').strip()
+        if not _hy or _hy in ('其他', '—', '-', '综合'):
+            continue
+        _agg.setdefault(_hy, []).append(_s)
+    _out = []
+    for _hy, _ls in _agg.items():
+        if len(_ls) < min_zt:
+            continue
+        _ls = sorted(_ls, key=lambda x: (-int(x.get('lbc') or 0), -float(x.get('pct') or 0)))
+        _out.append({'hybk': _hy, 'n': len(_ls),
+                     'leaders': [{'code': str(x.get('c') or ''), 'name': str(x.get('n') or ''),
+                                  'lbc': int(x.get('lbc') or 0)} for x in _ls[:3]]})
+    _out.sort(key=lambda x: -x['n'])
+    return _out[:max_boards]
+
+
+def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
+    """待涨关联票：今日主线板块里「还没上板、但资金已经在里面」的票。
+    涨停的票只做路标不再当主角（用户 2026-11-30 明确要求淡化涨停、推待涨关联）。
+    两个真实来源：
+      A 同行业缓存票 + 腾讯批量行情：涨幅 0.3%~8.5%（创业板 15%）+ 量比≥1.5 + 换手≥2 + 成交≥0.8亿
+      B 今日同主线炸板池（冲过板又炸开、现在还没封）：涨幅 2%~9.5% + 站上均价——这批才是待涨回归
+    统一过滤 60 日位置 ≤85%（已在新高不叫待涨），取不到位置不拦（不假判）。"""
+    _hots = _board_hots(pool, max_boards=max_boards)
+    if not _hots:
+        return []
+    _zt_codes = {str(s.get('c') or '') for s in (pool or [])}
+    _main = {b['hybk']: b for b in _hots}
+    _res, _seen = [], set()
+    # A：同板块缓存票
+    for _b in _hots:
+        _cand = [c for c, ind in list(_IND_CACHE.items())
+                 if str(ind or '').strip() == _b['hybk'] and c not in _zt_codes]
+        if not _cand:
+            continue
+        _q = _qt_batch(_cand[:200])
+        _rows = []
+        for _c, _d in _q.items():
+            if _c in _zt_codes or not _d.get('price'):
+                continue
+            if _c.startswith(('688', '689', '8', '43', '92')):      # 科创/北交所不碰
+                continue
+            _pct, _lb, _tn = _d['pct'], _d['lb'], _d['turn']
+            _cap_hi = 15.0 if _c.startswith('3') else 8.5
+            if not (0.3 <= _pct <= _cap_hi):
+                continue
+            if _lb < 1.5 or _tn < 2.0 or _d['amount'] < 8e7:
+                continue
+            _rows.append({'code': _c, 'name': _d['name'], 'hybk': _b['hybk'], 'src': '',
+                          'px': _d['price'], 'prev': _d['prev'], 'pct': _pct, 'lb': _lb, 'turn': _tn,
+                          'amount': _d['amount'], 'cap': _d['cap'], 'avg': _d['avg'],
+                          'high': _d['high'], 'low': _d['low'], '_s': _lb * 2.0 + _pct + _tn / 2.0,
+                          'board_n': _b['n'], 'leader': _b['leaders'][0] if _b['leaders'] else None})
+        _rows.sort(key=lambda x: -x['_s'])
+        for _r in _rows[:max_pick]:
+            if _r['code'] in _seen:
+                continue
+            _pv = _pos60v(_r['code'], _r['px'])
+            _r['posv'] = _pv
+            if _pv.get('pos') is not None and _pv['pos'] > 0.85:
+                continue
+            _res.append(_r)
+            _seen.add(_r['code'])
+    # B：同主线炸板池（冲过板、现在还没封）
+    _zb_rows = []
+    for x in (zb or []):
+        _hy = str(x.get('hybk') or '')
+        if _hy not in _main:
+            continue
+        _c = str(x.get('c') or '')
+        if not _c or _c in _zt_codes or _c in _seen:
+            continue
+        if _c.startswith(('688', '689', '8', '43', '92')):
+            continue
+        _zb_rows.append((_c, x))
+    if _zb_rows:
+        _q = _qt_batch([c for c, _ in _zb_rows])
+        _add = []
+        for _c, _x in _zb_rows:
+            _d = _q.get(_c) or {}
+            if not _d.get('price'):
+                continue
+            _pct = _d['pct']
+            if not (2.0 <= _pct <= 9.5):
+                continue
+            if _d['amount'] < 5e7:
+                continue
+            _av = _d.get('avg') or 0
+            if _av and _d['price'] < _av * 0.995:      # 跌破均价＝走坏，不算待涨
+                continue
+            _b = _main[_hy]
+            _add.append({'code': _c, 'name': _d['name'], 'hybk': _hy, 'src': '今日炸板',
+                         'px': _d['price'], 'prev': _d['prev'], 'pct': _pct, 'lb': _d['lb'],
+                         'turn': _d['turn'], 'amount': _d['amount'], 'cap': _d['cap'],
+                         'avg': _av, 'high': _d['high'], 'low': _d['low'],
+                         '_s': _d['lb'] * 2.0 + _pct + _d['turn'] / 2.0 + 3.0,
+                         'board_n': _b['n'], 'leader': _b['leaders'][0] if _b['leaders'] else None})
+        _add.sort(key=lambda x: -x['_s'])
+        for _r in _add:
+            if _r['code'] in _seen or len(_res) >= max_pick * 2:
+                continue
+            _pv = _pos60v(_r['code'], _r['px'])
+            _r['posv'] = _pv
+            if _pv.get('pos') is not None and _pv['pos'] > 0.85:
+                continue
+            _res.append(_r)
+            _seen.add(_r['code'])
+    _res.sort(key=lambda x: -x['_s'])
+    return _res[:max_pick * 2]
+
+
 def _rise_evidence(code, name=''):
     """真实拉升证据：现价/涨幅/量比/换手/成交额 + 均价线位置/主动买盘占比/距高点 + 涨停池封单/首封/开板。
     返回 dict，ok=False 表示行情取不到，调用方必须留白不得代填。"""
@@ -26488,6 +26637,124 @@ def _hot_candidates(pool, gain, max_zt=1, max_rise=2):
     return out[:3]
 
 
+def _pos60v(code, px):
+    """60 日位置数值版（给选票过滤用）：返回 dict{pos,lo,hi,ma5,ma5d}，取不到返回 {}。"""
+    try:
+        arr = get_klines(_qt_sym(str(code)), 80) or []
+    except Exception:
+        arr = []
+    _today = _bj_now().strftime('%Y-%m-%d')
+    _b = [r for r in arr if str(r[0]) != _today][-60:]
+    _hi = _lo = None
+    for r in _b:
+        try:
+            _vs = [float(v) for v in r[1:5] if str(v) not in ('', 'None')]
+        except Exception:
+            continue
+        if not _vs:
+            continue
+        _mx, _mn = max(_vs), min(_vs)
+        _hi = _mx if _hi is None else max(_hi, _mx)
+        _lo = _mn if _lo is None else min(_lo, _mn)
+    out = {}
+    if _hi and _lo and _hi > _lo and px > 0:
+        out['pos'] = max(0.0, min(1.0, (px - _lo) / (_hi - _lo)))
+        out['lo'], out['hi'] = _lo, _hi
+    try:
+        _ma5, _ = _intra_ma5_price(code, px)
+        if _ma5 and px and 0.5 < _ma5 / px < 2.0:
+            out['ma5'] = _ma5
+            out['ma5d'] = (px / _ma5 - 1.0) * 100.0
+    except Exception:
+        pass
+    return out
+
+
+def _pos_html_v(v):
+    if not v:
+        return ''
+    _parts = []
+    if v.get('pos') is not None:
+        _p = v['pos']
+        _parts.append('60日 %.2f–%.2f，位置 %d%%（%s）'
+                      % (v['lo'], v['hi'], int(_p * 100),
+                         '低位' if _p <= 0.3 else ('中位' if _p <= 0.7 else '高位')))
+    if v.get('ma5'):
+        _d = v['ma5d']
+        _parts.append('5日线 %.2f（现价%s %.1f%%）' % (v['ma5'], '高出' if _d >= 0 else '低', abs(_d)))
+    if not _parts:
+        return ''
+    return ('<div style="color:#9aa4b2;font-size:11.5px;margin-top:3px;line-height:1.6;">📍 位置：%s</div>'
+            % '｜'.join(_parts))
+
+
+def _pend_block(rows, title, color, note, start=1):
+    """一组待涨票的渲染。rows 里每条带真实行情；note 是这组的定性说明（不许写套话）。"""
+    if not rows:
+        return ''
+    out = ['<div style="color:%s;font-size:13px;font-weight:800;margin-top:8px;line-height:1.5;">%s</div>' % (color, title)]
+    if note:
+        out.append('<div style="color:%s;font-size:10.5px;margin:2px 0 0;line-height:1.5;">%s</div>' % (GREY, note))
+    for _i, _r in enumerate(rows, start):
+        _prev = float(_r.get('prev') or 0)
+        _px = float(_r.get('px') or 0)
+        _lim = round(_prev * (1.2 if str(_r['code']).startswith(('30', '68')) else 1.1), 2) if _prev else 0
+        _gap = ((_lim / _px - 1.0) * 100.0) if (_lim and _px) else 0
+        _ld = _r.get('leader') or {}
+        _h = ['<div style="background:#16241c;border:1px solid #2b4436;border-left:4px solid %s;'
+              'border-radius:10px;padding:10px 12px;margin:8px 0;">' % color]
+        _h.append('<div style="font-size:13px;font-weight:800;color:#fff;line-height:1.5;">'
+                  '%d. %s <span style="color:%s;font-weight:400;font-size:11px;">%s｜%s·板块 %d 家已涨停</span></div>'
+                  % (_i, _r['name'], GREY, _r['code'], _r['hybk'], int(_r.get('board_n') or 0)))
+        _h.append('<div style="color:#fff;font-size:12px;margin-top:4px;line-height:1.6;">'
+                  '现价 <b>%.2f</b> <span style="color:%s;font-weight:700;">%+.2f%%</span>'
+                  '　量比 <b style="color:%s;">%.2f</b>　换手 %.1f%%　成交 %.2f亿　流通 %.0f亿</div>'
+                  % (_px, (RED if _r['pct'] >= 0 else GREEN), _r['pct'],
+                     GOLD if _r['lb'] >= 2 else GREY, _r['lb'], _r['turn'], _r['amount'] / 1e8, _r['cap']))
+        _h.append('<div style="color:#ffd43b;font-size:12px;margin-top:2px;line-height:1.6;">'
+                  '距涨停还有 <b>%.2f%%</b>（涨停价 %.2f）%s</div>'
+                  % (_gap, _lim,
+                     ('　板块龙头 %s %d连板' % (_ld.get('name', ''), int(_ld.get('lbc') or 0))
+                      if _ld.get('name') else '')))
+        _h.append(_pos_html_v(_r.get('posv') or {}))
+        _h.append(_logic_lines(_r['code'], _r['name'], _r['hybk'], int(_r.get('board_n') or 0)))
+        _ev = {'ok': True, 'px': _px, 'pct': _r['pct'], 'avg': _r.get('avg') or 0,
+               'high': _r.get('high') or 0, 'low': _r.get('low') or 0, 'zt': False}
+        if _r.get('src'):      # 炸板票：给炸板回封的话术，不套用“拉升尾段”
+            _ex = ('炸板回封只认重新封回的那一下：封回去就说明抛压被吃完，没封回去就是白折腾；'
+                   '跌破均价 %.2f 立刻撤，今天不封死不占仓，明日看竞价能否高开在 %.2f 上方。'
+                   % (_r.get('avg') or _px, _px))
+        else:
+            _ex = _exec_line(_ev)
+        _h.append('<div style="color:%s;font-size:11.5px;margin-top:5px;font-weight:700;line-height:1.6;">'
+                  '执行：%s</div>' % (GOLD, _ex))
+        _h.append('</div>')
+        out.append(''.join(_h))
+    return ''.join(out)
+
+
+def _pend_html(rows):
+    """待涨关联块：温和待涨与同主线炸板分开说，标题不带跳号数字。"""
+    _soft = [r for r in (rows or []) if not r.get('src')]
+    _zbk = [r for r in (rows or []) if r.get('src')]
+    _out = []
+    if _soft:
+        _out.append(_pend_block(_soft, '🟢 待涨关联（主线没上板、涨幅还温和，今天买得到）',
+                                '#51cf66', '同板块已经封了一批，这几只还在半路、量能已经进来。', 1))
+    if _zbk:
+        _out.append(_pend_block(_zbk, '🟠 冲过板又炸开的（离涨停一步，不是买点是记录）',
+                                '#ffa94d', '这几只盘中封过又被打下来，属于抛压测试而不是强势板；'
+                                '今天只在重新封回的那一下有意义，跌破均价立刻不参与，明日再看竞价能否高开。', 1))
+    if not _soft and _zbk:
+        _out.insert(0, '<div style="color:%s;font-size:11px;margin:6px 0 0;line-height:1.6;">'
+                       '主线板块里没有涨幅还温和的票——今天资金全在打板，剩下没封的基本都在 8 个点以上，'
+                       '那不是待涨，是抢尾段，所以下面就只记录现状。</div>' % GREY)
+    if not _soft and not _zbk:
+        _out.append('<div style="color:%s;font-size:11.5px;margin-top:6px;line-height:1.6;">'
+                    '今天同主线板块里，没上板又放量的票一只都没筛出来，本档宁可不点。</div>' % GREY)
+    return ''.join(_out)
+
+
 def _newsfire_evidence_html(items, briefs, bj):
     """异动·证据卡 v3（2026-11-30 用户整改：异动提醒与新闻发酵「都是废话」）：
     主体＝真实异动榜（数据选票 → 盘口证据 → 公司逻辑 → 执行句），消息只做补充且只认原文点名。"""
@@ -26525,14 +26792,56 @@ def _newsfire_evidence_html(items, briefs, bj):
         return ''.join(_h)
 
     _hot = _hot_candidates(_pool, _gain, max_zt=1, max_rise=2)
+    _ztm = {}
+    try:
+        _ztm = _zt_today_map() or {}
+    except Exception:
+        _ztm = {}
+    # 2026-11-30 用户整改：涨停票淡化，主角换成「同主线还没上板、放量的票」
+    _pend = []
+    try:
+        _dp = get_pools() or {}
+        _flat = [s for st in (_dp.get('sectors') or {}).values() for s in st]
+        _pend = _pend_related(_flat or _pool, zb=(_dp.get('zb_pool') or []), max_boards=4, max_pick=2)
+    except Exception as _pe:
+        print('[newsfire] 待涨关联异常:', repr(_pe)[:60])
+        _pend = []
+    _out.append(_pend_html(_pend))
+    _hn = [_d for _d in _hot if _d['code'] not in _ztm and _d['code'] not in {x['code'] for x in _pend}]
+    _hz = [_d for _d in _hot if _d['code'] in _ztm]
     _idx = 0
-    if _hot:
-        _out.append('<div style="color:#ff922b;font-size:13px;font-weight:800;margin-top:8px;">'
-                    '① 今日异动榜（数据选出，非新闻点票）</div>')
-        for _d in _hot:
+    if _hn:
+        _out.append('<div style="color:#ff922b;font-size:13px;font-weight:800;margin-top:10px;">'
+                    '🔵 正在异动的（还没封死，盘口还在打）</div>')
+        for _d in _hn:
             _idx += 1
             _out.append(_render(_d['code'], _d['name'], _d.get('tag') or '', _idx, _d.get('sib')))
-    else:
+    if _hz:
+        _out.append('<div style="color:%s;font-size:12.5px;font-weight:800;margin-top:10px;line-height:1.6;">'
+                    '⚪ 已涨停的只当路标（今天买不进，看明日竞价）</div>' % GREY)
+        _led = []
+        for _d in _hz:
+            _row = _ztm.get(_d['code']) or {}
+            _f = float(_row.get('fund') or 0)
+            _lt = float(_row.get('ltsz') or 0)
+            _sr = (_f / _lt * 100.0) if _lt > 0 else 0.0
+            _lb2 = int(_row.get('lbc') or 0)
+            _fb = str(_row.get('fbt') or '')
+            _fb = (_fb[:-4] + ':' + _fb[-4:-2]) if len(_fb) >= 5 else ''
+            _led.append('<div style="line-height:1.7;"><span style="color:#fff;">%s</span> '
+                        '<span style="color:%s;">%s｜封单 %.2f亿占%.2f%%%s</span></div>'
+                        % (_d['name'], GREY, ('%d连板' % _lb2 if _lb2 >= 2 else '首板'),
+                           _f / 1e8, _sr, ('｜首封 ' + _fb) if _fb else ''))
+        _out.append('<div style="background:#1a2230;border-left:3px solid %s;border-radius:8px;padding:7px 10px;'
+                    'margin:6px 0;color:%s;font-size:11.5px;">%s</div>'
+                    % (GREY, GREY, ''.join(_led[:4])))
+        # 核实库里的已封票：逻辑值得留，单独一块但抬头标死“买不进”
+        _ver = [d for d in _hz if d['code'] in _OPEN_VERIFIED]
+        for _d in _ver[:1]:
+            _out.append('<div style="color:%s;font-size:11px;margin:6px 0 0;">下面这只已在涨停板上，逻辑留档、'
+                        '今天不可买：</div>' % GREY)
+            _out.append(_render(_d['code'], _d['name'], _d.get('tag') or '', 0, _d.get('sib')))
+    if not _hot:
         _out.append('<div style="color:%s;font-size:11.5px;margin-top:8px;">今日涨停池与涨幅榜都没有满足'
                     '（开板中/2.5-8.5%带+量比≥2+换手≥2.5/强封）的票，本档不点票。</div>' % GOLD)
 
@@ -26553,7 +26862,7 @@ def _newsfire_evidence_html(items, briefs, bj):
             _bg.append({'t': _t, 'sec': (_anc or {}).get('sector')})
     if _sec_msgs or _bg:
         _out.append('<div style="color:#ff922b;font-size:13px;font-weight:800;margin-top:10px;">'
-                    '② 消息面（只列对得上的）</div>')
+                    '📰 消息面（只列对得上的）</div>')
     for _m in _sec_msgs[:2]:
         _out.append('<div style="background:#1a2230;border-left:3px solid %s;border-radius:8px;padding:7px 10px;margin:6px 0;">'
                     '<div style="color:#fff;font-size:12px;line-height:1.5;font-weight:700;">%s</div>'
