@@ -1605,3 +1605,10 @@
 11-30 11:01:33     watch| [stock_f10] conception 失败: 300324 Expecting value: line 1 column 1 (char 0)
 11-30 11:01:33     watch| SLOT watch PUSH True 执行成功; 执行成功
 11-30 11:01:33     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
+11-30 11:01:34 持久化(watch)：已推送
+11-30 11:01:34 <<< 完成槽位 watch，用时 59.2s
+11-30 11:15:05 >>> 执行槽位 watch @ 11:15:05
+11-30 11:15:05 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+11-30 11:16:50     watch| [intra] 指纹变化 lu=81→126 新进45只 可上车4只 → PUSH True 执行成功
+11-30 11:16:50     watch| SLOT watch PUSH True 执行成功
+11-30 11:16:50     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
