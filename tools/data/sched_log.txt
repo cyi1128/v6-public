@@ -1819,3 +1819,14 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 11-30 16:25:00 >>> 计划槽时刻 1625（去重键按此生成，防补跑重复推）
 11-30 16:25:00 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 11-30 16:31:16     darkline| SLOT darkline PUSH True 执行成功
+11-30 16:31:16 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+11-30 16:31:18 持久化(darkline)：已推送
+11-30 16:31:18 <<< 完成槽位 darkline，用时 377.8s
+11-30 16:47:21 心跳已刷新至 2026-11-30T16:47:19+08:00
+11-30 17:00:06 >>> 执行槽位 atrack @ 17:00:06
+11-30 17:00:06 >>> 计划槽时刻 1700（去重键按此生成，防补跑重复推）
+11-30 17:00:06 >>> 预算：LLM 900s / 单模型 180s / 子进程上限 1200s
+11-30 17:03:52     atrack| [LLM_OUT:auction_track_card] {"verdict":"满15日胜率54.5%，平均收益1.55%，盈亏比0.97，整体只算薄赚，不是靠盈亏比，而是靠胜率略高和首日100%、三日63.6%把亏损拖成微利，漏钱在10日胜率跌到9.1%后的拖单和平均亏损-20.13%，最大-28.03%说明止损不硬。","disci
+11-30 17:03:52     atrack| SLOT atrack PUSH True 执行成功; 执行成功
