@@ -26072,6 +26072,167 @@ def _board_hots(pool, max_boards=3, min_zt=3):
     return _out[:max_boards]
 
 
+_RS_CACHE = {}
+
+
+def _recent_zt_union(days=4):
+    """近几个交易日涨停池并集 {code: hybk}：用活跃票当板块温度样本。
+    不含今日涨停票（它们恒 +10%，会把板块温度全部拉高、失去区分度）。"""
+    _key = _bj_now().strftime('%Y%m%d')
+    _c = _RS_CACHE.get(_key)
+    if _c:
+        return _c
+    from datetime import timedelta
+    _today = _bj_now().date()
+    _u = {}
+    for _k in range(1, days + 4):
+        _d = _today - timedelta(days=_k)
+        if _d.weekday() >= 5:
+            continue
+        try:
+            _p = _follow_pool(_d.strftime('%Y%m%d')) or []
+        except Exception:
+            _p = []
+        for _s in _p:
+            _cc = str(_s.get('c') or '')
+            _hy = str(_s.get('hybk') or '').strip()
+            if _cc and _hy and _hy not in ('其他', '—', '-', '综合'):
+                _u[_cc] = _hy
+        if len(_u) >= 420:
+            break
+    _RS_CACHE.clear()
+    _RS_CACHE[_key] = _u
+    return _u
+
+
+def _rs_scan(pool_today, max_pick=2, min_sample=4):
+    """板块温度 + 个股超额（用户 2026-11-30：要跟板块/题材一起看，最好是板块在跌它还在涨）。
+    板块温度＝同板块「近几日涨停过、今天没涨停」的活跃票平均涨幅（真实行情均值，不是拍脑袋的指数）。
+    cold＝板块温度 ≤-0.5% 而个股还红（独立走强，资金只认它）；lead＝板块红而个股比板块多涨 2 个点以上。"""
+    _zt = {str(s.get('c') or '') for s in (pool_today or [])}
+    _u = dict(_recent_zt_union(4))
+    for _k, _v in list(_IND_CACHE.items()):
+        if _v:
+            _u.setdefault(_k, _v)
+    _codes = [c for c in _u if c not in _zt and not c.startswith(('688', '689', '8', '43', '92'))]
+    _q = _qt_batch(_codes[:520])
+    _g = {}
+    for _c, _d in _q.items():
+        if _u.get(_c):
+            _g.setdefault(_u[_c], []).append((_c, _d))
+    _ztn = {}
+    for _s in (pool_today or []):
+        _hb = str(_s.get('hybk') or '')
+        if _hb:
+            _ztn[_hb] = _ztn.get(_hb, 0) + 1
+    _cold, _lead, _boards = [], [], []
+    for _b, _items in _g.items():
+        if len(_items) < min_sample:
+            continue
+        _avg = sum(x[1]['pct'] for x in _items) / len(_items)
+        _boards.append({'b': _b, 'n': len(_items), 'avg': _avg, 'zt': _ztn.get(_b, 0)})
+        for _c, _d in _items:
+            if not _d.get('price'):
+                continue
+            _pct = _d['pct']
+            if _pct >= (15.0 if _c.startswith('3') else 9.8):      # 已涨停的不算待涨
+                continue
+            _cap_pct = 8.5     # 铁律：超过 8.5 个点就不叫待涨，任何板都一视同仁
+            if _pct > _cap_pct:
+                continue
+            _row = {'code': _c, 'name': _d['name'], 'hybk': _b, 'px': _d['price'], 'prev': _d['prev'],
+                    'pct': _pct, 'lb': _d['lb'], 'turn': _d['turn'], 'amount': _d['amount'],
+                    'cap': _d['cap'], 'avg': _d['avg'], 'high': _d['high'], 'low': _d['low'],
+                    'board_avg': _avg, 'board_n': len(_items), 'board_zt': _ztn.get(_b, 0),
+                    'rs': _pct - _avg}
+            if _avg <= -0.5 and _pct >= 0.3 and _d['lb'] >= 1.5 and _d['amount'] >= 3e7:
+                _cold.append(_row)
+            elif _avg > 0 and _pct >= _avg + 2.0 and _d['lb'] >= 1.5 and _d['amount'] >= 5e7:
+                _lead.append(_row)
+    _boards.sort(key=lambda x: x['avg'])
+    for _lst in (_cold, _lead):
+        _lst.sort(key=lambda x: -x['rs'])
+        _keep = []
+        for _r in _lst:
+            if len(_keep) >= max_pick:
+                break
+            _pv = _pos60v(_r['code'], _r['px'])
+            _r['posv'] = _pv
+            if _pv.get('pos') is not None and _pv['pos'] > 0.70:  # 铁律“只做低位回踩补涨”，82% 已不算低位
+                continue
+            _keep.append(_r)
+        _lst[:] = _keep
+    return {'cold': _cold, 'lead': _lead, 'boards': _boards}
+
+
+def _rs_block(rows, title, color, kind='lead'):
+    out = ['<div style="color:%s;font-size:13px;font-weight:800;margin-top:8px;line-height:1.5;">%s</div>'
+           % (color, title)]
+    for _i, _r in enumerate(rows, 1):
+        _prev = float(_r.get('prev') or 0)
+        _px = float(_r.get('px') or 0)
+        _avgp = float(_r.get('avg') or 0)
+        _lim = round(_prev * (1.2 if str(_r['code']).startswith(('30', '68')) else 1.1), 2) if _prev else 0
+        _gap = ((_lim / _px - 1.0) * 100.0) if (_lim and _px) else 0
+        _h = ['<div style="background:#1b1730;border:1px solid #3b2f5e;border-left:4px solid %s;'
+              'border-radius:10px;padding:10px 12px;margin:8px 0;">' % color]
+        _h.append('<div style="font-size:13px;font-weight:800;color:#fff;line-height:1.5;">'
+                  '%d. %s <span style="color:%s;font-weight:400;font-size:11px;">%s</span></div>'
+                  % (_i, _r['name'], GREY, _r['code']))
+        _h.append('<div style="color:%s;font-size:11.5px;margin-top:3px;line-height:1.6;">'
+                  '板块 %s：%d 只样本均 <b style="color:%s;">%+.2f%%</b>（今日该板块涨停 %d 家）'
+                  '　本票 <b style="color:%s;">%+.2f%%</b>　超额 <b style="color:%s;">%+.2f 个点</b></div>'
+                  % (GREY, _r['hybk'], int(_r['board_n']), (RED if _r['board_avg'] >= 0 else GREEN),
+                     _r['board_avg'], int(_r['board_zt']),
+                     (RED if _r['pct'] >= 0 else GREEN), _r['pct'], GOLD, _r['rs']))
+        _h.append('<div style="color:#fff;font-size:12px;margin-top:3px;line-height:1.6;">'
+                  '现价 <b>%.2f</b>　量比 <b style="color:%s;">%.2f</b>　换手 %.1f%%　成交 %.2f亿　流通 %.0f亿'
+                  '　距涨停 %.2f%%（%.2f）</div>'
+                  % (_px, GOLD if _r['lb'] >= 2 else GREY, _r['lb'], _r['turn'],
+                     _r['amount'] / 1e8, _r['cap'], _gap, _lim))
+        _h.append(_pos_html_v(_r.get('posv') or {}))
+        _h.append(_logic_lines(_r['code'], _r['name'], _r['hybk'], int(_r['board_zt'] or 0)))
+        if kind == 'cold':
+            _ex = ('板块在跌它还在涨，这是资金只认它一个的信号；但逆势红盘靠的是它自己，板块一旦回暖它往往是补涨最慢的。'
+                   '只做回踩均价 %.2f 不破的那一笔，跌破 %.2f 当天就撤，冲高不追。' % (_avgp, _avgp * 0.985))
+        else:
+            _ex = ('它比同板块多涨 %.2f 个点、离涨停还有 %.2f 个点，是板块里的领先票而不是跟风票；'
+                   '只在回踩均价 %.2f 不破时接，跌破 %.2f 当天不碰。' % (_r['rs'], _gap, _avgp, _avgp * 0.985))
+            if _r['pct'] >= 7.0:
+                _ex += '它已经走到 7 个点以上，进不去的就别进，明天看竞价能不能开在均价 %.2f 上方。' % _avgp
+        _h.append('<div style="color:%s;font-size:11.5px;margin-top:5px;font-weight:700;line-height:1.6;">'
+                  '执行：%s</div>' % (GOLD, _ex))
+        _h.append('</div>')
+        out.append(''.join(_h))
+    return ''.join(out)
+
+
+def _rs_html(rs):
+    """板块温度适配块：分化日给“板块在跌它在涨”，普涨日给“比板块涨得凶”。
+    板块温度榜每天必出（真实均值，不是指数），当天没有背离票就直说。"""
+    _cold, _lead, _bd = rs.get('cold') or [], rs.get('lead') or [], rs.get('boards') or []
+    _out = []
+    if _cold:
+        _out.append(_rs_block(_cold, '🟣 板块在跌它在涨（资金只认它，最强信号）', '#b197fc', 'cold'))
+    if _lead:
+        _out.append(_rs_block(_lead, '🔷 比板块涨得凶（同板块里它跑在最前面）', '#4dabf7', 'lead'))
+    if _bd:
+        _green = [b for b in _bd if b['avg'] <= -0.5]
+        _hot = _bd[-3:][::-1]
+        _cl = _bd[:3]
+        _say = ('今天所有板块的活跃票均值都翻红，没有“板块在跌它还在涨”的票。' if not _green
+                else ('今天有 %d 个板块活跃票均值翻绿（%s），但里面没有既放量、涨幅又在 8 个点以内的红盘票，'
+                      '逆势走强没出现。' % (len(_green), '、'.join(b['b'] for b in _green[:3]))))
+        _out.append('<div style="color:%s;font-size:11px;margin-top:6px;line-height:1.7;">'
+                    '<b style="color:%s;">板块温度榜</b>（同板块「近几日涨停过、今天没封」的活跃票真实涨幅均值，'
+                    '%d 个板块样本≥4）　最热：%s　最冷：%s<br><span style="color:%s;">%s</span></div>'
+                    % (GREY, GOLD, len(_bd),
+                       '、'.join('%s %+.2f%%' % (b['b'], b['avg']) for b in _hot),
+                       '、'.join('%s %+.2f%%' % (b['b'], b['avg']) for b in _cl),
+                       GREY, _say))
+    return ''.join(_out)
+
+
 def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
     """待涨关联票：今日主线板块里「还没上板、但资金已经在里面」的票。
     涨停的票只做路标不再当主角（用户 2026-11-30 明确要求淡化涨停、推待涨关联）。
@@ -26079,6 +26240,11 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
       A 同行业缓存票 + 腾讯批量行情：涨幅 0.3%~8.5%（创业板 15%）+ 量比≥1.5 + 换手≥2 + 成交≥0.8亿
       B 今日同主线炸板池（冲过板又炸开、现在还没封）：涨幅 2%~9.5% + 站上均价——这批才是待涨回归
     统一过滤 60 日位置 ≤85%（已在新高不叫待涨），取不到位置不拦（不假判）。"""
+    if len(_IND_CACHE) < 50:          # 修：缓存是懒加载的，不先 load 这里 A 组候选恒为空
+        try:
+            _ind_cache_load()
+        except Exception:
+            pass
     _hots = _board_hots(pool, max_boards=max_boards)
     if not _hots:
         return []
@@ -26802,6 +26968,19 @@ def _newsfire_evidence_html(items, briefs, bj):
     try:
         _dp = get_pools() or {}
         _flat = [s for st in (_dp.get('sectors') or {}).values() for s in st]
+        if len(_IND_CACHE) < 50:
+            try:
+                _ind_cache_load()
+            except Exception:
+                pass
+        # 板块温度/个股超额：用户要求“跟板块题材一起看，最好板块跌它还在涨”
+        try:
+            _rs = _rs_scan(_flat or _pool, max_pick=2)
+        except Exception as _re:
+            print('[newsfire] 板块温度异常:', repr(_re)[:60])
+            _rs = {}
+        if _rs:
+            _out.append(_rs_html(_rs))
         _pend = _pend_related(_flat or _pool, zb=(_dp.get('zb_pool') or []), max_boards=4, max_pick=2)
     except Exception as _pe:
         print('[newsfire] 待涨关联异常:', repr(_pe)[:60])
