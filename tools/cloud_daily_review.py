@@ -26135,12 +26135,6 @@ def _rs_scan(pool_today, max_pick=2, min_sample=4):
         if len(_items) < min_sample:
             continue
         _avg = sum(x[1]['pct'] for x in _items) / len(_items)
-        # 同行估值基准（中位数，只认正数）：量比/PE/PB/流通市值四项都拿同板块活跃票当同行
-        _pe_med = _med([x[1].get('pe') for x in _items])
-        _pb_med = _med([x[1].get('pb') for x in _items])
-        _cap_med = _med([x[1].get('cap') for x in _items])
-        _lb_med = _med([x[1].get('lb') for x in _items])
-        _loss = sum(1 for x in _items if (x[1].get('pe') or 0) < 0)
         _boards.append({'b': _b, 'n': len(_items), 'avg': _avg, 'zt': _ztn.get(_b, 0)})
         for _c, _d in _items:
             if not _d.get('price'):
@@ -26151,6 +26145,13 @@ def _rs_scan(pool_today, max_pick=2, min_sample=4):
             _cap_pct = 8.5     # 铁律：超过 8.5 个点就不叫待涨，任何板都一视同仁
             if _pct > _cap_pct:
                 continue
+            _others = [(cc, dd) for cc, dd in _items if cc != _c]   # 同行基准必须把它自己剔掉
+            _pe_med, _pe_n = _med_n([dd.get('pe') for _, dd in _others])
+            _pb_med, _pb_n = _med_n([dd.get('pb') for _, dd in _others])
+            _cap_med, _cap_n = _med_n([dd.get('cap') for _, dd in _others])
+            _lb_med, _lb_n = _med_n([dd.get('lb') for _, dd in _others])
+            _loss = sum(1 for _, dd in _others if (dd.get('pe') or 0) < 0)
+            _pe_all = sum(1 for _, dd in _others if (dd.get('pe') or 0) != 0)
             _row = {'code': _c, 'name': _d['name'], 'hybk': _b, 'px': _d['price'], 'prev': _d['prev'],
                     'pct': _pct, 'lb': _d['lb'], 'turn': _d['turn'], 'amount': _d['amount'],
                     'cap': _d['cap'], 'avg': _d['avg'], 'high': _d['high'], 'low': _d['low'],
@@ -26158,6 +26159,8 @@ def _rs_scan(pool_today, max_pick=2, min_sample=4):
                     'tcap': _d.get('tcap'),
                     'board_pe_med': _pe_med, 'board_pb_med': _pb_med,
                     'board_cap_med': _cap_med, 'board_lb_med': _lb_med, 'board_loss': _loss,
+                    'board_pe_n': _pe_n, 'board_pb_n': _pb_n, 'board_pe_all': _pe_all,
+                    'board_cap_n': _cap_n, 'board_lb_n': _lb_n,
                     'board_avg': _avg, 'board_n': len(_items), 'board_zt': _ztn.get(_b, 0),
                     'rs': _pct - _avg}
             if _avg <= -0.5 and _pct >= 0.3 and _d['lb'] >= 1.5 and _d['amount'] >= 3e7:
@@ -26274,12 +26277,6 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
         if not _cand:
             continue
         _q = _qt_batch(_cand[:200])
-        # 同行基准就用这批同板块票本身（最真实的同板块口径）
-        _pe_med = _med([v.get('pe') for v in _q.values()])
-        _pb_med = _med([v.get('pb') for v in _q.values()])
-        _cap_med = _med([v.get('cap') for v in _q.values()])
-        _lb_med = _med([v.get('lb') for v in _q.values()])
-        _loss = sum(1 for v in _q.values() if (v.get('pe') or 0) < 0)
         _rows = []
         for _c, _d in _q.items():
             if _c in _zt_codes or not _d.get('price'):
@@ -26292,6 +26289,14 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
                 continue
             if _lb < 1.5 or _tn < 2.0 or _d['amount'] < 8e7:
                 continue
+            # 同行基准用这批同板块票，但必须把它自己剔掉
+            _oth = {k: v for k, v in _q.items() if k != _c}
+            _pe_med, _pe_n = _med_n([v.get('pe') for v in _oth.values()])
+            _pb_med, _pb_n = _med_n([v.get('pb') for v in _oth.values()])
+            _cap_med, _cap_n = _med_n([v.get('cap') for v in _oth.values()])
+            _lb_med, _lb_n = _med_n([v.get('lb') for v in _oth.values()])
+            _pe_all = sum(1 for v in _oth.values() if (v.get('pe') or 0) != 0)
+            _loss = sum(1 for v in _oth.values() if (v.get('pe') or 0) < 0)
             _rows.append({'code': _c, 'name': _d['name'], 'hybk': _b['hybk'], 'src': '',
                           'px': _d['price'], 'prev': _d['prev'], 'pct': _pct, 'lb': _lb, 'turn': _tn,
                           'amount': _d['amount'], 'cap': _d['cap'], 'avg': _d['avg'],
@@ -26300,6 +26305,8 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
                           'tcap': _d.get('tcap'),
                           'board_pe_med': _pe_med, 'board_pb_med': _pb_med,
                           'board_cap_med': _cap_med, 'board_lb_med': _lb_med, 'board_loss': _loss,
+                          'board_pe_n': _pe_n, 'board_pb_n': _pb_n, 'board_pe_all': _pe_all,
+                          'board_cap_n': _cap_n, 'board_lb_n': _lb_n,
                           'board_n': _b['n'], 'leader': _b['leaders'][0] if _b['leaders'] else None})
         _rows.sort(key=lambda x: -x['_s'])
         for _r in _rows[:max_pick]:
@@ -26325,16 +26332,6 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
         _zb_rows.append((_c, x))
     if _zb_rows:
         _q = _qt_batch([c for c, _ in _zb_rows])
-        # 炸板票的同行基准：同板块缓存票（同口径），按板块算一次
-        _bmed = {}
-        for _hy in {str(x.get('hybk') or '') for _c, x in _zb_rows}:
-            _peers = [c for c, ind in list(_IND_CACHE.items()) if str(ind or '').strip() == _hy]
-            _qc = _qt_batch(_peers[:200]) if _peers else {}
-            _bmed[_hy] = {'pe': _med([v.get('pe') for v in _qc.values()]),
-                          'pb': _med([v.get('pb') for v in _qc.values()]),
-                          'cap': _med([v.get('cap') for v in _qc.values()]),
-                          'lb': _med([v.get('lb') for v in _qc.values()]),
-                          'loss': sum(1 for v in _qc.values() if (v.get('pe') or 0) < 0)}
         _add = []
         for _c, _x in _zb_rows:
             _d = _q.get(_c) or {}
@@ -26349,16 +26346,19 @@ def _pend_related(pool, zb=None, max_boards=3, max_pick=3):
             if _av and _d['price'] < _av * 0.995:      # 跌破均价＝走坏，不算待涨
                 continue
             _b = _main[_hy]
-            _m = _bmed.get(_hy) or {}
+            _bm = _board_med(_hy, _c)      # 剔除它自己，否则就是自己跟自己比
             _add.append({'code': _c, 'name': _d['name'], 'hybk': _hy, 'src': '今日炸板',
                          'px': _d['price'], 'prev': _d['prev'], 'pct': _pct, 'lb': _d['lb'],
                          'turn': _d['turn'], 'amount': _d['amount'], 'cap': _d['cap'],
                          'avg': _av, 'high': _d['high'], 'low': _d['low'],
                          'pe': _d.get('pe'), 'pe_dyn': _d.get('pe_dyn'), 'pb': _d.get('pb'),
                          'tcap': _d.get('tcap'),
-                         'board_pe_med': _m.get('pe') or 0, 'board_pb_med': _m.get('pb') or 0,
-                         'board_cap_med': _m.get('cap') or 0, 'board_lb_med': _m.get('lb') or 0,
-                         'board_loss': _m.get('loss') or 0,
+                         'board_pe_med': _bm.get('pe') or 0, 'board_pb_med': _bm.get('pb') or 0,
+                         'board_cap_med': _bm.get('cap') or 0, 'board_lb_med': _bm.get('lb') or 0,
+                         'board_pe_n': _bm.get('pe_n') or 0, 'board_pb_n': _bm.get('pb_n') or 0,
+                         'board_pe_all': _bm.get('pe_all') or 0,
+                         'board_cap_n': _bm.get('cap_n') or 0, 'board_lb_n': _bm.get('lb_n') or 0,
+                         'board_loss': _bm.get('loss') or 0,
                          '_s': _d['lb'] * 2.0 + _pct + _d['turn'] / 2.0 + 3.0,
                          'board_n': _b['n'], 'leader': _b['leaders'][0] if _b['leaders'] else None})
         _add.sort(key=lambda x: -x['_s'])
@@ -26473,11 +26473,14 @@ def _evid_html(ev, compact=False):
     if l2 and not compact:
         _h += ('<div style="color:#dfe4ee;font-size:11.5px;margin-top:1px;line-height:1.7;">　　%s</div>' % l2)
     if not compact and (ev.get('pe') or ev.get('pb')):
-        _bm = _board_med(ev.get('hybk') or '')
+        _bm = _board_med(ev.get('hybk') or '', ev.get('code'))
         _h += _val_line({'pe': ev.get('pe'), 'pb': ev.get('pb'), 'cap': ev.get('cap'),
                          'tcap': ev.get('tcap'), 'lb': ev.get('lb'),
                          'board_pe_med': _bm.get('pe') or 0, 'board_pb_med': _bm.get('pb') or 0,
                          'board_cap_med': _bm.get('cap') or 0, 'board_lb_med': _bm.get('lb') or 0,
+                         'board_pe_n': _bm.get('pe_n') or 0, 'board_pb_n': _bm.get('pb_n') or 0,
+                         'board_pe_all': _bm.get('pe_all') or 0,
+                         'board_cap_n': _bm.get('cap_n') or 0, 'board_lb_n': _bm.get('lb_n') or 0,
                          'board_loss': _bm.get('loss') or 0, 'board_n': _bm.get('n') or 0})
     return _h
 
@@ -26905,115 +26908,224 @@ def _med(vs):
     return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0
 
 
-def _val_judge(x, med):
-    """与同行中位数比：返回 (结论, 折溢价%)。x 或 med 缺失返回 (None, 0)。"""
-    if not x or not med:
-        return None, 0.0
-    _r = (x / med - 1.0) * 100.0
-    if _r <= -15.0:
-        return '低于同行', _r
-    if _r >= 15.0:
-        return '高于同行', _r
-    return '与同行平行', _r
+def _med_n(vs):
+    """中位数 + 有效样本数（只认正数）。负的/缺失的不进样本，也不进计数。"""
+    v = sorted(x for x in (vs or []) if x and x > 0)
+    if not v:
+        return 0.0, 0
+    n = len(v)
+    return (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0), n
 
 
-_BMED_CACHE = {}
+_BMED_RAW = {}
 
 
-def _board_med(hybk):
-    """同板块同行基准（中位数）。样本＝ind_cache 里同板块的票，一个板块只取一次行情。"""
+def _board_med(hybk, exclude=None):
+    """同板块同行基准（中位数 + 每项有效样本数）。样本＝ind_cache ∪ 近几日涨停池并集，一个板块只抓一次行情。
+    exclude 传当前票代码：把它从样本里剔掉，否则它自己会拉高/压低中位数，变成自己跟自己比。"""
     _k = str(hybk or '').strip()
     if not _k:
         return {}
-    if _k in _BMED_CACHE:
-        return _BMED_CACHE[_k]
-    if len(_IND_CACHE) < 50:
+    if _k not in _BMED_RAW:
+        if len(_IND_CACHE) < 50:
+            try:
+                _ind_cache_load()
+            except Exception:
+                pass
+        _peers = {c for c, ind in list(_IND_CACHE.items()) if str(ind or '').strip() == _k}
         try:
-            _ind_cache_load()
+            # 行业缓存只有 247 条，单板块常不足 3 只；并入近几日涨停池并集（同一批活跃票）才有可比样本
+            _peers |= {c for c, ind in _recent_zt_union(4).items() if str(ind or '').strip() == _k}
         except Exception:
             pass
-    _peers = {c for c, ind in list(_IND_CACHE.items()) if str(ind or '').strip() == _k}
-    try:
-        # 行业缓存只有 247 条，单板块常不足 3 只；并入近几日涨停池并集（同一批活跃票）才有可比样本
-        _peers |= {c for c, ind in _recent_zt_union(4).items() if str(ind or '').strip() == _k}
-    except Exception:
-        pass
-    _q = _qt_batch(sorted(_peers)[:200]) if _peers else {}
-    _m = {'pe': _med([v.get('pe') for v in _q.values()]),
-          'pb': _med([v.get('pb') for v in _q.values()]),
-          'cap': _med([v.get('cap') for v in _q.values()]),
-          'lb': _med([v.get('lb') for v in _q.values()]),
-          'loss': sum(1 for v in _q.values() if (v.get('pe') or 0) < 0),
-          'n': len(_q)}
-    _BMED_CACHE[_k] = _m
-    return _m
+        _BMED_RAW[_k] = _qt_batch(sorted(_peers)[:200]) if _peers else {}
+    _q = _BMED_RAW[_k]
+    if exclude and exclude in _q:
+        _q = {c: v for c, v in _q.items() if c != exclude}
+    _pe_med, _pe_n = _med_n([v.get('pe') for v in _q.values()])
+    _pb_med, _pb_n = _med_n([v.get('pb') for v in _q.values()])
+    _cap_med, _cap_n = _med_n([v.get('cap') for v in _q.values()])
+    _lb_med, _lb_n = _med_n([v.get('lb') for v in _q.values()])
+    _pe_all = sum(1 for v in _q.values() if (v.get('pe') or 0) != 0)
+    return {'pe': _pe_med, 'pb': _pb_med, 'cap': _cap_med, 'lb': _lb_med,
+            'pe_n': _pe_n, 'pb_n': _pb_n, 'cap_n': _cap_n, 'lb_n': _lb_n,
+            'pe_all': _pe_all,
+            'loss': sum(1 for v in _q.values() if (v.get('pe') or 0) < 0),
+            'n': len(_q)}
 
 
 def _val_line(r):
-    """量比/估值/市值 与同板块中位的对比行。用户 2026-11-30：不看均线看这些。
-    同行样本少于 3 只不做对比（否则中位数就是它自己，判定必然“平行 +0%”，那是假精度）。"""
-    _seg = []
-    _pe, _pb = r.get('pe') or 0, r.get('pb') or 0
-    _pe_m, _pb_m = r.get('board_pe_med') or 0, r.get('board_pb_med') or 0
-    _cap, _cap_m = r.get('cap') or 0, r.get('board_cap_med') or 0
-    _lb, _lb_m = r.get('lb') or 0, r.get('board_lb_med') or 0
-    _loss = r.get('board_loss') or 0
+    """大白话：先说这只票在它板块里有没有性价比，再拿数字当证据。
+    同行样本少于 3 只就不下结论——只剩它自己时中位数就是它本人，算出来必然是假“平行”。"""
+    _pe = float(r.get('pe') or 0)
+    _pb = float(r.get('pb') or 0)
+    _cap = float(r.get('cap') or 0)
+    _lb = float(r.get('lb') or 0)
+    _loss = int(r.get('board_loss') or 0)
     _bn = int(r.get('board_n') or 0)
+    # 每项单独的有效样本数：有 7 只行情不等于 7 只都有正 PE，混用就会自己跟自己比
+    def _cnt(key):
+        _v = r.get(key)
+        if _v is None:      # 老调用点没传时退回总样本数；传了 0 就按 0 算，不能当缺失
+            return _bn
+        return int(_v)
+    _pe_n = _cnt('board_pe_n')
+    _pb_n = _cnt('board_pb_n')
+    _cap_n = _cnt('board_cap_n')
+    _lb_n = _cnt('board_lb_n')
+    _eff = max(_pe_n, _pb_n)
+    _pe_m = float(r.get('board_pe_med') or 0) if _pe_n >= 3 else 0.0
+    _pb_m = float(r.get('board_pb_med') or 0) if _pb_n >= 3 else 0.0
+    _cap_m = float(r.get('board_cap_med') or 0) if _cap_n >= 3 else 0.0
+    _lb_m = float(r.get('board_lb_med') or 0) if _lb_n >= 3 else 0.0
 
-    if _bn < 3:
-        _abs = []
-        if _pe > 0:
-            _abs.append('PE(TTM) %.2f' % _pe)
-        elif _pe < 0:
-            _abs.append('PE 为负（亏损）')
-        if _pb > 0:
-            _abs.append('PB %.2f' % _pb)
-        if _cap:
-            _abs.append('流通 %.0f 亿' % _cap)
-        if _lb:
-            _abs.append('量比 %.2f' % _lb)
+    _abs = []
+    if _pe > 0:
+        _abs.append('PE %.1f' % _pe)
+    elif _pe < 0:
+        _abs.append('PE 为负（它在亏钱）')
+    if _pb > 0:
+        _abs.append('PB %.2f' % _pb)
+    if _cap:
+        _abs.append('流通 %.0f 亿' % _cap)
+    if _lb:
+        _abs.append('量比 %.2f' % _lb)
+
+    _HEAD = ('<div style="color:#c9d1d9;font-size:11.5px;margin-top:4px;line-height:1.75;">'
+             '<b style="color:#ffd43b;">性价比：</b>')
+
+    if _eff < 3:
         if not _abs:
             return ''
-        return ('<div style="color:#c9d1d9;font-size:11.5px;margin-top:3px;line-height:1.7;">'
-                '<b style="color:#ffd43b;">估值·市值</b>：%s　<span style="color:%s;">'
-                '（同板块可比样本只有 %d 只，不做“低于/平行/高于同行”的判定）</span></div>'
-                % ('　｜　'.join(_abs), GREY, _bn))
+        if _eff == 0:
+            _why = '同板块没有第二只可比票（正 PE %d 只、正 PB %d 只）' % (_pe_n, _pb_n)
+        else:
+            _why = '同板块能比的只有 %d 只（正 PE %d 只、正 PB %d 只）' % (_eff, _pe_n, _pb_n)
+        return (_HEAD + '<b style="color:#8b949e;">看不准</b>　'
+                '<span style="color:#9aa4b2;">%s，样本不够，贵还是便宜说不准，'
+                '下面只给绝对值：%s</span></div>'
+                % (_why, '　'.join(_abs)))
+
+    _cheap_pe = _pe > 0 and _pe_m > 0 and _pe <= _pe_m * 0.85
+    _cheap_pb = _pb > 0 and _pb_m > 0 and _pb <= _pb_m * 0.85
+    _rich_pe = _pe > 0 and _pe_m > 0 and _pe >= _pe_m * 1.15
+    _rich_pb = _pb > 0 and _pb_m > 0 and _pb >= _pb_m * 1.15
+    _cheap = _cheap_pe or _cheap_pb
+    _rich = _rich_pe or _rich_pb
+    _big = _cap > 0 and _cap_m > 0 and _cap >= _cap_m * 1.5
+    _hot = _lb > 0 and _lb_m > 0 and _lb >= _lb_m * 1.15
+    _cold = _lb > 0 and _lb_m > 0 and _lb <= _lb_m * 0.85
 
     if _pe < 0:
-        _seg.append('PE：本票亏损（TTM 为负），同行 %d 家里还有 %d 家也在亏，估值没法比' % (int(r.get('board_n') or 0), int(_loss)))
-    elif _pe > 0:
-        _jt, _d = _val_judge(_pe, _pe_m)
-        if _jt:
-            _seg.append('PE(TTM) %.2f 对同行中位 %.2f，%s（%+.0f%%）' % (_pe, _pe_m, _jt, _d))
-            if _jt == '高于同行':
-                _seg[-1] += '，贵在预期不在当期利润'
-            elif _jt == '低于同行':
-                _seg[-1] += '，同行里算便宜的一档'
+        _vt, _vc = '一般', '#d29922'
+        _vs = '它在亏钱，市盈率是负的，亏钱的票谈不上性价比，只能看 PB 和盘子有没有人愿意接'
+        if _pb > 0 and _pb_m > 0 and _pb <= _pb_m * 0.85:
+            _vs += '，PB 是比同行低，可亏钱的票低 PB 也可能是坑，先看它什么时候把利润做回来'
+    elif _cheap and _rich:
+        _vt, _vc = '一般', '#d29922'
+        if _pe > 0 and _pe_m > 0 and _pe <= _pe_m * 0.85:
+            _vs = ('PE 比同行便宜，PB 反而更贵，利润的价给得低、资产的价给得高，'
+                   '这不是纯便宜货，得看资金认不认这个价')
         else:
-            _seg.append('PE(TTM) %.2f（同行样本不足，不做对比）' % _pe)
+            _vs = ('PB 比同行便宜，PE 反而更贵，资产便宜但利润撑不起这个价，'
+                   '也不是纯便宜货，赚不赚钱要看后面业绩')
+    elif _cheap and not _big:
+        _vt, _vc = '有', '#3fb950'
+        _vs = '同板块里它算便宜的一档'
+        if _hot:
+            _vs += '，今天资金也在买它，便宜和人气凑到一块了，回踩到均价附近可以考虑'
+        elif _cold:
+            _vs += '，但今天资金还没来，便宜不等于马上涨，得等有人抬'
+        else:
+            _vs += '，人气跟同行差不多，等资金给信号再动手'
+    elif _rich_pe and _big:
+        _vt, _vc = '没有', '#f85149'
+        _vs = '比同行贵，盘子还比同行大一截，抬它要的钱更多'
+        if _hot:
+            _vs += '，今天涨是资金和情绪推的，赚的是这一波的钱，不是估值的钱，只能快进快出'
+        elif _cold:
+            _vs += '，今天又没人买，又贵又冷，没有进的理由'
+    elif _rich_pe:
+        _vt, _vc = '没有', '#f85149'
+        _vs = '比同行贵，它涨靠的不是便宜'
+        if _hot:
+            _vs += '，是资金和情绪在推，赚的是这一波的钱，别拿估值说服自己，快进快出'
+        elif _cold:
+            _vs += '，今天又没人买，又贵又冷，没有进的理由'
+        else:
+            _vs += '，人气也就跟同行差不多，性价比不成立'
+    elif _rich_pb:
+        _vt, _vc = '一般', '#d29922'
+        _vs = 'PE 跟同行一个水平，PB 给得偏高，资产的价贵、利润的价没贵，说不上没性价比，也不算便宜'
+    elif _cheap and _big:
+        _vt, _vc = '一般', '#d29922'
+        _vs = '估值便宜，但流通盘比同行大不少，便宜被盘子抵消了，涨起来要更多资金'
+    else:
+        _vt, _vc = '一般', '#d29922'
+        if _pe > 0 and _pe_m <= 0:
+            _vs = ('PB 跟同行差不多，PE 那边同板块正数只有 %d 只，比不了，'
+                   '性价比算不清，只能当参考' % _pe_n)
+            if _pe >= 50:
+                _vs += '；PE %.0f 倍这个绝对值本身也不便宜，市场给的是预期的价，别当便宜货' % _pe
+        else:
+            _vs = '估值跟同行差不多，没明显便宜也没明显贵，能不能走得看资金给不给面子'
 
-    _jt2, _d2 = _val_judge(_pb, _pb_m)
-    if _jt2:
-        _seg.append('PB %.2f 对同行中位 %.2f，%s（%+.0f%%）' % (_pb, _pb_m, _jt2, _d2))
+    _seg = []
+    if _pe > 0 and _pe_m > 0:
+        _r = _pe / _pe_m
+        if _r >= 1.15:
+            _seg.append('PE %.1f 对同行 %.1f，是同行 %.1f 倍，贵一截' % (_pe, _pe_m, _r))
+        elif _r <= 0.85:
+            _seg.append('PE %.1f 对同行 %.1f，只有同行的 %.0f%%' % (_pe, _pe_m, _r * 100.0))
+        else:
+            _seg.append('PE %.1f 对同行 %.1f，一个水平' % (_pe, _pe_m))
+    elif _pe > 0:
+        _seg.append('PE %.1f（同板块正 PE 只有 %d 只，比不了）' % (_pe, _pe_n))
 
-    if _cap and _cap_m:
-        _dtxt = '小于同行' if _cap < _cap_m else ('大于同行' if _cap > _cap_m else '与同行平行')
-        _seg.append('流通 %.0f 亿对同行中位 %.0f 亿，%s（%+.0f%%）' % (_cap, _cap_m, _dtxt, _cap / _cap_m * 100.0 - 100.0))
-        if _cap < _cap_m * 0.7:
-            _seg[-1] += '，小盘弹性大、机构难重仓'
-        elif _cap > _cap_m * 1.5:
-            _seg[-1] += '，盘子偏大、要走得动得看资金体量'
+    if _pb > 0 and _pb_m > 0:
+        _r2 = _pb / _pb_m
+        if _r2 >= 1.15:
+            _seg.append('PB %.2f 比同行 %.2f 也高一截' % (_pb, _pb_m))
+        elif _r2 <= 0.85:
+            _seg.append('PB %.2f 比同行 %.2f 更低' % (_pb, _pb_m))
+        else:
+            _seg.append('PB %.2f 跟同行 %.2f 差不多' % (_pb, _pb_m))
 
-    if _lb and _lb_m:
-        _jr2 = (_lb / _lb_m - 1.0) * 100.0
-        _lt = '高于同行' if _jr2 >= 15 else ('低于同行' if _jr2 <= -15 else '与同行平行')
-        _seg.append('量比 %.2f 对同行中位 %.2f，%s（%+.0f%%）%s'
-                    % (_lb, _lb_m, _lt, _jr2, '，今天资金对它的关注度明显强过板块平均' if _jr2 >= 15 else ''))
+    if _cap > 0 and _cap_m > 0:
+        _rc = _cap / _cap_m
+        if _rc >= 1.5:
+            _seg.append('流通盘 %.0f 亿，是同行 %.0f 亿的 %.1f 倍，盘子大、拉起来费钱'
+                        % (_cap, _cap_m, _rc))
+        elif _rc <= 0.7:
+            _seg.append('流通盘 %.0f 亿，只有同行 %.0f 亿的 %.0f%%，小盘弹性足，但机构不敢重仓'
+                        % (_cap, _cap_m, _rc * 100.0))
+        else:
+            _seg.append('流通盘 %.0f 亿，跟同行 %.0f 亿差不多' % (_cap, _cap_m))
+
+    if _lb > 0 and _lb_m > 0:
+        _rl = _lb / _lb_m
+        if _rl >= 1.15:
+            _seg.append('量比 %.2f，比板块里其它活跃票高 %.0f%%，今天资金明显在盯它'
+                        % (_lb, (_rl - 1.0) * 100.0))
+        elif _rl <= 0.85:
+            _seg.append('量比 %.2f，比板块平均还低 %.0f%%，今天没什么人抢'
+                        % (_lb, (1.0 - _rl) * 100.0))
+        else:
+            _seg.append('量比 %.2f，跟板块平均差不多' % _lb)
+
+    _pa = _cnt('board_pe_all')
+    if _loss >= 2 and _pa >= 3 and _loss >= _pa * 0.3:
+        _seg.append('这个板块 %d 家里 %d 家在亏钱，整体成色一般，估值只能当参考' % (_pa, _loss))
 
     if not _seg:
-        return ''
-    return ('<div style="color:#c9d1d9;font-size:11.5px;margin-top:3px;line-height:1.7;">'
-            '<b style="color:#ffd43b;">量比·估值·市值对同行</b>：%s</div>' % '　｜　'.join(_seg))
+        # 结论已经有了、但四项都取不到同行中位：把结论和绝对值照实给出来，不许静默消失
+        _xs = '同行中位取不到，只有绝对值：%s' % ('　'.join(_abs) if _abs else '无')
+        return (_HEAD + '<b style="color:%s;">%s</b>　<span style="color:#dfe4ee;">%s。</span><br>'
+                '<span style="color:#9aa4b2;font-size:11px;">%s。</span></div>'
+                % (_vc, _vt, _vs, _xs))
+    return (_HEAD + '<b style="color:%s;">%s</b>　<span style="color:#dfe4ee;">%s。</span><br>'
+            '<span style="color:#9aa4b2;font-size:11px;">%s。</span></div>'
+            % (_vc, _vt, _vs, '；'.join(_seg)))
 
 
 def _pend_block(rows, title, color, note, start=1):
