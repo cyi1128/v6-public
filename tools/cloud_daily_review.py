@@ -8626,8 +8626,24 @@ def build_auction(title='竞价观察'):
         _hold_map = {}
         print('[auction] 持仓深挖超时/失败，只印数据:', repr(_he)[:60])
     _own_html = _render_own(_hold_map)
-    inner = (sec_sent_html + sec_ov_html + _own_html
-             + pick + wind + _cap_advice_row + pos_cap_line(emotion, None) + _confirm_block + _alt_note)
+    # 2026-11-30 重设计：竞价观察改用公司逻辑暗线深挖（道恩范本法），隐藏风向/实盘确认/备选指标堆料/漏斗等冗余段
+    _lg_blocks = []
+    for _s5 in (tops or [])[:5]:
+        _dk5 = str(((ds_map or {}).get(_s5.get('name')) or {}).get('dark') or '').strip()
+        if _dk5 and _DARK_BAN_RE.search(_dk5):
+            _dk5 = ''
+        if not _dk5:
+            try:
+                _dk5 = _chain_dark(_s5, short=True) or ''
+            except Exception:
+                _dk5 = ''
+        _pc5b = float(_s5.get('pct') or 0)
+        _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b, extra_dark=_dk5))
+    if not _lg_blocks:
+        _lg_blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">今日竞价池为空，不硬凑个股；先读下方道恩范本掌握挖逻辑的方法。</div>')
+    inner = (sec_sent_html + _own_html
+             + '<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">🎯 竞价票逐只公司逻辑深挖（明面锚→暗线延伸→证据→点位）</div>'
+             + ''.join(_lg_blocks) + _dawn_exemplar() + pos_cap_line(emotion, None))
     _ex.shutdown(wait=False)
     return _wrap(inner, '🔔', title, show_reson=False)
 
@@ -22839,7 +22855,7 @@ def _open_band(code, now_pct):
     return ('未启动·观察', GREY, '还没启动或已回落，等确认不预判')
 
 
-def _open_logic_block(code, name, bid_pct, now_pct):
+def _open_logic_block(code, name, bid_pct, now_pct, extra_dark=''):
     lv = _open_levels(code)
     ind = _open_ind(code)
     ver = _OPEN_VERIFIED.get(str(code))
@@ -22859,6 +22875,13 @@ def _open_logic_block(code, name, bid_pct, now_pct):
         h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">📄 证据：%s（%s·%s）</div>' % (ver['evid'], ver['src'], ver['date']))
         h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⚠️ 风险锚：%s</div>' % ver['risk'])
         h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">🧠 %s</div>' % ver['teach'])
+    elif extra_dark:
+        _is_leg = any(_k in extra_dark for _k in ('属明面逻辑', '只能算蹭', '明面'))
+        if _is_leg:
+            h.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.75;margin-top:3px;">🔗 概念腿（不是暗线，别当逻辑买）：%s</div>' % extra_dark)
+        else:
+            h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 暗线延伸（非主营）：%s</div>' % extra_dark)
+        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">🔗 延伸来自概念链/模型挖掘，未见公告原文核实，按期权看待、不重仓。</div>')
     elif live:
         h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">🕵 快讯证据：%s</div>' % live.get('causal', ''))
     else:
