@@ -13285,7 +13285,10 @@ def build_auction_track():
 
     # ——— 二、逐日跟踪 D1–D10：一票一行，10 天全摊 ———
     inner += _sec('逐日跟踪', 'D1–D%d 收盘对入场价（%%）' % _AT_MAX)
-    _watch = [x for x in evals if int(x.get('held') or 0) < _AT_MAX]
+    _live = [x for x in evals if int(x.get('held') or 0) < _AT_MAX]
+    _mat12 = sorted([x for x in evals if int(x.get('held') or 0) >= _AT_MAX],
+                    key=lambda y: (str(y.get('d') or ''), -(y.get('day') or -99)))[-12:]
+    _watch = _live + _mat12
     if not any(x.get('r1') is not None for x in evals):
         inner += ('<div style="font-size:9.5px;color:%s;padding-bottom:2px;">'
                   '今天刚入账 %d 笔，明天收盘出 D1，之后一天填一格，走满 %d 天结算。</div>'
@@ -13301,7 +13304,7 @@ def build_auction_track():
             inner += _row(x)
         if matured:
             inner += ('<div style="font-size:9px;color:%s;padding:3px 0 0;text-align:right;">'
-                      '走满 %d 天的 %d 笔已收进下面的结算</div>' % (DIM, _AT_MAX, len(matured)))
+                      '10 格填满的是走完的，成绩并进下面结算；满期的只留最近 12 笔</div>' % DIM)
     else:
         inner += ('<div style="font-size:11px;color:%s;padding:2px 0;">'
                   '观察期里的票都走完了，成绩全在下面的结算里。</div>' % MID)
