@@ -4681,3 +4681,5 @@
 01:46:35 [llm] OK purpose=link_confirm len=90
 02:02:34 [news2h] 完整版异常 NameError: name '_N2H_SEEN' is not defined
 02:31:46 [llm] OK purpose=warn_news_ds len=1773
+02:38:01 [llm] OK purpose=follow len=858
+02:40:56 [llm] OK purpose=follow len=1178
