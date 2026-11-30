@@ -23,6 +23,7 @@
 大模型：DeepSeek（Key 缺失则自动降级为规则文案）。
 """
 import json
+import hashlib
 import os
 import re
 import subprocess
@@ -25981,6 +25982,136 @@ def build_warn():
              + '<div style="color:' + GREY + ';font-size:11px;margin-top:8px;">① 验证：板块竞价量比明显放大+多股联动才算真启动；② 纪律：高位连板不追，低吸为主。</div>')
     return _wrap(inner, '🚨', '启动预警'), '【消息面点火预判】' + bj.strftime('%H:%M')
 
+# ============ 盘中突发实时推送（break，2026-11-30 用户新增） ============
+# 用户指令：消息面点火不应只在盘前预判；盘中一旦出现突发/政策/其他重大消息，
+# 实时推送，且每条标的必须显示【现价+涨跌幅+公司逻辑六层深挖（道恩范本法）】。
+# 触发：每15分钟扫一次新闻，只挑"最近30分钟内新出现"的S/A级事件，标题去重，
+#       没有新突发就静默（不空推、不拿旧闻凑数）。
+_BREAK_MAP = [
+    (('算力', '智算', 'GPU', '算力租赁', 'ABF', '载板'), '600186'),
+    (('语料', '出版', '传媒', '财联社', '数据要素', '书店'), '600825'),
+    (('芯片检测', '可靠性', '失效分析', '封装', '试验', '苏试'), '300416'),
+    (('乳酸', '聚乳酸', 'PLA', '可降解', '丙交酯', '3D打印'), '300829'),
+    (('丝杠', '减速器', '刀具', '恒锋'), '300488'),
+    (('内饰', 'PEEK', '机器人结构件', '福赛', 'Optimus'), '301529'),
+    (('超声', '探伤', '无损检测', '多浦乐'), '301528'),
+    (('环保', '算力租赁', 'TPU', '艾布鲁'), '301259'),
+    (('扫码', 'POS', '鸿蒙', '数币', '优博讯'), '300531'),
+    (('液冷', '数据中心', '精密空调', '申菱'), '301018'),
+    (('ADC', '创新药', 'mRNA', '石药'), '300765'),
+    (('PCB', '印制电路', '算力板', '崇达'), '002815'),
+    (('弹性体', 'TPV', '机器人皮肤', '道恩'), '002838'),
+]
+_BREAK_SEEN_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'break_seen.json')
+
+
+def _break_seen_load():
+    try:
+        with open(_BREAK_SEEN_PATH, encoding='utf-8') as f:
+            d = json.load(f)
+        if d.get('date') != _bj_now().strftime('%Y-%m-%d'):
+            return {'date': _bj_now().strftime('%Y-%m-%d'), 'h': []}
+        return d
+    except Exception:
+        return {'date': _bj_now().strftime('%Y-%m-%d'), 'h': []}
+
+
+def _break_seen_save(d):
+    try:
+        os.makedirs(os.path.dirname(_BREAK_SEEN_PATH), exist_ok=True)
+        d['h'] = d['h'][-200:]
+        with open(_BREAK_SEEN_PATH, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _break_mine(text):
+    """无核实库映射时，LLM 现挖一条六层公司逻辑（禁明面顶替/禁留空/禁买卖点）。失败返回 None。"""
+    prompt = ('你是20年私募机构调研操盘手。下面是一条盘中突发消息：「%s」。\n'
+              '请选出A股最直接受益/受损的1只真实个股，按道恩股份范本六层输出JSON：'
+              '{"code":"6位代码","name":"名称","main":"明面主营一句","dark":"非主营暗线延伸一句",'
+              '"link":"同源逻辑一句","evid":"证据原句","src":"来源","date":"日期","risk":"风险锚一句","teach":"读法一句"}。\n'
+              '铁律：暗线必须是非主营产业延伸，严禁拿明面主营顶替；挖不到就返回空对象{}，不许编。只输出JSON。' % text[:120])
+    try:
+        t = ask_deepseek(prompt, purpose='break', system_text=_ASK_DS_SYS)
+        j = json.loads(t)
+        if j.get('code') and j.get('dark'):
+            return j
+    except Exception:
+        pass
+    return None
+
+
+def build_break():
+    """盘中突发实时：新S/A级事件→标的现价+涨跌幅+六层公司逻辑。无新突发静默返回None。"""
+    bj = _bj_now()
+    hm = bj.hour * 60 + bj.minute
+    if not FORCE_SLOT and not (9 * 60 + 30 <= hm <= 11 * 60 + 30 or 13 * 60 <= hm <= 15 * 60):
+        return None
+    try:
+        news = get_news(40)
+    except Exception as e:
+        print('[break] 新闻源异常:', e)
+        news = []
+    seen = _break_seen_load()
+    new_ev = []
+    for nw in (news or []):
+        ev = _score_event(nw, bj)
+        if not ev or ev['level'] not in ('S', 'A'):
+            continue
+        if ev['age_h'] > 0.6:
+            continue
+        h = hashlib.md5((nw.get('title') or '').encode('utf-8')).hexdigest()[:12]
+        if h in seen['h']:
+            continue
+        new_ev.append((nw, ev, h))
+    if not new_ev:
+        print('[break] 最近30分钟无新S/A级突发，静默')
+        return None
+    new_ev.sort(key=lambda x: -x[1]['score'])
+    blocks, used, pushed_h = [], set(), []
+    for nw, ev, h in new_ev[:3]:
+        text = (nw.get('title') or '') + ' ' + (nw.get('summary') or '')
+        codes = [c for kws, c in _BREAK_MAP if any(k in text for k in kws)]
+        mine = None
+        if not codes:
+            mine = _break_mine(text)
+            if mine and mine.get('code'):
+                codes = [str(mine['code'])]
+        if not codes:
+            continue
+        pushed_h.append(h)
+        for code in codes[:2]:
+            if code in used:
+                continue
+            used.add(code)
+            nm = {v: k for k, v in (_wk_names() or {}).items()}.get(code) or (mine or {}).get('name') or code
+            sym = ('sh' if code.startswith('6') else 'sz') + code
+            q = _qt(sym) or {}
+            nowpct = float(q.get('pct') or 0) if q.get('prev') else 0.0
+            price = q.get('price') or '--'
+            head = ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin-top:8px;">📰 突发·%s｜%s</div>'
+                    % ('利好' if ev['sent'] > 0 else '利空', (nw.get('title') or '')[:46]))
+            pl = ('<div style="font-size:12.5px;color:#dfe4ee;margin-top:2px;">标的现价 <b>%s</b>｜涨跌幅 <b style="color:%s">%+.2f%%</b>（实时）</div>'
+                  % (price, (RED if nowpct >= 0 else GREEN), nowpct))
+            blocks.append(head + pl + _open_logic_block(code, nm, 0.0, nowpct,
+                          extra_dark=text[:60], mine=(mine if mine and str(mine.get('code')) == code else None),
+                          show_levels=False))
+    if not blocks:
+        print('[break] 新突发均无可靠标的映射，静默')
+        return None
+    seen['h'] = seen['h'] + pushed_h
+    _break_seen_save(seen)
+    sn = _live_snap()
+    cap = pos_cap_line(sn['score'][1], None) if sn['ok'] else ''
+    inner = ('<div style="font-size:14px;font-weight:800;color:#ff922b;">⚡ 盘中突发实时 · 现价+涨跌幅+公司逻辑六层深挖</div>'
+             + ''.join(blocks)
+             + '<div style="color:' + GREY + ';font-size:11px;margin-top:8px;">纪律：突发只给逻辑与实时价，不追已涨停/大涨；高位连板不接飞刀，破点火开盘价无条件走。</div>'
+             + cap)
+    return _wrap(inner, '⚡', '盘中突发'), '【盘中突发实时】' + bj.strftime('%H:%M')
+
+
 # ============ 选股池：周期筛选 / 五日线筛选（2026-11-22 用户规格） ============
 _POOL_BAR_N = 260          # 日K根数：覆盖「一年涨停统计」+「近8个月最高价」
 _POOL_HI_WIN = 170         # 近 8+ 个月窗口（约170个交易日）
@@ -26364,7 +26495,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时'}
 
 
 BUILDERS['warn'] = build_warn
@@ -26378,6 +26509,7 @@ BUILDERS['darkline'] = build_darkline
 BUILDERS['pulse'] = build_pulse
 BUILDERS['pool'] = build_pool
 BUILDERS['atrack'] = build_auction_track   # 17:00 竞价账本·15日跟踪（2026-11-29 新增）
+BUILDERS['break'] = build_break   # 盘中突发实时（2026-11-30 新增）
 
 
 
@@ -28845,6 +28977,26 @@ if __name__ == '__main__':
             # force 也标记（手动演示后同日定时不再重推——双推修复①）
             _mark_slot_done(_slot_key('warn'))
         print('SLOT warn PUSH', ok, msg)
+        sys.exit(0)
+    if slot == 'break':
+        _ph = _plan_hm() or _bj_now().strftime('%H%M')
+        _bk = 'break|%s|%s' % (_bj_now().strftime('%Y-%m-%d'), _ph)
+        if not force and _slot_done(_bk):
+            print('SLOT break 本tick已推（slot_done 去重），跳过')
+            sys.exit(0)
+        try:
+            _br = build_break()
+        except Exception as e:
+            print('[break] build exception:', e)
+            _br = None
+        if _br is None:
+            print('SLOT break: 最近30分钟无新突发/政策，静默不推')
+            sys.exit(0)
+        html, btitle = _br
+        ok, msg = push(html, btitle)
+        if ok:
+            _mark_slot_done(_bk)
+        print('SLOT break PUSH', ok, msg)
         sys.exit(0)
     if slot == 'news':
         # 旧事件简报独立档（11:40=noon 档 / 15:10·15:35=eod 档），复用 build_events

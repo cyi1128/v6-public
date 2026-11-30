@@ -128,6 +128,13 @@ FIXED_SLOTS = [
     (21, 38, 'ext', 10, 40),       # 外盘窗口（原先裸靠 cron）
     (22, 38, 'ext', 10, 40),
     (22, 50, 'evening', 20, 60),   # 晚间消息汇总（原先裸靠 cron）
+    # 盘中突发实时（2026-11-30 用户新增）：每15分钟一扫新突发/政策，仅新事件才推；
+    # 偏移 :07/:22/:37/:52 避开 watch 的 :00/:15/:30/:45；late=0 过点不补（突发过时即废）。
+    (9, 37, 'break', 6, 0), (9, 52, 'break', 6, 0),
+    (10, 7, 'break', 6, 0), (10, 22, 'break', 6, 0), (10, 37, 'break', 6, 0), (10, 52, 'break', 6, 0),
+    (11, 7, 'break', 6, 0), (11, 22, 'break', 6, 0),
+    (13, 7, 'break', 6, 0), (13, 22, 'break', 6, 0), (13, 37, 'break', 6, 0), (13, 52, 'break', 6, 0),
+    (14, 7, 'break', 6, 0), (14, 22, 'break', 6, 0), (14, 37, 'break', 6, 0), (14, 52, 'break', 6, 0),
 ]
 
 # 班次：(起, 止, 名称) 分钟制
@@ -156,6 +163,7 @@ SLOT_BUDGET = {
     'pre':     (1800, 300, 2400),  # 08:30 起跑
     'warn':    (1800, 300, 2400),  # 08:20 起跑
     'watch':   (600, 120, 750),    # 15 分钟一扫，给 12 分钟封顶
+    'break':   (600, 120, 750),    # 盘中突发实时，15 分钟一扫
     'w2s':      (300, 120, 420),   # 09:33 起跑，纯规则不调模型，7 分钟内必须落地
     'open':     (1200, 300, 1500),  # 09:35 起跑，10:00 hourly 之前落地
     'pmopen':   (900, 300, 1200),   # 13:05 起跑，13:30 newsfire 之前落地
@@ -448,6 +456,8 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
     if slot == 'ext':
         tag = {(21, 38): '2135', (22, 38): '2235', (7, 50): '0750'}.get((hour, minute))
         return 'ext|%s|%s' % (today, tag) if tag else None
+    if slot == 'break':
+        return 'break|%s|%02d%02d' % (today, hour, minute)
     if slot == 'news2h':
         tag = {(12, 0): '1200', (14, 1): '1400', (16, 0): '1600'}.get((hour, minute))
         return 'news2h|%s|%s' % (today, tag) if tag else None
@@ -847,6 +857,9 @@ def _selftest() -> int:
     expect('13:00 整点让位 hourly', pick_slot(at(13, 0), set()), 'hourly')
     expect('15:00 整点让位 eod', pick_slot(at(15, 0), set()), 'eod')
     expect('12:21 不选槽（正点窗口空档）', pick_slot(at(12, 21), set()), None)
+    expect('10:07 选突发 break', pick_slot(at(10, 7), set()), 'break')
+    expect('13:22 选突发 break', pick_slot(at(13, 22), set()), 'break')
+    expect('10:15 仍为 watch 不被 break 抢', pick_slot(at(10, 15), set()), 'watch')
     expect('12:18 反查 news2h 计划时刻', plan_of('news2h', at(12, 18)), (12, 0))
     expect('14:03 反查 hourly 计划时刻', plan_of('hourly', at(14, 3)), (14, 0))
     expect('14:03 反查 news2h 计划时刻', plan_of('news2h', at(14, 3)), (14, 1))
