@@ -26847,7 +26847,8 @@ def _pos_html_v(v):
                          '低位' if _p <= 0.3 else ('中位' if _p <= 0.7 else '高位')))
     if v.get('ma5'):
         _d = v['ma5d']
-        _parts.append('5日线 %.2f（现价%s %.1f%%）' % (v['ma5'], '高出' if _d >= 0 else '低', abs(_d)))
+        if _d is not None:
+            _parts.append('5日线 %.2f（现价%s %.1f%%）' % (v['ma5'], '高出' if _d >= 0 else '低', abs(_d)))
     if not _parts:
         return ''
     return ('<div style="color:#9aa4b2;font-size:11.5px;margin-top:3px;line-height:1.6;">📍 位置：%s</div>'
