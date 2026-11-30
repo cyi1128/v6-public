@@ -13146,10 +13146,9 @@ def _at_line(name, code, right, rows, accent='#1f2635'):
 
 
 def build_auction_track():
-    """竞价账本（2026-11-30 二次重设计·用户口径）。
-    只回答一件事：早盘竞价筛出来的票，收盘后入账，往后盯 15 个交易日，
-    按竞价价买入到底能拿到多少收益、多少溢价、第几天卖最划算。
-    不铺操作建议、不铺分层复盘，篇幅全留给「收益」和「溢价」这两条线。"""
+    """竞价账本（2026-11-30 第四次改：交易台版）。
+    按私募自营的记法：早上 9:25 竞价选出来，收盘按实际收盘价入账，往后只盯 15 个交易日，
+    只看三件事——收益率、盈亏比、第几天走。数字给准到一位小数，话只说一遍，不铺解释。"""
     d = _at_load()
     try:
         _at_seed(d)
@@ -13166,130 +13165,146 @@ def build_auction_track():
     _at_save(d)
     today = _bj_now().strftime('%Y-%m-%d')
     if not evals:
-        inner = ('<div style="color:#adb5bd;font-size:13px;line-height:1.8;">'
-                 '账本还是空的。竞价卡每筛出一批，收盘后就自动进一笔账，'
-                 '往后的收盘价一格一格填，满 15 个交易日才谈收益。</div>')
+        inner = ('<div style="color:#98a2b3;font-size:12.5px;line-height:1.85;">'
+                 '账本还空着。9:25 竞价筛出的票，收盘后自动落一笔，往后一格一格填 15 个交易日。</div>')
         return _wrap(inner, '📒', '竞价账本')
 
     matured = [x for x in evals if int(x.get('held') or 0) >= _AT_MAX and x.get('r15') is not None]
     running = [x for x in evals if 1 <= int(x.get('held') or 0) < _AT_MAX]
     new_today = [x for x in evals if str(x.get('d') or '') == today]
 
-    inner = ('<div style="color:#6b7280;font-size:11.5px;line-height:1.7;margin-bottom:9px;">'
-             '账本 %d 笔　满 15 日 %d 笔　在走 %d 笔　今天收盘入账 %d 笔</div>'
-             % (len(evals), len(matured), len(running), len(new_today)))
+    UP = '#ff4d4f'
+    DN = '#2fc46b'
+    TXT = '#e6eaf0'
+    MID = '#8b96a7'
+    SUB = '#6b7688'
+    DIM = '#414b5c'
+    LINE = '#232b38'
 
-    # ——— 一、今天筛出来的这批，竞价买入当天成绩 ———
-    inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:2px;">'
-              '🆕 今天 %s 收盘入账 %d 只</div>' % (today[5:], len(new_today)) if new_today else
-              ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:2px;">'
-               '🆕 今天 %s 收盘没有新票入账</div>' % today[5:]))
+    def _cc(v):
+        return UP if float(v) >= 0 else DN
+
+    def _sec(t, note=''):
+        return ('<div style="display:flex;align-items:baseline;justify-content:space-between;'
+                'margin:12px 0 5px;">'
+                '<span style="font-size:13.5px;font-weight:800;color:#ff922b;letter-spacing:.5px;">%s</span>'
+                '<span style="font-size:9.5px;color:%s;letter-spacing:1px;">%s</span></div>' % (t, DIM, note))
+
+    # ——— 顶部：一行战绩 ———
+    _h_r = []
+    if matured:
+        _r15 = [x['r15'] for x in matured if x.get('r15') is not None]
+        _hi = [x['hi'] for x in matured if x.get('hi') is not None]
+        _av = sum(_r15) / len(_r15)
+        _ah = sum(_hi) / len(_hi)
+        _w = len([v for v in _r15 if v > 0])
+        _l = len([v for v in _r15 if v <= 0])
+        _rt = (_av / _ah * 100.0) if _ah else None
+        _big = '%+.1f%%' % _av
+        _bc = _cc(_av)
+        _h_r.append('账本 <b style="color:%s;">%d</b> 笔' % (TXT, len(evals)))
+        _h_r.append('满 15 日 <b style="color:%s;">%d</b> 笔' % (TXT, len(matured)))
+        _h_r.append('兑现 <b style="color:%s;">%s</b>'
+                    % (TXT, ('%.1f%%' % _rt) if _rt is not None else '—'))
+    else:
+        _big = '未满期'
+        _bc = '%.1f%%' % 0
+        _h_r.append('满 15 日 <b style="color:%s;">0</b> 笔' % TXT)
+        _h_r.append('在走 <b style="color:%s;">%d</b> 笔' % (TXT, len(running)))
+    inner = ('<div style="display:flex;align-items:flex-end;justify-content:space-between;'
+             'border-bottom:1px solid %s;padding-bottom:8px;">'
+             '<div><span style="font-size:9.5px;color:%s;letter-spacing:1.5px;">15 日收益</span><br>'
+             '<span style="font-size:20px;font-weight:800;color:%s;font-feature-settings:\'tnum\';'
+             'letter-spacing:-.3px;">%s</span></div>'
+             '<div style="text-align:right;font-size:10.5px;color:%s;line-height:1.95;">%s</div></div>'
+             % (LINE, DIM, _bc, _big, MID, '<br>'.join(_h_r)))
+
+    # ——— 一、今天收盘入账的是哪些 ———
+    inner += _sec('今日入账', '收盘价入账 · 明日 T+1')
     if new_today:
         _dc = [x['day'] for x in new_today if x.get('day') is not None]
-        _dav = (sum(_dc) / len(_dc)) if _dc else None
-        if _dav is not None:
-            _nw = '这批' if len(new_today) > 1 else '这一只'
-            _upd = len([v for v in _dc if v > 0])
-            inner += ('<div style="color:#adb5bd;font-size:12px;margin:2px 0 5px;line-height:1.7;">'
-                      '早盘 9:25 竞价选中的，收盘按当天收盘价入账，明天起算第 1 天。'
-                      '拿竞价价买、算到今天收盘，%s平均 <b style="color:%s;">%s</b>，%d 只涨 %d 只跌。</div>'
-                      % (_nw, _c(_dav), _at_fz(_dav), _upd, len(_dc) - _upd))
         for x in sorted(new_today, key=lambda y: -(y.get('day') or -99)):
             _dv = x.get('day')
-            _right = ('<b style="color:%s;">%+.1f%%</b>' % (_c(_dv), _dv)) if _dv is not None \
-                else '<span style="color:#6b7280;">待填</span>'
-            _rows = []
-            if _dv is not None:
-                _rows.append('<span style="white-space:nowrap;">竞价 <b>%.2f</b> → 收 <b>%.2f</b></span>'
-                             % (_at_px(x), x.get('close') or 0))
-            inner += _at_line(x['name'], x['code'], _right,
-                              ['<div style="font-size:11.5px;color:#adb5bd;line-height:1.85;">'
-                               + '　'.join(_rows) + '</div>'])
+            inner += ('<div style="display:flex;align-items:baseline;font-size:12px;padding:3.5px 0;'
+                      'border-bottom:1px solid %s;">'
+                      '<span style="width:128px;color:%s;font-weight:600;">%s'
+                      '<span style="color:%s;font-weight:400;font-size:10.5px;"> %s</span></span>'
+                      '<span style="flex:1;color:%s;font-size:11px;font-feature-settings:\'tnum\';">'
+                      '%.2f → %.2f</span>'
+                      '<span style="width:58px;text-align:right;font-weight:700;font-size:12.5px;'
+                      'color:%s;font-feature-settings:\'tnum\';">%s</span></div>'
+                      % (LINE, TXT, x['name'], DIM, x['code'], SUB,
+                         _at_px(x), x.get('close') or 0,
+                         _cc(_dv) if _dv is not None else DIM,
+                         ('%+.1f%%' % _dv) if _dv is not None else '—'))
+        if _dc:
+            _dav = sum(_dc) / len(_dc)
+            inner += ('<div style="display:flex;justify-content:space-between;font-size:11px;'
+                      'color:%s;padding:5px 0 0;">'
+                      '<span>%d 涨 %d 跌</span><span>批均 <b style="color:%s;">%+.1f%%</b></span></div>'
+                      % (MID, len([v for v in _dc if v > 0]), len([v for v in _dc if v <= 0]),
+                         _cc(_dav), _dav))
     else:
-        inner += ('<div style="background:#1c2830;border-left:4px solid #6b7280;border-radius:8px;'
-                  'padding:7px 10px;margin:4px 0;font-size:12px;color:#adb5bd;line-height:1.75;">'
-                  '今天早盘没筛出进账的票，账本不动，明天照旧记。</div>')
+        inner += ('<div style="color:%s;font-size:12px;padding:3px 0;">'
+                  '今天没有新票落账，早盘没筛出合格的。</div>' % MID)
 
-    # ——— 二、竞价买入，满 15 天能拿到多少（收益 + 溢价） ———
-    inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
-              '💰 满 15 个交易日：收益率、盈亏比</div>')
+    # ——— 二、走满 15 个交易日：收益率 / 盈亏比 ———
     if matured:
-        _hi = [x['hi'] for x in matured if x.get('hi') is not None]
-        _r15 = [x['r15'] for x in matured if x.get('r15') is not None]
+        inner += _sec('走满 15 个交易日', '同一批 %d 笔' % len(matured))
+        _avghi = _ah
+        _avg15 = _av
+        _maxhi = max(_hi) if _hi else 0.0
+        _max15 = max(_r15) if _r15 else 0.0
         _win = [v for v in _r15 if v > 0]
         _los = [v for v in _r15 if v <= 0]
-        _avghi = (sum(_hi) / len(_hi)) if _hi else 0.0
-        _maxhi = max(_hi) if _hi else 0.0
-        _avg15 = (sum(_r15) / len(_r15)) if _r15 else 0.0
-        _max15 = max(_r15) if _r15 else 0.0
         _aw = (sum(_win) / len(_win)) if _win else 0.0
         _al = (sum(_los) / len(_los)) if _los else 0.0
-        _rate = (_avg15 / _avghi * 100.0) if _avghi > 0 else None
         _pk = (abs(_aw) / abs(_al)) if _al else None
-        if _pk is None:
-            _pkt = ''
-        elif 0.8 <= _pk <= 1.25:
-            _pkt = '，大小差不多对半，就靠赢的次数多那一笔撑着'
-        elif _pk > 1.25:
-            _pkt = '，赚的比亏的大，次数也不吃亏'
-        else:
-            _pkt = '，亏的比赚的还大，全靠次数顶着'
-        _barrow = lambda _lbl, _v, _best: (
-            '<div style="display:flex;justify-content:space-between;align-items:baseline;'
-            'padding:4px 0;border-bottom:1px dashed #262d3a;">'
-            '<span style="color:#adb5bd;font-size:11.8px;">%s</span>'
-            '<span style="font-size:13px;min-width:178px;text-align:right;">'
-            '<b style="color:%s;">%s</b>'
-            '<span style="color:#6b7280;font-size:10.5px;font-weight:400;">　最好 %s</span>'
-            '</span></div>' % (_lbl, _c(_v), _at_fz(_v), _at_fz(_best)))
-        inner += ('<div style="background:#1f2635;border-radius:8px;padding:6px 11px;margin:4px 0;">'
-                  + _barrow('15 天内最高摸到（溢价）', _avghi, _maxhi)
-                  + _barrow('拿到第 15 天收盘（收益）', _avg15, _max15)
-                  + '<div style="display:flex;justify-content:space-between;align-items:baseline;'
-                  'padding:4px 0;">'
-                  '<span style="color:#adb5bd;font-size:11.8px;">赚 %d 笔 / 亏 %d 笔</span>'
-                  '<span style="font-size:13px;color:#adb5bd;min-width:178px;text-align:right;">'
-                  '合起来 <b style="color:%s;">%s</b></span></div>'
-                  '<div style="color:#6b7280;font-size:10.8px;padding:0 0 3px;line-height:1.62;">'
-                  '赚的每次%s，亏的每次%s%s</div>'
-                  % (len(_win), len(_los), _c(sum(_r15)), _at_fz(sum(_r15)),
-                     _at_fz(_aw), _at_fz(_al), _pkt)
-                  + '</div>')
+        inner += ('<div style="display:flex;font-size:9.5px;color:%s;letter-spacing:1px;'
+                  'padding-bottom:3px;">'
+                  '<span style="flex:1;"></span><span style="width:72px;text-align:right;">均值</span>'
+                  '<span style="width:72px;text-align:right;">最好</span></div>' % DIM)
+        for _lb, _v1, _v2 in (('窗口最高摸到', _avghi, _maxhi), ('T+15 收盘', _avg15, _max15)):
+            inner += ('<div style="display:flex;align-items:baseline;font-size:12px;padding:4px 0;'
+                      'border-bottom:1px solid %s;">'
+                      '<span style="flex:1;color:%s;font-size:11.5px;">%s</span>'
+                      '<span style="width:72px;text-align:right;font-weight:700;color:%s;'
+                      'font-feature-settings:\'tnum\';">%+.1f%%</span>'
+                      '<span style="width:72px;text-align:right;color:%s;font-size:11px;'
+                      'font-feature-settings:\'tnum\';">%+.1f%%</span></div>'
+                      % (LINE, MID, _lb, _cc(_v1), _v1, SUB, _v2))
+        _pktxt = ('%.2f' % _pk) if _pk is not None else '—'
+        inner += ('<div style="display:flex;justify-content:space-between;font-size:11.5px;'
+                  'color:%s;padding:7px 0 0;">'
+                  '<span>赚 <b style="color:%s;">%d</b> 笔 均 <b style="color:%s;">%+.1f%%</b></span>'
+                  '<span>亏 <b style="color:%s;">%d</b> 笔 均 <b style="color:%s;">%+.1f%%</b></span>'
+                  '<span>盈亏比 <b style="color:%s;">%s</b></span></div>'
+                  % (MID, UP, len(_win), _cc(_aw), _aw, DN, len(_los), _cc(_al), _al, TXT, _pktxt))
+        _rate = (_avg15 / _avghi * 100.0) if _avghi > 0 else None
         if _rate is not None:
-            if _rate < 30:
-                _tx = ('摸到的高度看着不小，真拿到手几乎没剩什么，十成里兑现不到三成 —— '
-                       '这批票涨是能涨，可拿满 15 天跟白拿差不多。卖点得自己盯，'
-                       '指望它自己停在最高那一格，不现实。')
-                _tc = '#ff6b6b'
-            elif _rate < 60:
-                _tx = ('摸到的高点不低，到手只剩一半多点，冲高那一口大半又还回去了 —— '
-                       '这批票不缺涨，缺的是走。')
-                _tc = '#fa8c16'
-            elif _rate < 90:
-                _tx = ('摸到的和拿到的差不太远，兑现了大半，卖点算过得去；'
-                       '真冲到两成上方还是得当回事，别赌它停在最高那一格。')
-                _tc = '#ffb020'
+            if _rate < 40:
+                _tx = ('兑现有 %s —— 这批票不是不涨，是涨完就跑，拿满等于白拿。'
+                       '卖点得自己抢，等它停在最高那格不现实。' % ('%.1f%%' % _rate))
+            elif _rate < 75:
+                _tx = ('摸得不算低，拿到手只剩六成多，兑现有 %s。' % ('%.1f%%' % _rate))
             else:
-                _tx = ('摸到的基本都拿到手了，这套票拿得住，卖点没大毛病，别自己加戏。')
-                _tc = '#52c41a'
-            inner += ('<div style="background:#1c2830;border-left:4px solid %s;border-radius:8px;'
-                      'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
-                      '%s</div>' % (_tc, _tx))
+                _tx = ('摸到的基本都落到手上了，兑现有 %s，卖点还算过得去。' % ('%.1f%%' % _rate))
+            inner += ('<div style="font-size:11px;color:%s;line-height:1.75;padding:7px 0 0;">%s</div>'
+                      % (MID, _tx))
         if len(matured) < 30:
-            inner += ('<div style="color:#6b7280;font-size:11px;margin:2px 0 0 2px;line-height:1.65;">'
-                      '只算走满 15 个交易日的 %d 笔，没走完的不进这张账 —— 眼下这些档位就是个大概方向，'
-                      '凑到 30 笔再当真。</div>'
-                      % len(matured))
+            inner += ('<div style="font-size:10px;color:%s;padding:4px 0 0;">'
+                      '只算走满 15 个交易日的 %d 笔，没走完的不进这张账；凑到 30 笔才谈得上结论。'
+                      '</div>' % (DIM, len(matured)))
     else:
         _cv0 = [x['cur'] for x in running if x.get('cur') is not None]
         _avg0 = (sum(_cv0) / len(_cv0)) if _cv0 else None
-        inner += ('<div style="background:#1c2830;border-left:4px solid #ffb020;border-radius:8px;'
-                  'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
-                  '还没有一笔满 15 天，收益和溢价等第一笔跑完再出。现在在走 %d 笔%s。</div>'
-                  % (len(running),
-                     ('，合起来 <b style="color:%s;">%s</b>' % (_c(_avg0), _at_fz(_avg0))) if _avg0 is not None else ''))
+        inner += _sec('走满 15 个交易日', '还没有到期的')
+        inner += ('<div style="font-size:11.5px;color:%s;line-height:1.75;">'
+                  '一笔都还没走满 15 天，收益率和盈亏比等第一笔结出来。手上 %d 笔%s。</div>'
+                  % (MID, len(running),
+                     ('，等权 %+.1f%%' % _avg0) if _avg0 is not None else ''))
 
-    # ——— 三、买到第几天卖，均价最高（同一批满期票，比同一批，不混样本） ———
+    # ——— 三、第几天走 ———
     _hs = (1, 3, 5, 10, 15)
     _base3 = matured if len(matured) >= 5 else evals
     _rows3 = []
@@ -13297,76 +13312,76 @@ def build_auction_track():
         _v = [x['r%d' % h] for x in _base3 if x.get('r%d' % h) is not None]
         if not _v:
             continue
-        _avg = sum(_v) / len(_v)
-        _rad = len([y for y in _v if y > 0]) / float(len(_v)) * 100.0
-        _rows3.append((h, len(_v), _avg, _rad))
+        _rows3.append((h, sum(_v) / len(_v), len([y for y in _v if y > 0]), len(_v)))
     if _rows3:
-        inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
-                  '⏱ 第几天卖，收益率最高</div>'
-                  '<div style="color:#6b7280;font-size:11px;margin:2px 0 4px;">'
-                  '同一批 %d 笔的票，卖在不同天，平均能拿多少</div>' % len(_base3)
-                  + '<div style="background:#1f2635;border-radius:8px;padding:6px 11px;margin:4px 0;">'
-                  '<div style="display:flex;color:#6b7280;font-size:10.5px;padding-bottom:3px;">'
-                  '<span style="width:44px;">卖在</span><span style="width:62px;">已覆盖</span>'
-                  '<span style="flex:1;text-align:right;">大致涨跌</span>'
-                  '<span style="width:62px;text-align:right;">几成在赚</span></div>')
-        for h, n, avg, rad in _rows3:
-            inner += ('<div style="display:flex;align-items:baseline;padding:3.5px 0;'
-                      'border-bottom:1px dashed #262d3a;font-size:12px;">'
-                      '<span style="width:44px;color:#e9ecef;font-weight:700;">T+%d</span>'
-                      '<span style="width:62px;color:#6b7280;font-size:10.5px;">%d 笔</span>'
-                      '<span style="flex:1;text-align:right;color:%s;font-weight:700;">%s</span>'
-                      '<span style="width:62px;text-align:right;color:%s;font-size:11px;">%s</span>'
-                      '</div>' % (h, n, _c(avg), _at_fz(avg),
-                                  _c(rad) if rad >= 50 else '#ff922b', _at_fzwin(rad)))
-        inner += '</div>'
-        _best = max(_rows3, key=lambda r: r[2])
-        _first = _rows3[0]
-        _last = _rows3[-1]
-        if _best[0] == _first[0]:
-            if _first[3] >= 95:
-                _tx3 = ('第二天脱手的最舒服，这 %d 笔里没一笔亏；隔一夜就往下掉档，'
-                        '拖到中段基本不动，第十天前后已经倒亏。吃的是次日冲高那口，不是拿波段。'
-                        % len(_base3))
+        inner += _sec('第几天走', '同 %d 笔比' % len(_base3))
+        inner += ('<div style="display:flex;font-size:9.5px;color:%s;letter-spacing:1px;'
+                  'padding-bottom:3px;">'
+                  '<span style="width:50px;">卖在</span><span style="flex:1;text-align:right;">均值</span>'
+                  '<span style="width:74px;text-align:right;">走赢</span></div>' % DIM)
+        for h, avg, wn, n in _rows3:
+            inner += ('<div style="display:flex;align-items:baseline;font-size:12px;padding:4px 0;'
+                      'border-bottom:1px solid %s;">'
+                      '<span style="width:50px;color:%s;font-weight:700;">T+%d</span>'
+                      '<span style="flex:1;text-align:right;font-weight:700;color:%s;'
+                      'font-feature-settings:\'tnum\';">%+.1f%%</span>'
+                      '<span style="width:74px;text-align:right;color:%s;font-size:11px;'
+                      'font-feature-settings:\'tnum\';">%d/%d</span></div>'
+                      % (LINE, TXT, h, _cc(avg), avg, MID, wn, n))
+        _best = max(_rows3, key=lambda r: r[1])
+        _f = _rows3[0]
+        if _best[0] == _f[0]:
+            if _f[2] == _f[3]:
+                _tx3 = ('T+1 是唯一没亏过的一档，%d 笔全红；隔一夜就掉档，拖到中段基本归零，'
+                        'T+10 已经 %+.1f%%。吃的是次日冲高那口，不是拿波段。'
+                        % (_f[2], _rows3[3][1] if len(_rows3) > 3 else 0.0))
             else:
-                _tx3 = ('第二天脱手最像样，再往后一天比一天薄 —— 吃的是次日冲高那口，不是拿波段。')
-        elif _best[0] == _last[0] and _last[2] > _first[2] * 1.5:
-            _tx3 = ('越往后越厚，第 %d 天前后最好 —— 这批票看着能多拿，头两天不用急着跑。' % _best[0])
-        elif _best[0] == _last[0]:
-            _tx3 = ('第 %d 天最高，但跟前面几档差不太多，说明中段就差不多到顶，最后几天是磨不是涨。' % _best[0])
+                _tx3 = ('T+1 最高，%d 笔里赢 %d 笔；往后一天比一天薄。吃的是次日冲高那口，'
+                        '不是拿波段。' % (_f[3], _f[2]))
+        elif _best[0] == _rows3[-1][0]:
+            _tx3 = ('第 %d 天最厚，%+.1f%%，越拿越有 —— 这批能多拿，头两天别急着跑。'
+                    % (_best[0], _best[1]))
         else:
-            _tx3 = ('第 %d 天前后最厚，两头都薄一些 —— 再拿下去是回吐，不划算。' % _best[0])
-        inner += ('<div style="background:#1c2830;border-left:4px solid #52c41a;border-radius:8px;'
-                  'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
-                  '%s</div>' % _tx3)
+            _tx3 = ('第 %d 天前后最厚，%+.1f%%，两头都薄 —— 再往下拿是回吐。'
+                    % (_best[0], _best[1]))
+        inner += ('<div style="font-size:11px;color:%s;line-height:1.75;padding:7px 0 0;">%s</div>'
+                  % (MID, _tx3))
 
-    # ——— 四、在走的这批，实况一行 ———
+    # ——— 四、手上的 ———
     if running:
         _cv = [x['cur'] for x in running if x.get('cur') is not None]
         _avg = (sum(_cv) / len(_cv)) if _cv else None
         _pw = len([v for v in _cv if v > 0])
-        _pl2 = len([v for v in _cv if v <= 0])
+        _pl = len([v for v in _cv if v <= 0])
         _hi2 = [x['hi'] for x in running if x.get('hi') is not None]
-        _avghi2 = (sum(_hi2) / len(_hi2)) if _hi2 else None
+        _ah2 = (sum(_hi2) / len(_hi2)) if _hi2 else None
+        inner += _sec('在走 %d 笔' % len(running), '未到 15 日')
+        if _avg is not None:
+            inner += ('<div style="display:flex;justify-content:space-between;align-items:baseline;'
+                      'font-size:12px;padding:2px 0;">'
+                      '<span style="color:%s;font-size:11.5px;">等权</span>'
+                      '<span style="font-weight:700;color:%s;font-size:13px;'
+                      'font-feature-settings:\'tnum\';">%+.1f%%</span></div>'
+                      % (MID, _cc(_avg), _avg))
+        inner += ('<div style="display:flex;justify-content:space-between;font-size:11px;'
+                  'color:%s;padding:2px 0;">'
+                  '<span><b style="color:%s;">%d</b> 涨 <b style="color:%s;">%d</b> 跌</span>'
+                  '<span>摸高 <b style="color:%s;">%s</b></span></div>'
+                  % (MID, UP, _pw, DN, _pl, TXT,
+                     ('%+.1f%%' % _ah2) if _ah2 is not None else '—'))
         _soon = sorted(running, key=lambda y: -int(y.get('held') or 0))[:3]
-        _soontx = '、'.join('%s 第 %d/%d 天，%s'
-                           % (x['name'], int(x.get('held') or 0), _AT_MAX, _at_fz(x.get('cur')))
-                           for x in _soon)
-        inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
-                  '🚶 手上还在走的 %d 笔</div>'
-                  '<div style="background:#1f2635;border-radius:8px;padding:7px 10px;margin:4px 0;'
-                  'font-size:12px;color:#ced4da;line-height:1.78;">'
-                  '现在合起来 <b style="color:%s;">%s</b>，赚 %d 只、亏 %d 只%s。<br>'
-                  '<span style="color:#adb5bd;">快要结算的：%s</span></div>'
-                  % (len(running), _c(_avg if _avg is not None else 0),
-                     _at_fz(_avg) if _avg is not None else '—', _pw, _pl2,
-                     ('，手头这批普遍摸到过 %s' % _at_fz(_avghi2)) if _avghi2 is not None else '',
-                     _soontx))
+        inner += ('<div style="font-size:10.5px;color:%s;line-height:1.8;padding:4px 0 0;">'
+                  '快到期　%s</div>'
+                  % (SUB, '　'.join('%s %d/15 %+.1f%%'
+                                   % (x['name'], int(x.get('held') or 0), x.get('cur') or 0)
+                                   for x in _soon)))
 
-    # ——— 口径（一行） ———
-    inner += ('<div style="margin-top:10px;color:#6b7280;font-size:11px;line-height:1.75;">'
-              '入场价＝当天 9:25 竞价成交价（前复权）；收益＝之后第 N 个交易日收盘对入场价；'
-              '溢价＝窗口内最高价对入场价。不扣手续费和滑点，11-09 那批按 10 只旧口径记，不重算。</div>')
+    # ——— 口径 ———
+    inner += ('<div style="margin-top:14px;padding-top:7px;border-top:1px solid %s;'
+              'color:%s;font-size:9.5px;line-height:1.8;">'
+              '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；收益 = 第 N 日收盘 / 入场 − 1；'
+              '溢价 = 窗口最高 / 入场 − 1；未计佣金滑点。11-09 那批按 10 只旧口径记，不重算。</div>'
+              % (LINE, DIM))
     return _wrap(inner, '📒', '竞价账本')
 
 
