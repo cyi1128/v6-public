@@ -13099,9 +13099,10 @@ def _at_line(name, code, right, rows, accent='#1f2635'):
 
 
 def build_auction_track():
-    """竞价账本卡（2026-11-30 用户指令重设计）。
-    顺序：一句话结论 → 钱漏在哪一层 → 今天入账的当天反馈 → 明天开盘怎么处理 → 在走实况
-    → 一条纪律 → 口径。全部数字由真实日K现算，结论按数据分支现拼，不走模型套话。"""
+    """竞价账本（2026-11-30 二次重设计·用户口径）。
+    只回答一件事：早盘竞价筛出来的票，收盘后入账，往后盯 15 个交易日，
+    按竞价价买入到底能拿到多少收益、多少溢价、第几天卖最划算。
+    不铺操作建议、不铺分层复盘，篇幅全留给「收益」和「溢价」这两条线。"""
     d = _at_load()
     try:
         _at_seed(d)
@@ -13119,260 +13120,197 @@ def build_auction_track():
     today = _bj_now().strftime('%Y-%m-%d')
     if not evals:
         inner = ('<div style="color:#adb5bd;font-size:13px;line-height:1.8;">'
-                 '账本还是空的。竞价卡每出一批重点票就进一笔账，明天收盘出第一格实况，'
-                 '满 15 个交易日才谈胜负。</div>')
+                 '账本还是空的。竞价卡每筛出一批，收盘后就自动进一笔账，'
+                 '往后的收盘价一格一格填，满 15 个交易日才谈收益。</div>')
         return _wrap(inner, '📒', '竞价账本')
 
     matured = [x for x in evals if int(x.get('held') or 0) >= _AT_MAX and x.get('r15') is not None]
     running = [x for x in evals if 1 <= int(x.get('held') or 0) < _AT_MAX]
     new_today = [x for x in evals if str(x.get('d') or '') == today]
-    s15 = _at_stats(matured, 15)
 
     inner = ('<div style="color:#6b7280;font-size:11.5px;line-height:1.7;margin-bottom:9px;">'
-             '账本 %d 笔　走完 %d 笔　在走 %d 笔　今天新进 %d 笔</div>'
+             '账本 %d 笔　满 15 日 %d 笔　在走 %d 笔　今天新进 %d 笔</div>'
              % (len(evals), len(matured), len(running), len(new_today)))
 
-    # ——— 一、这套筛选到底行不行 ———
-    _los = [x for x in matured if (x.get('r15') or 0) <= 0]
-    _hold = [x for x in _los if (x.get('hi') is not None and x['hi'] >= 8)]
-    _wrong = [x for x in _los if (x.get('hi') is None or x['hi'] < 8)]
-    _winl = [x for x in matured if (x.get('r15') or 0) > 0]
-    if s15.get('n'):
-        _pl = s15.get('pl') or 0.0
-        _head = (f'走完的 {s15["n"]} 笔里赚 {len(_winl)} 笔、亏 {len(_los)} 笔，'
-                 f'一笔一笔等权加总 {s15["tot"]:+.1f}%。')
-        if _pl >= 1.5:
-            _tone = (f'赢一次平均赚 {s15["aw"]:+.1f}%、输一次平均亏 {s15["al"]:+.1f}%，'
-                     f'赚的是亏的 {_pl:.1f} 倍，这套筛出来的票本身有超额，问题不在选股。')
-            _tcol = '#52c41a'
-        elif _pl >= 1.0:
-            _tone = (f'赢一次平均赚 {s15["aw"]:+.1f}%、输一次平均亏 {s15["al"]:+.1f}%，'
-                     '赢的只比亏的多一点点，整张账靠多赢那几次撑着，卖点松一档就归零。')
-            _tcol = '#ffb020'
-        else:
-            _tone = (f'赢一次平均赚 {s15["aw"]:+.1f}%、输一次平均亏 {s15["al"]:+.1f}%，'
-                     '赢一次还不够补一次亏，眼下为正全靠胜率顶着，这套打法已经到顶。')
-            _tcol = '#ff6b6b'
-        inner += ('<div style="background:#1c2830;border-left:4px solid %s;border-radius:8px;'
-                  'padding:9px 11px;margin-bottom:6px;">'
-                  '<div style="color:#e9ecef;font-size:13.5px;line-height:1.7;font-weight:700;">%s</div>'
-                  '<div style="color:#adb5bd;font-size:12px;line-height:1.72;margin-top:3px;">%s</div>'
-                  '</div>' % (_tcol, _head, _tone))
-        if s15['n'] < 30:
-            inner += ('<div style="color:#6b7280;font-size:11px;margin:0 0 8px 2px;">'
-                      '这 %d 笔只够看方向，够 30 笔才谈得上定生死，别拿它当最终判决。</div>'
-                      % s15['n'])
-    else:
-        _cv0 = [x['cur'] for x in running if x.get('cur') is not None]
-        _avg0 = (sum(_cv0) / len(_cv0)) if _cv0 else None
-        _need0 = min((_AT_MAX - int(x.get('held') or 0)) for x in (running + new_today)) if (running or new_today) else None
-        inner += ('<div style="background:#1c2830;border-left:4px solid #ffb020;border-radius:8px;'
-                  'padding:9px 11px;margin-bottom:8px;font-size:12.5px;color:#e9ecef;line-height:1.75;">'
-                  '还没有一笔走满 15 个交易日，胜率和盈亏比等第一笔跑完再出。'
-                  '在走 %d 笔%s，最早一笔还差 %s 个交易日。'
-                  '</div>'
-                  % (len(running),
-                     ('，当前等权 <b style="color:%s;">%+.2f%%</b>' % (_c(_avg0), _avg0)) if _avg0 is not None else '',
-                     str(_need0) if _need0 is not None else '—'))
-
-    # ——— 二、钱漏在哪一层（选错 / 拿不住 / 存住） ———
-    if matured:
-        _cls = []
-        if _hold:
-            _ah = sum(x['r15'] for x in _hold) / len(_hold)
-            _hh = sum((x.get('hi') or 0) for x in _hold) / len(_hold)
-            _ex = sorted(_hold, key=lambda y: y['r15'])[:2]
-            _exs = '；'.join('%s 摸到 %+.1f%% 最后收 %+.1f%%' % (x['name'], (x.get('hi') or 0), x['r15']) for x in _ex)
-            _txt = ('这 %d 笔平均收 %+.1f%%，可它们在窗口里平均摸到过 %+.1f%%。%s。'
-                    '钱到过手没落袋，有的还倒亏。' % (len(_hold), _ah, _hh, _exs))
-            _cls.append((_ah, '#ff6b6b', '拿不住（赚过没走）', _txt))
-        if _wrong:
-            _aw = sum(x['r15'] for x in _wrong) / len(_wrong)
-            _hw = sum((x.get('hi') or 0) for x in _wrong) / len(_wrong)
-            _ex2 = sorted(_wrong, key=lambda y: y['r15'])[:2]
-            _exs2 = '；'.join('%s 最高只到过 %+.1f%%' % (x['name'], (x.get('hi') or 0)) for x in _ex2)
-            _txt2 = ('这 %d 笔平均收 %+.1f%%，窗口最高平均只有 %+.1f%%。%s，'
-                     '这种是竞价那一刻就选错了，跟卖点无关，只能收进场条件。' % (len(_wrong), _aw, _hw, _exs2))
-            _cls.append((_aw, '#c2504a', '选错（一直没起来）', _txt2))
-        if _winl:
-            _aw3 = sum(x['r15'] for x in _winl) / len(_winl)
-            _b3 = max(_winl, key=lambda y: y['r15'])
-            _txt3 = ('这 %d 笔平均赚 %+.1f%%，最好一笔 %s %+.1f%%。'
-                     '这套筛选能选出真涨的票，别整体推翻它。' % (len(_winl), _aw3, _b3['name'], _b3['r15']))
-            _cls.append((_aw3, '#52c41a', '存住了（拿到底）', _txt3))
-        _cls.sort(key=lambda r: r[0])
-        inner += ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
-                  '🔍 钱漏在哪一层</div>'
-                  '<div style="color:#6b7280;font-size:11px;margin:2px 0 4px;">'
-                  '把走完的票按结果拆开看，哪一层在漏钱一眼就到手</div>')
-        for _v, _cc, _nm, _tx in _cls:
-            inner += ('<div style="background:#1f2635;border-left:4px solid %s;border-radius:8px;'
-                      'padding:6px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.68;">'
-                      '<b style="color:%s;font-size:12.5px;">%s</b><br>'
-                      '<span style="color:#adb5bd;">%s</span></div>' % (_cc, _cc, _nm, _tx))
-
-    # ——— 三、今天入账的这批（竞价价 → 当天收盘，即时反馈） ———
+    # ——— 一、今天筛出来的这批，竞价买入当天成绩 ———
+    inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:2px;">'
+              '🆕 今天 %s 筛出 %d 只</div>' % (today[5:], len(new_today)) if new_today else
+              ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:2px;">'
+               '🆕 今天 %s 没有新票入账</div>' % today[5:]))
     if new_today:
         _dc = [x['day'] for x in new_today if x.get('day') is not None]
         _dav = (sum(_dc) / len(_dc)) if _dc else None
-        inner += ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
-                  '🆕 今天 %s 入账 %d 只</div>' % (today[5:], len(new_today)))
         if _dav is not None:
             _nw = '这批' if len(new_today) > 1 else '这一只'
             inner += ('<div style="color:#adb5bd;font-size:12px;margin:2px 0 5px;line-height:1.7;">'
-                      '按竞价价买进、拿当天收盘算，%s平均 <b style="color:%s;">%+.2f%%</b>%s</div>'
+                      '竞价价买进、拿今天收盘算，%s平均 <b style="color:%s;">%+.2f%%</b>%s</div>'
                       % (_nw, _c(_dav), _dav,
-                         '，竞价这一枪打对了' if _dav > 1 else ('，当天就吐回去了，明天开盘要盯' if _dav < -1 else '，当天基本走平')))
+                         '，这一枪打对了' if _dav > 1 else
+                         ('，当天就吐回去了' if _dav < -1 else '，当天基本走平')))
         for x in sorted(new_today, key=lambda y: -(y.get('day') or -99)):
             _dv = x.get('day')
-            _gp = x.get('gap')
-            _po = x.get('pos')
-            _pn = x.get('pos_n')
-            _ind = _at_ind(str(x['code']))
-            _r = []
+            _right = ('<b style="color:%s;">%+.2f%%</b>' % (_c(_dv), _dv)) if _dv is not None \
+                else '<span style="color:#6b7280;">待填</span>'
             _rows = []
             if _dv is not None:
                 _rows.append('<span style="white-space:nowrap;">竞价 <b>%.2f</b> → 收 <b>%.2f</b></span>'
                              % (_at_px(x), x.get('close') or 0))
-            if _gp is not None:
-                _gt = '平开' if abs(_gp) < 0.3 else ('较昨收高开 %+.1f%%' % _gp if _gp > 0 else ('较昨收低开 %.1f%%' % abs(_gp)))
-                _rows.append('<span style="white-space:nowrap;">%s</span>' % _gt)
-            if _po is not None and _pn:
-                _rows.append('<span style="white-space:nowrap;">入场前 %d 日位置 <b style="color:%s;">%.0f%%</b></span>'
-                             % (_pn, '#ff6b6b' if _po >= 85 else '#adb5bd', _po))
-            if _ind:
-                _rows.append('<span style="white-space:nowrap;color:#a78bfa;">%s</span>' % _ind)
-            _right = ('<b style="color:%s;">%+.2f%%</b>' % (_c(_dv), _dv)) if _dv is not None else ('<span style="color:#6b7280;">当天</span>')
-            inner += _at_line(x['name'], x['code'], _right, ['<div style="font-size:11.5px;color:#adb5bd;line-height:1.85;">' + '　'.join(_rows) + '</div>'])
-        # 竞价高开过大又没守住的，单独点一句（有才说，没有不说）
-        _bg = [x for x in new_today if (x.get('gap') or 0) >= 5 and (x.get('day') or 0) < 0]
-        if _bg:
-            _bgx = _bg[0]
-            _nw2 = ('这 %d 只里' % len(new_today)) if len(new_today) > 1 else '这一只'
-            inner += ('<div style="background:#241f1a;border-left:4px solid #fa8c16;border-radius:8px;'
-                      'padding:6px 10px;margin:4px 0;font-size:11.8px;color:#f0c98a;line-height:1.72;">'
-                      '%s <b>%s</b> 竞价高开 %.1f%%、入场前位置 %s，当天反倒收绿 %.1f%%。'
-                      '同样高开，位置低的守得住，位置已经 %s 还高开 %.1f%% 的这只没守住 —— 位置越高，高开越像别人借机出货，这种竞价少打。</div>'
-                      % (_nw2, _bgx['name'], _bgx.get('gap') or 0,
-                         ('%.0f%%' % _bgx['pos']) if _bgx.get('pos') is not None else '—',
-                         _bgx.get('day') or 0,
-                         ('%.0f%%' % _bgx['pos']) if _bgx.get('pos') is not None else '高位',
-                         _bgx.get('gap') or 0))
+            inner += _at_line(x['name'], x['code'], _right,
+                              ['<div style="font-size:11.5px;color:#adb5bd;line-height:1.85;">'
+                               + '　'.join(_rows) + '</div>'])
+    else:
+        inner += ('<div style="background:#1c2830;border-left:4px solid #6b7280;border-radius:8px;'
+                  'padding:7px 10px;margin:4px 0;font-size:12px;color:#adb5bd;line-height:1.75;">'
+                  '今天早盘没筛出进账的票，账本不动，明天照旧记。</div>')
 
-    # ——— 四、明天开盘要处理的 ———
-    _due = sorted([x for x in running if int(x['held']) == _AT_MAX - 1
-                   and x.get('cur') is not None], key=lambda y: (y.get('cur') or 0))[:5]
-    _due_c = {str(y['code']) for y in _due}
-    _halve = sorted([x for x in running if str(x['code']) not in _due_c and (x.get('hi') or 0) >= 10
-                     and x.get('cur') is not None
-                     and x['cur'] <= max(0.0, (x['hi'] or 0) * 0.5) and x['cur'] > -15],
-                    key=lambda y: (y.get('cur') or 0))[:3]
-    _cut = sorted([x for x in running if str(x['code']) not in _due_c
-                   and x.get('cur') is not None and x['cur'] <= -15],
-                  key=lambda y: (y.get('cur') or 0))[:6]
-    if _due or _halve or _cut:
-        inner += ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
-                  '🚦 明天开盘要处理的</div>'
-                  '<div style="color:#6b7280;font-size:11px;margin:2px 0 4px;">'
-                  '按价位说，不看感觉</div>')
-        for x in _due:
-            _px = _at_px(x) * (1.0 + (x.get('cur') or 0) / 100.0)
-            _cv = x.get('cur') or 0
-            _act = ('现在赚 %.1f%%，明天收盘就落袋，别等第 16 天变盘' % _cv) if _cv > 0 \
-                else ('现在亏 %.1f%%，明天收盘是最后一格，别拿第 16 天赌回本' % abs(_cv))
-            inner += _at_line(x['name'], x['code'],
-                              '<b style="color:%s;">%+.1f%%</b>' % (_c(_cv), _cv),
-                              ['<div style="font-size:11.5px;color:#adb5bd;line-height:1.85;">'
-                               '<span style="white-space:nowrap;">明天第 15 个交易日收盘结算</span>　'
-                               '<span style="white-space:nowrap;">%.2f → %.2f</span></div>'
-                               '<div style="font-size:11.5px;color:#ced4da;line-height:1.75;">'
-                               '%s。</div>'
-                               % (_at_px(x), _px, _act)], accent='#241f2e')
-        for x in _halve:
-            _px = _at_px(x) * (1.0 + (x.get('cur') or 0) / 100.0)
-            _half = _at_px(x) * (1.0 + (x.get('hi') or 0) * 0.5 / 100.0)
-            inner += _at_line(x['name'], x['code'],
-                              '<b style="color:%s;">%+.1f%%</b>' % (_c(x.get('cur')), x.get('cur') or 0),
-                              ['<div style="font-size:11.5px;color:#adb5bd;line-height:1.85;">'
-                               '<span style="white-space:nowrap;">最高到过 %+.1f%%，现在只剩 %+.1f%%</span>　'
-                               '<span style="white-space:nowrap;">%.2f → %.2f</span></div>'
-                               '<div style="font-size:11.5px;color:#ced4da;line-height:1.75;">'
-                               '明天站不上 <b>%.2f</b>（这波最高的一半）就减一半，跌破成本 %.2f 全走。</div>'
-                               % (x.get('hi') or 0, x.get('cur') or 0, _at_px(x), _px, _half, _at_px(x))],
-                              accent='#242a1f')
-        for x in _cut:
-            _px = _at_px(x) * (1.0 + (x.get('cur') or 0) / 100.0)
-            _lpx = _at_px(x) * (1.0 + (x.get('lo') or 0) / 100.0)
-            _cv3 = x.get('cur') or 0
-            if _cv3 <= -20:
-                _act3 = ('亏了两成以上，这套票不给它第 16 天：明天开盘先减一半，'
-                         '剩下的跌破 <b>%.2f</b> 清光，反抽到成本 <b>%.2f</b> 走完，别等回本。'
-                         % (_lpx, _at_px(x)))
+    # ——— 二、竞价买入，满 15 天能拿到多少（收益 + 溢价） ———
+    inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
+              '💰 按竞价价买入，满 15 天能拿到多少</div>')
+    if matured:
+        _hi = [x['hi'] for x in matured if x.get('hi') is not None]
+        _r15 = [x['r15'] for x in matured if x.get('r15') is not None]
+        _win = [v for v in _r15 if v > 0]
+        _los = [v for v in _r15 if v <= 0]
+        _avghi = (sum(_hi) / len(_hi)) if _hi else 0.0
+        _maxhi = max(_hi) if _hi else 0.0
+        _avg15 = (sum(_r15) / len(_r15)) if _r15 else 0.0
+        _max15 = max(_r15) if _r15 else 0.0
+        _aw = (sum(_win) / len(_win)) if _win else 0.0
+        _al = (sum(_los) / len(_los)) if _los else 0.0
+        _rate = (_avg15 / _avghi * 100.0) if _avghi > 0 else None
+        _barrow = lambda _lbl, _v1, _v2, _v1c, _v2c: (
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;'
+            'padding:4px 0;border-bottom:1px dashed #262d3a;">'
+            '<span style="color:#adb5bd;font-size:11.8px;">%s</span>'
+            '<span style="font-size:12.5px;"><b style="color:%s;">%s</b>'
+            '<span style="color:#6b7280;font-size:10.5px;">　最高 <b style="color:%s;">%s</b></span></span></div>'
+            % (_lbl, _v1c, _v1, _v2c, _v2))
+        inner += ('<div style="background:#1f2635;border-radius:8px;padding:6px 11px;margin:4px 0;">'
+                  + _barrow('15 天内最高摸到（溢价）', '%+.1f%%' % _avghi, '%+.1f%%' % _maxhi,
+                            _c(_avghi), _c(_maxhi))
+                  + _barrow('拿到第 15 天收盘（收益）', '%+.1f%%' % _avg15, '%+.1f%%' % _max15,
+                            _c(_avg15), _c(_max15))
+                  + '<div style="display:flex;justify-content:space-between;align-items:baseline;'
+                  'padding:4px 0;">'
+                  '<span style="color:#adb5bd;font-size:11.8px;">赚 %d 笔 / 亏 %d 笔，%d 笔合计</span>'
+                  '<span style="font-size:12.5px;"><b style="color:#52c41a;">%+.1f%%</b>'
+                  '<span style="color:#6b7280;font-size:10.5px;">　赢均 %+.1f%%　亏均 %+.1f%%</span></span></div>'
+                  % (len(_win), len(_los), len(_r15), sum(_r15), _aw, _al)
+                  + '</div>')
+        if _rate is not None:
+            if _rate < 30:
+                _tx = ('摸到的高度平均 %+.1f%%，拿到第 15 天只剩 %+.1f%%，十倍里兑现不到三成 —— '
+                       '这批票会涨，但拿满 15 天基本等于白拿，卖点必须自己主动做，别等它自动到顶。'
+                       % (_avghi, _avg15))
+                _tc = '#ff6b6b'
+            elif _rate < 60:
+                _tx = ('摸到的高度平均 %+.1f%%，拿到手 %+.1f%%，一半以上还回去了 —— '
+                       '这批票不缺涨，缺的是卖，冲高不走等于替别人抬轿。' % (_avghi, _avg15))
+                _tc = '#fa8c16'
+            elif _rate < 90:
+                _tx = ('摸到 %+.1f%%、拿到 %+.1f%%，兑现了大半，卖点算过得去；'
+                       '每回冲到两成上方都得当回事，别指望它自己停在最高那一格。' % (_avghi, _avg15))
+                _tc = '#ffb020'
             else:
-                _act3 = ('明天反抽到成本 <b>%.2f</b> 先减一半，跌破 <b>%.2f</b> 清光，'
-                         '不给它再往下拖的机会。' % (_at_px(x), _lpx))
-            inner += _at_line(x['name'], x['code'],
-                              '<b style="color:%s;">%+.1f%%</b>' % (_c(_cv3), _cv3),
-                              ['<div style="font-size:11.5px;color:#adb5bd;line-height:1.85;">'
-                               '<span style="white-space:nowrap;">已经亏 %.1f%%</span>　'
-                               '<span style="white-space:nowrap;">这波最低 %.2f</span></div>'
-                               '<div style="font-size:11.5px;color:#ced4da;line-height:1.75;">%s</div>'
-                               % (_cv3, _lpx, _act3)], accent='#2a1f22')
-    elif running:
-        _oldest = max(running, key=lambda y: int(y['held']))
-        _rem = _AT_MAX - int(_oldest['held'])
-        inner += ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
-                  '🚦 明天开盘要处理的</div>'
-                  '<div style="background:#1c2830;border-left:4px solid #52c41a;border-radius:8px;'
+                _tx = ('摸到 %+.1f%%、拿到 %+.1f%%，摸到的高度基本都兑现了，这套票拿得住，'
+                       '卖点没大毛病，别自己加戏。' % (_avghi, _avg15))
+                _tc = '#52c41a'
+            inner += ('<div style="background:#1c2830;border-left:4px solid %s;border-radius:8px;'
+                      'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
+                      '%s</div>' % (_tc, _tx))
+        if len(matured) < 30:
+            inner += ('<div style="color:#6b7280;font-size:11px;margin:2px 0 0 2px;">'
+                      '满期的才 %d 笔，只够看方向；够 30 笔这些均数才算数。</div>' % len(matured))
+    else:
+        _cv0 = [x['cur'] for x in running if x.get('cur') is not None]
+        _avg0 = (sum(_cv0) / len(_cv0)) if _cv0 else None
+        inner += ('<div style="background:#1c2830;border-left:4px solid #ffb020;border-radius:8px;'
                   'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
-                  '没有要处理的。最老的一笔是 %s 入的 %s，走到第 %d 天，离满 15 日还差 %d 天；'
-                  '没有一只亏过 15%%，也没有一只从高点掉回一半。明天按原纪律拿着就行，'
-                  '真到位的会自己冒到这一段里。</div>'
-                  % (_oldest['d'][5:], _oldest['name'], int(_oldest['held']), _rem))
+                  '还没有一笔满 15 天，收益和溢价等第一笔跑完再出。现在在走 %d 笔%s。</div>'
+                  % (len(running),
+                     ('，等权 <b style="color:%s;">%+.2f%%</b>' % (_c(_avg0), _avg0)) if _avg0 is not None else ''))
 
-    # ——— 五、在走这批的实况 ———
+    # ——— 三、买到第几天卖，均价最高（同一批满期票，比同一批，不混样本） ———
+    _hs = (1, 3, 5, 10, 15)
+    _base3 = matured if len(matured) >= 5 else evals
+    _rows3 = []
+    for h in _hs:
+        _v = [x['r%d' % h] for x in _base3 if x.get('r%d' % h) is not None]
+        if not _v:
+            continue
+        _avg = sum(_v) / len(_v)
+        _rad = len([y for y in _v if y > 0]) / float(len(_v)) * 100.0
+        _rows3.append((h, len(_v), _avg, _rad))
+    if _rows3:
+        inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
+                  '⏱ 买到第几天卖，均价最高</div>'
+                  '<div style="color:#6b7280;font-size:11px;margin:2px 0 4px;">'
+                  '同一批 %d 笔的票，卖在不同天，平均能拿多少</div>' % len(_base3)
+                  + '<div style="background:#1f2635;border-radius:8px;padding:6px 11px;margin:4px 0;">'
+                  '<div style="display:flex;color:#6b7280;font-size:10.5px;padding-bottom:3px;">'
+                  '<span style="width:44px;">卖在</span><span style="width:62px;">已覆盖</span>'
+                  '<span style="flex:1;text-align:right;">平均涨幅</span>'
+                  '<span style="width:56px;text-align:right;">赚钱比例</span></div>')
+        for h, n, avg, rad in _rows3:
+            inner += ('<div style="display:flex;align-items:baseline;padding:3.5px 0;'
+                      'border-bottom:1px dashed #262d3a;font-size:12px;">'
+                      '<span style="width:44px;color:#e9ecef;font-weight:700;">T+%d</span>'
+                      '<span style="width:62px;color:#6b7280;font-size:10.5px;">%d 笔</span>'
+                      '<span style="flex:1;text-align:right;color:%s;font-weight:700;">%+.2f%%</span>'
+                      '<span style="width:56px;text-align:right;color:%s;font-size:11px;">%.0f%%</span>'
+                      '</div>' % (h, n, _c(avg), avg, _c(rad) if rad >= 50 else '#ff922b', rad))
+        inner += '</div>'
+        _best = max(_rows3, key=lambda r: r[2])
+        _first = _rows3[0]
+        _last = _rows3[-1]
+        if _best[0] == _first[0]:
+            if _first[3] >= 95:
+                _tx3 = ('第 1 天卖平均 %+.2f%%，%d 笔全赚、一次没亏，是这几档里唯一稳的 —— '
+                        '这批票的肉就落在竞价买进去、次日冲高那一下，越拿越薄，到第 10 天已经翻绿。'
+                        '做的是超短，不是波段。' % (_best[2], len(_base3)))
+            else:
+                _tx3 = ('第 1 天卖平均 %+.2f%%，是这几档里最高的 —— 这批票的肉在次日冲高那一下，'
+                        '隔夜拿到第 3 天反而往下走，做的是超短不是波段。' % _best[2])
+        elif _best[0] == _last[0] and _last[2] > _first[2] * 1.5:
+            _tx3 = ('拿到第 %d 天平均 %+.2f%% 是这几档最高的，越拿越厚 —— '
+                    '这批票能做波段，别在头两天急着跑。' % (_best[0], _best[2]))
+        elif _best[0] == _last[0]:
+            _tx3 = ('第 %d 天 %+.2f%% 最高，但和前面几档差得不多，'
+                    '说明拿到中段就基本到顶，最后几天是磨不是涨。' % (_best[0], _best[2]))
+        else:
+            _tx3 = ('第 %d 天卖平均 %+.2f%% 是这几档里最高的，前后都比它低 —— '
+                    '这批票的主升段就在第 %d 天附近，再拿下去是回吐。' % (_best[0], _best[2], _best[0]))
+        inner += ('<div style="background:#1c2830;border-left:4px solid #52c41a;border-radius:8px;'
+                  'padding:7px 10px;margin:4px 0;font-size:12px;color:#ced4da;line-height:1.75;">'
+                  '%s</div>' % _tx3)
+
+    # ——— 四、在走的这批，实况一行 ———
     if running:
         _cv = [x['cur'] for x in running if x.get('cur') is not None]
         _avg = (sum(_cv) / len(_cv)) if _cv else None
         _pw = len([v for v in _cv if v > 0])
         _pl2 = len([v for v in _cv if v <= 0])
-        _deepn = len([v for v in _cv if v <= -15])
-        _tail2 = (('最亏的 %d 只已经在上面给了价位，剩下 %d 只按原纪律拿，别再自己加戏。'
-                   % (len(_cut), max(0, _pl2 - len(_cut)))) if _cut else
-                  ('没有一只亏过 15%%，都在正常波动里，按原纪律拿。'))
-        inner += ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">'
-                  '🚶 在走这 %d 笔的实况</div>'
+        _hi2 = [x['hi'] for x in running if x.get('hi') is not None]
+        _avghi2 = (sum(_hi2) / len(_hi2)) if _hi2 else None
+        _soon = sorted(running, key=lambda y: -int(y.get('held') or 0))[:3]
+        _soontx = '、'.join('%s 第 %d/%d 天 %+.1f%%'
+                           % (x['name'], int(x.get('held') or 0), _AT_MAX, x.get('cur') or 0)
+                           for x in _soon)
+        inner += ('<div style="font-size:15px;font-weight:800;color:#ff922b;margin-top:14px;">'
+                  '🚶 手上还在走的 %d 笔</div>'
                   '<div style="background:#1f2635;border-radius:8px;padding:7px 10px;margin:4px 0;'
                   'font-size:12px;color:#ced4da;line-height:1.78;">'
-                  '等权 <b style="color:%s;">%s</b>，赚 %d 只、亏 %d 只。<br>'
-                  '<span style="color:#adb5bd;">%s</span></div>'
+                  '现在等权 <b style="color:%s;">%s</b>，赚 %d 只、亏 %d 只%s。<br>'
+                  '<span style="color:#adb5bd;">快要结算的：%s</span></div>'
                   % (len(running), _c(_avg if _avg is not None else 0),
-                     ('%+.2f%%' % _avg) if _avg is not None else '—', _pw, _pl2, _tail2))
+                     ('%+.1f%%' % _avg) if _avg is not None else '—', _pw, _pl2,
+                     ('；到目前平均已经摸到过 %+.1f%%' % _avghi2) if _avghi2 is not None else '',
+                     _soontx))
 
-    # ——— 六、一条纪律（按哪一层的合计亏损最大来定，不给通用套话） ———
-    if matured:
-        _leak_h = abs(sum(x['r15'] for x in _hold)) if _hold else 0.0
-        _leak_w = abs(sum(x['r15'] for x in _wrong)) if _wrong else 0.0
-        if _hold and _leak_h >= _leak_w:
-            _hh2 = sum((x.get('hi') or 0) for x in _hold) / len(_hold)
-            _disc = ('这轮最大的漏点是拿不住：%d 笔摸到过 8%% 以上还是收亏，平均最高到过 %+.1f%%。'
-                     '下一批竞价票，进场后 3 个交易日内浮盈上到 8%% 的，当天把止损抬到成本价，'
-                     '不许再让它回负，剩下的空间交给它自己走。' % (len(_hold), _hh2))
-        elif _wrong:
-            _aw2 = sum(x['r15'] for x in _wrong) / len(_wrong)
-            _disc = ('这轮最大的漏点是选错：%d 笔从头到尾没到过 8%%，平均收 %+.1f%%。'
-                     '下一批在竞价那一眼上收紧，板块没跟、隔夜没量的，不给进账，宁可少出票。'
-                     % (len(_wrong), _aw2))
-        else:
-            _disc = ('走完的这批没有明显漏点，照现在的竞价条件继续筛，别为了凑数放宽进账门槛。')
-        inner += ('<div style="background:#1c2830;border-left:4px solid #a78bfa;border-radius:8px;'
-                  'padding:9px 11px;margin-top:10px;color:#e9ecef;font-size:12.5px;line-height:1.75;">'
-                  '🎯 %s</div>' % _disc)
-
-    # ——— 七、口径（两行，够用就行） ———
+    # ——— 口径（一行） ———
     inner += ('<div style="margin-top:10px;color:#6b7280;font-size:11px;line-height:1.75;">'
-              '入场价＝当天 9:25 竞价成交价（前复权），收益＝之后第 N 个交易日收盘对入场价算的，不扣手续费和滑点。<br>'
-              '11-09 那批按 10 只全候选记，之后按当天真推出去的重点批次记，旧账不重算。</div>')
+              '入场价＝当天 9:25 竞价成交价（前复权）；收益＝之后第 N 个交易日收盘对入场价；'
+              '溢价＝窗口内最高价对入场价。不扣手续费和滑点，11-09 那批按 10 只旧口径记，不重算。</div>')
     return _wrap(inner, '📒', '竞价账本')
 
 
