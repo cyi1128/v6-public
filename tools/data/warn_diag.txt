@@ -4679,3 +4679,4 @@
 01:27:00 [ask_deepseek] ModelScope 两次尝试均失败，purpose=auction
 01:36:14 [llm] OK purpose=open_check len=144
 01:46:35 [llm] OK purpose=link_confirm len=90
+02:02:34 [news2h] 完整版异常 NameError: name '_N2H_SEEN' is not defined
