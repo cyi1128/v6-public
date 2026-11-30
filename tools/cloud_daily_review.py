@@ -22977,8 +22977,12 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, sh
     h.append('<div style="font-size:14.5px;font-weight:800;color:#e9ecef;">%s <span style="color:%s;font-weight:400;">%s</span>'
              '　<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;padding:1px 6px;">%s</span></div>'
              % (name, GREY, code, bcol, bcol, band))
-    h.append('<div style="font-size:12px;color:%s;margin-top:2px;">竞价高开 %.2f%% → 现在 <b style="color:%s">%+.2f%%</b>　%s</div>'
-             % (GREY, bid_pct, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
+    if bid_pct is None:
+        h.append('<div style="font-size:12px;color:%s;margin-top:2px;">现在 <b style="color:%s">%+.2f%%</b>　%s</div>'
+                 % (GREY, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
+    else:
+        h.append('<div style="font-size:12px;color:%s;margin-top:2px;">竞价高开 %.2f%% → 现在 <b style="color:%s">%+.2f%%</b>　%s</div>'
+                 % (GREY, bid_pct, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
     if ver:
         h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">① 明面锚：%s</div>' % ver.get('main', ind))
         h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸（非主营）：%s</div>' % ver.get('dark', ''))
@@ -26092,10 +26096,10 @@ def build_break():
             nowpct = float(q.get('pct') or 0) if q.get('prev') else 0.0
             price = q.get('price') or '--'
             head = ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin-top:8px;">📰 突发·%s｜%s</div>'
-                    % ('利好' if ev['sent'] > 0 else '利空', (nw.get('title') or '')[:46]))
+                    % ('利好' if ev['sent'] > 0 else ('利空' if ev['sent'] < 0 else '中性'), (nw.get('title') or '')[:46]))
             pl = ('<div style="font-size:12.5px;color:#dfe4ee;margin-top:2px;">标的现价 <b>%s</b>｜涨跌幅 <b style="color:%s">%+.2f%%</b>（实时）</div>'
                   % (price, (RED if nowpct >= 0 else GREEN), nowpct))
-            blocks.append(head + pl + _open_logic_block(code, nm, 0.0, nowpct,
+            blocks.append(head + pl + _open_logic_block(code, nm, None, nowpct,
                           extra_dark=text[:60], mine=(mine if mine and str(mine.get('code')) == code else None),
                           show_levels=False))
     if not blocks:
