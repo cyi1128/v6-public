@@ -4694,3 +4694,5 @@
 03:44:20 [llm] OK purpose=event_dark len=567
 04:00:53 [news2h] 完整版异常 NameError: name '_N2H_SEEN' is not defined
 05:33:34 [llm] OK purpose=watch_news len=306
+05:37:37 [llm] OK purpose=follow len=678
+05:38:51 [llm] OK purpose=follow len=715
