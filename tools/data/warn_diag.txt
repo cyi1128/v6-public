@@ -4648,3 +4648,32 @@
 01:12:08 [build_warn] LLM key: MODELSCOPE=True DEEPSEEK=True
 01:13:17 [llm] OK purpose=warn_news_ds len=3689
 01:13:17 [build_warn] LLM 返回长度=3689
+01:26:09 [llm] 未返回 purpose=hold_deep model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:26:09 [llm] 未返回 purpose=hold_deep model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:26:09 [llm] 未返回 purpose=hold_deep model=Qwen/Qwen3.8-27B tag=timeout
+01:26:11 [llm] 未返回 purpose=hold_deep model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:26:11 [llm] 未返回 purpose=confirm_ds model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:26:11 [llm] 未返回 purpose=confirm_ds model=Qwen/Qwen3.8-27B tag=timeout
+01:26:11 [llm] 未返回 purpose=confirm_ds model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:26:13 [llm] 未返回 purpose=confirm_ds model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:26:20 [llm] 未返回 purpose=auction model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:26:20 [llm] 未返回 purpose=auction model=Qwen/Qwen3.8-27B tag=timeout
+01:26:20 [llm] 未返回 purpose=auction model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:26:21 [llm] 未返回 purpose=auction model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:26:45 [llm] OK purpose=hold_deep len=416
+01:26:52 [llm] 未返回 purpose=confirm_ds model=Qwen/Qwen3.8-Flash-Next tag=timeout
+01:26:52 [llm] 两波并发均无返回 purpose=confirm_ds
+01:26:52 [ask_deepseek] 首轮无返回即止损 purpose=confirm_ds
+01:26:52 [ask_deepseek] ModelScope 两次尝试均失败，purpose=confirm_ds
+01:26:56 [llm] 未返回 purpose=auction_dark_fix model=Qwen/Qwen3.8-27B tag=timeout
+01:26:56 [llm] 未返回 purpose=auction_dark_fix model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:26:56 [llm] 未返回 purpose=auction_dark_fix model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:26:58 [llm] 未返回 purpose=auction_dark_fix model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:26:58 [llm] 未返回 purpose=auction_dark_fix model=Qwen/Qwen3.8-Flash-Next tag=http_429
+01:26:58 [llm] 两波并发均无返回 purpose=auction_dark_fix
+01:26:58 [ask_deepseek] 首轮无返回即止损 purpose=auction_dark_fix
+01:26:58 [ask_deepseek] ModelScope 两次尝试均失败，purpose=auction_dark_fix
+01:27:00 [llm] 未返回 purpose=auction model=Qwen/Qwen3.8-Flash-Next tag=timeout
+01:27:00 [llm] 两波并发均无返回 purpose=auction
+01:27:00 [ask_deepseek] 首轮无返回即止损 purpose=auction
+01:27:00 [ask_deepseek] ModelScope 两次尝试均失败，purpose=auction
