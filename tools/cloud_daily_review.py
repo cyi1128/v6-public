@@ -13295,6 +13295,28 @@ def build_auction_track():
             inner += ('<div style="font-size:10px;color:%s;padding:4px 0 0;">'
                       '只算走满 15 个交易日的 %d 笔，没走完的不进这张账；凑到 30 笔才谈得上结论。'
                       '</div>' % (DIM, len(matured)))
+        _rank = sorted(matured, key=lambda x: -(x.get('r15') or -999))
+        inner += _sec('逐笔', '满 15 日 %d 笔 · 按收益排' % len(_rank))
+        inner += ('<div style="display:flex;font-size:9.5px;color:%s;letter-spacing:1px;'
+                  'padding-bottom:3px;">'
+                  '<span style="flex:1;">个股</span>'
+                  '<span style="width:78px;text-align:right;">T+15</span>'
+                  '<span style="width:68px;text-align:right;">窗口摸高</span></div>' % DIM)
+        for _x in _rank:
+            _rv = _x.get('r15')
+            _hv = _x.get('hi')
+            inner += ('<div style="display:flex;align-items:baseline;font-size:11.5px;'
+                      'padding:3.5px 0;border-bottom:1px solid #1b222d;">'
+                      '<span style="flex:1;color:%s;font-weight:600;">%s'
+                      '<span style="color:%s;font-weight:400;font-size:9.5px;"> %s</span></span>'
+                      '<span style="width:78px;text-align:right;font-weight:700;font-size:12px;'
+                      'color:%s;font-feature-settings:\'tnum\';">%s</span>'
+                      '<span style="width:68px;text-align:right;color:%s;font-size:10.5px;'
+                      'font-feature-settings:\'tnum\';">%s</span></div>'
+                      % (TXT, _x['name'], DIM, _x['code'],
+                         _cc(_rv) if _rv is not None else DIM,
+                         ('%+.1f%%' % _rv) if _rv is not None else '—',
+                         SUB, ('%+.1f%%' % _hv) if _hv is not None else '—'))
     else:
         _cv0 = [x['cur'] for x in running if x.get('cur') is not None]
         _avg0 = (sum(_cv0) / len(_cv0)) if _cv0 else None
