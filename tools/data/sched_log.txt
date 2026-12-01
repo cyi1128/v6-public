@@ -2022,3 +2022,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-01 09:52:12 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-01 09:58:26     break| [LLM] ModelScope 两次尝试均失败，不输出规则结论（调用方只出数据事实）
 12-01 09:58:26     break| SLOT break PUSH True 执行成功
+12-01 09:58:28 持久化(break)：已推送
+12-01 09:58:28 <<< 完成槽位 break，用时 375.8s
+12-01 10:00:13 >>> 执行槽位 hourly @ 10:00:13
+12-01 10:00:13 >>> 计划槽时刻 1000（去重键按此生成，防补跑重复推）
+12-01 10:00:13 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-01 10:01:07     hourly| SLOT hourly PUSH True 执行成功
