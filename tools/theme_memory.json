@@ -1,4 +1,101 @@
 {
+ "2026-12-01": {
+  "化学制品": {
+   "leaders": [
+    "蔚蓝生物",
+    "宁科生物",
+    "莱茵生物"
+   ],
+   "reason": "4只涨停·龙头蔚蓝生物",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92502,
+   "divergence": false
+  },
+  "汽车零部": {
+   "leaders": [
+    "北特科技",
+    "华懋科技",
+    "建设工业"
+   ],
+   "reason": "4只涨停·龙头北特科技",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 93123,
+   "divergence": false
+  },
+  "小金属": {
+   "leaders": [
+    "中国稀土",
+    "中稀有色",
+    "盛和资源"
+   ],
+   "reason": "4只涨停·龙头中国稀土",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 135433,
+   "divergence": false
+  },
+  "化学制药": {
+   "leaders": [
+    "通化金马",
+    "哈三联",
+    "冀衡医药"
+   ],
+   "reason": "3只涨停·龙头通化金马",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "光迅科技",
+    "神宇股份",
+    "司南导航"
+   ],
+   "reason": "3只涨停·龙头光迅科技",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 93639,
+   "divergence": false
+  },
+  "通用设备": {
+   "leaders": [
+    "金沃股份",
+    "宇晶股份",
+    "九菱科技"
+   ],
+   "reason": "3只涨停·龙头金沃股份",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 100806,
+   "divergence": false
+  },
+  "金属新材": {
+   "leaders": [
+    "中科磁业",
+    "天和磁材",
+    "宁波韵升"
+   ],
+   "reason": "3只涨停·龙头中科磁业",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 140718,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "拓维信息",
+    "吉大正元"
+   ],
+   "reason": "2只涨停·龙头拓维信息",
+   "strength": 10,
+   "max_lbc": 4,
+   "fbt": 92500,
+   "divergence": false
+  }
+ },
  "2026-11-30": {
   "通用设备": {
    "leaders": [
@@ -751,99 +848,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 131912,
-   "divergence": false
-  }
- },
- "2026-11-17": {
-  "IT服务Ⅱ": {
-   "leaders": [
-    "北投科技",
-    "华胜天成",
-    "真视通"
-   ],
-   "reason": "3只涨停·龙头北投科技",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93357,
-   "divergence": false
-  },
-  "环保设备": {
-   "leaders": [
-    "国林科技",
-    "盛剑科技",
-    "清研环境"
-   ],
-   "reason": "3只涨停·龙头国林科技",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93457,
-   "divergence": false
-  },
-  "电子化学": {
-   "leaders": [
-    "西陇科学",
-    "江化微",
-    "格林达"
-   ],
-   "reason": "3只涨停·龙头西陇科学",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93506,
-   "divergence": false
-  },
-  "电网设备": {
-   "leaders": [
-    "顺钠股份",
-    "摩恩电气"
-   ],
-   "reason": "2只涨停·龙头顺钠股份",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 93009,
-   "divergence": false
-  },
-  "化学原料": {
-   "leaders": [
-    "双环科技",
-    "佳先股份"
-   ],
-   "reason": "2只涨停·龙头双环科技",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93021,
-   "divergence": false
-  },
-  "通用设备": {
-   "leaders": [
-    "泰嘉股份",
-    "哈空调"
-   ],
-   "reason": "2只涨停·龙头泰嘉股份",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93115,
-   "divergence": false
-  },
-  "光学光电": {
-   "leaders": [
-    "芯瑞达",
-    "永新光学"
-   ],
-   "reason": "2只涨停·龙头芯瑞达",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93542,
-   "divergence": false
-  },
-  "计算机设": {
-   "leaders": [
-    "中新赛克",
-    "卡莱特"
-   ],
-   "reason": "2只涨停·龙头中新赛克",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93630,
    "divergence": false
   }
  }
