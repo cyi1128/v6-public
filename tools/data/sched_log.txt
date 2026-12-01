@@ -2301,3 +2301,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-01 15:00:13 >>> 预算：LLM 2400s / 单模型 300s / 子进程上限 3000s
 12-01 15:19:47     eod| [LLM_OUT:eod_review_ds] {   "tops": [     {       "sec": "化学制品",       "logic": "产品价格持续上涨叠加产能扩张周期滞后矛盾突出",       "leader": "板块内首封个股",       "leader_dark": "细分领域市占率第一且订单排产已
 12-01 15:19:47     eod| SLOT eod PUSH True 执行成功
+12-01 15:19:48 持久化(eod)：已推送
+12-01 15:19:48 <<< 完成槽位 eod，用时 1174.7s
+12-01 15:19:48 >>> 执行槽位 news @ 15:19:48
+12-01 15:19:48 >>> 计划槽时刻 1510（去重键按此生成，防补跑重复推）
+12-01 15:19:48 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-01 15:24:53     news| SLOT news PUSH True 执行成功
