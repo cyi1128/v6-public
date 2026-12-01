@@ -1037,7 +1037,7 @@
   "name": "绿盟科技",
   "close": 11.03,
   "pct": 17.47,
-  "next_open_pct": null
+  "next_open_pct": 8.340888485947406
  },
  {
   "date": "2026-11-30",
@@ -1045,7 +1045,7 @@
   "name": "瑞凌股份",
   "close": 13.81,
   "pct": 19.36,
-  "next_open_pct": null
+  "next_open_pct": -2.2447501810282433
  },
  {
   "date": "2026-11-30",
@@ -1053,7 +1053,7 @@
   "name": "福赛科技",
   "close": 188.99,
   "pct": 16.19,
-  "next_open_pct": null
+  "next_open_pct": -3.5610349753955384
  },
  {
   "date": "2026-11-30",
@@ -1061,7 +1061,7 @@
   "name": "波长光电",
   "close": 89.8,
   "pct": 18.5,
-  "next_open_pct": null
+  "next_open_pct": -4.142538975501109
  },
  {
   "date": "2026-11-30",
@@ -1069,7 +1069,7 @@
   "name": "申菱环境",
   "close": 69.72,
   "pct": 18.17,
-  "next_open_pct": null
+  "next_open_pct": -3.930005737234643
  },
  {
   "date": "2026-11-30",
@@ -1077,6 +1077,6 @@
   "name": "思泉新材",
   "close": 78.27,
   "pct": 17.68,
-  "next_open_pct": null
+  "next_open_pct": -0.8687875303436732
  }
 ]
