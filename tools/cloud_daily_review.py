@@ -23626,6 +23626,344 @@ def _open_dark_live(code, name):
     return None
 
 
+# ============ 竞价逐只「公司逻辑深挖」原文挖掘层（不依赖模型，永远给公司逻辑） ============
+# 2026-12-01 用户红线：「我要的是公司逻辑深挖不是一些数据内容」。
+# 原链路只有三条路能给公司逻辑：核实库 _OPEN_VERIFIED、模型 _auction_mine6、快讯 _open_dark_live。
+# 三条同时空 → 卡面塌成量价数字。本层直接读公司自己的公告正文（东财 np-cnotice 全文接口），
+# 从正文里认出交易对手方、新赛道、进展阶段，挖出「明面锚→非主营延伸→同源→证据→风险锚→读法」。
+# 只标题匹配是不够的：宏川智慧标题只写「取得S级经销商资格」，正文里才写明对手方是燧原（国产AI芯片）。
+_DIG_CACHE = {}
+_DIG_LOADED = False
+_DIG_BODY_N = 5          # 每只最多读几篇正文，控竞价槽预算
+_DIG_LOOKBACK = 120      # 回看天数
+
+# 非主营延伸赛道词典：在公告正文里命中即认定指向哪条新赛道
+_DIG_TRACKS = (
+    ('国产AI算力芯片', ('燧原', '寒武纪', '壁仞', '摩尔线程', '沐曦', '天数智芯', '昇腾', '海光',
+                        'GPU', 'AI芯片', '智能算力', '加速卡')),
+    ('算力/智算中心', ('算力', '智算', '液冷', '服务器', '光模块', 'CPO', '数据中心', 'IDC')),
+    ('人形机器人/零部件', ('人形机器人', '机器人', '灵巧手', '丝杠', '减速器', '谐波', '执行器', '仿生')),
+    ('半导体/芯片制造', ('半导体', '晶圆', '封测', '光刻', '碳化硅', '第三代半导体', 'EDA', '集成电路')),
+    ('低空经济/无人机', ('低空', '无人机', 'eVTOL', '飞行汽车', '通用航空')),
+    ('商业航天/卫星', ('卫星', '火箭', '商业航天', '遥感', '空天')),
+    ('固态电池/新型储能', ('固态电池', '硫化物', '钠离子', '储能', '复合集流体', '干法电极')),
+    ('可控核聚变/核电', ('核聚变', '聚变', '核电', '超导磁体')),
+    ('创新药/CXO', ('创新药', '临床试验', '适应症', 'CDMO', '细胞治疗', 'ADC', '生物制品')),
+    ('军工/大飞机', ('军工', '军品', '导弹', '航空发动机', '大飞机', 'C919')),
+    ('数据要素/数据交易', ('数据要素', '数据交易', '数据资产', '数据确权')),
+    ('华为/鸿蒙产业链', ('华为', '鸿蒙', '鲲鹏', '欧拉')),
+    ('海外产能/出海', ('越南', '泰国', '墨西哥', '匈牙利', '海外基地', '境外子公司')),
+)
+
+# 标题层面先排掉的例行披露：这些正文里挖不出产业延伸，读它们纯属浪费预算
+_DIG_SKIP = ('股东大会', '股东会', '董事会决议', '监事会', '内部控制', '信息披露事务', '会计政策',
+             '现金管理', '理财', '质押', '减持', '增持', '回购', '股权激励', '限制性股票', '员工持股',
+             '章程', '独立董事', '审计机构', '问询函', '停牌', '异常波动', '风险提示', '律师',
+             '法律意见', '核查意见', '薪酬与考核', '季度报告', '年度报告', '半年报', '分红', '派息',
+             '转股', '募集资金', '专项账户', '工商变更', '离任', '聘任', '减值', '担保', '授信',
+             '续聘', '组织架构', '说明会的通知', '网上说明会', '管理制度', '议事规则')
+# 优先读哪些：投资者关系记录 > 合同/中标 > 资本动作 > 其它
+_DIG_PRI_IRM = ('投资者关系', '调研', '接待')
+_DIG_PRI_BIZ = ('合同', '中标', '供货', '订单', '合作', '认证', '资格', '量产', '投产', '新产品',
+                '专利', '技术', '项目', '设立', '参股', '收购', '增资', '合资', '产业基金',
+                '投资基金', '共同投资', '出售', '转让', '重组', '战略')
+
+
+def _dig_path():
+    return os.path.join(_AU_KL_PATH, 'dig_%s.json' % _bj_now().strftime('%Y%m%d'))
+
+
+def _dig_load():
+    global _DIG_LOADED
+    if _DIG_LOADED:
+        return
+    _DIG_LOADED = True
+    try:
+        p = _dig_path()
+        if os.path.exists(p):
+            _DIG_CACHE.update(json.load(io.open(p, encoding='utf-8')) or {})
+    except Exception:
+        pass
+
+
+def _dig_save():
+    try:
+        os.makedirs(_AU_KL_PATH, exist_ok=True)
+        io.open(_dig_path(), 'w', encoding='utf-8').write(
+            json.dumps(_DIG_CACHE, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _dig_ann_list(c6):
+    """公司近 _DIG_LOOKBACK 天全部公告（东财列表接口，不做利好利空过滤，保留 art_code）。"""
+    u = ('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=60'
+         '&page_index=1&ann_type=A&client_source=web&f_node=0&s_node=0&stock_list=' + str(c6))
+    try:
+        rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+        d = json.loads(urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'ignore'))
+        lst = ((d.get('data') or {}).get('list')) or []
+    except Exception:
+        return []
+    lim = (_bj_now() - timedelta(days=_DIG_LOOKBACK)).strftime('%Y-%m-%d')
+    out = []
+    for x in lst:
+        dt = str(x.get('notice_date') or '')[:10]
+        ti = re.sub(r'<[^>]+>', '', str(x.get('title') or '')).strip()
+        ti = re.sub(r'^[^:：]{2,8}[:：]', '', ti)
+        ac = str(x.get('art_code') or '')
+        if not ti or not ac or dt < lim:
+            continue
+        out.append({'t': ti, 'd': dt, 'ac': ac})
+    return out
+
+
+def _dig_body(ac):
+    """公告正文全文（东财 np-cnotice）。返回纯文本，失败返回 ''。"""
+    u = ('https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code=%s'
+         '&client_source=web&page_index=1' % ac)
+    try:
+        rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+        d = json.loads(urllib.request.urlopen(rq, timeout=10).read().decode('utf-8', 'ignore'))
+        txt = str(((d.get('data') or {}).get('notice_content')) or '')
+    except Exception:
+        return ''
+    txt = re.sub(r'<[^>]+>', ' ', txt)
+    return re.sub(r'\s+', ' ', txt).strip()
+
+
+def _dig_hit(body, main_txt):
+    """在正文里找非主营赛道命中，返回 (赛道, 命中词, 证据原句)。
+    命中词若已出现在明面主营里则跳过——那是本行，不是暗线（用户红线）。"""
+    best = None
+    for nm, kws in _DIG_TRACKS:
+        for k in kws:
+            if k not in body:
+                continue
+            if main_txt and k in main_txt:
+                continue
+            i = body.find(k)
+            # 调研记录里投资人的提问不算证据，公司「答复：」后面的才是
+            _ans = body.rfind('答复：', 0, i)
+            if _ans >= 0 and i - _ans < 900:
+                i = body.find(k, _ans)
+                if i < 0:
+                    i = _ans
+            _l = max(body.rfind('。', 0, i), body.rfind('；', 0, i), body.rfind('答复：', 0, i))
+            _st = _l + 1 if _l >= 0 else max(0, i - 60)
+            _r = body.find('。', i)
+            _en = _r + 1 if _r > 0 else min(len(body), i + 140)
+            seg = body[_st:_en].strip()
+            if len(seg) > 200:
+                seg = seg[:200].rstrip('，、；') + '…'
+            if len(seg) < 25:
+                seg = body[max(0, i - 60):i + 120].strip()
+            _sc = len(k) * 2 + (6 if nm.startswith('国产AI') else 0)
+            if best is None or _sc > best[0]:
+                best = (_sc, nm, k, seg)
+    return (best[1], best[2], best[3]) if best else ('', '', '')
+
+
+def _dig_stage(body):
+    """按正文原话判进展阶段：已落地 / 只是框架意向 / 资本动作 / 剥离收缩。"""
+    hard = any(k in body for k in ('中标', '已批量', '量产', '已供货', '正式合同', '取得', '通过认证',
+                                   '投产', '下线', '交付', '注册证', '批准'))
+    soft = any(k in body for k in ('意向', '框架协议', '战略合作', '备忘录', '尚未签署', '拟',
+                                   '存在不确定性', '未约定固定交易总金额', '不构成'))
+    cap = any(k in body for k in ('受让', '参股', '股权投资基金', '共同投资', '增资', '合资', '收购'))
+    out = any(k in body for k in ('出售', '转让', '剥离', '处置'))
+    return hard, soft, cap, out
+
+
+def _dig_partner(body):
+    """从公告正文认出交易对手方全名 + 它是干什么的。
+    小白看到「向燧原采购」根本不知道燧原是谁，暗线必须把对手方身份说清。"""
+    full, biz = '', ''
+    m = re.search(r'与([\u4e00-\u9fa5A-Za-z（）()]{4,30}(?:公司|集团|研究院|中心))', body)
+    if m:
+        full = m.group(1)
+    if not full:
+        m = re.search(r'公司名称[：:]\s*([\u4e00-\u9fa5A-Za-z（）()]{4,30}(?:公司|集团))', body)
+        if m:
+            full = m.group(1)
+    m = re.search(r'经营范围[：:]\s*(.{0,160})', body)
+    if m:
+        biz = m.group(1)
+        r = biz.find('。')
+        if r > 15:
+            biz = biz[:r]
+        biz = re.sub(r'^(一般项目|许可项目)[：:]?', '', biz).strip()
+        _parts = [x.strip() for x in re.split(r'[、，,；;]', biz) if x.strip()]
+        biz = '、'.join(_parts[:3])[:46]
+    return full, biz
+
+
+def _dig_ord(d):
+    """日期倒序用的排序键（越新越小）。"""
+    try:
+        return -int(str(d).replace('-', '')[:8])
+    except Exception:
+        return 0
+
+
+def _dig_action(c6, name, main_txt, rd, anns):
+    """没挖到非主营新赛道时的第二条路：把公司自己正在发生的重大动作说清楚。
+    资产出售/收购/再融资/大额合同本身就是公司逻辑，不是量价数字。挖不到才返回 None。"""
+    _ACT = (('资产出售/剥离', ('出售', '转让', '剥离', '处置')),
+            ('收购/并表扩张', ('收购', '受让', '增资', '控股', '合并')),
+            ('再融资/扩产', ('可转换公司债券', '可转债', '向不特定对象发行', '定向增发', '注册批复')),
+            ('对外投资/产业基金', ('投资基金', '共同投资', '设立', '合资')),
+            ('重大合同/资格', ('合同', '中标', '资格', '订单')))
+    cand = []
+    for a in anns:
+        t = a['t']
+        if any(k in t for k in _DIG_SKIP) and not any(
+                k in t for k in ('出售', '转让', '收购', '可转债', '合同')):
+            continue
+        for lab, kws in _ACT:
+            if any(k in t for k in kws):
+                cand.append((lab, a))
+                break
+    if not cand:
+        return None
+    cand.sort(key=lambda x: _dig_ord(x[1]['d']))
+    lab, a = cand[0]
+    body = _dig_body(a['ac'])
+    seg = ''
+    if body:
+        for k in ('本次', '公司拟', '交易', '合同'):
+            i = body.find(k)
+            if i > 0:
+                seg = body[i:i + 180]
+                r = seg.find('。')
+                if r > 30:
+                    seg = seg[:r + 1]
+                break
+    hard, soft, cap, sell = _dig_stage(body or a['t'])
+    dark = '%s——%s' % (lab, a['t'])
+    if sell:
+        link = ('明面是%s，这次动的是把老资产卸出去，属于业务结构调整；'
+                '卸完之后钱投向哪里，才是下一步真正的看点' % (main_txt or '原来那摊生意'))
+        risk = ('这是收缩/腾挪动作，不是新业务落地；处置收益多为一次性，'
+                '不能当成长期利润；后续没有新的投向公告，逻辑就停在这里')
+        teach = ('读%s现在要盯的不是它%s的老本行赚多少，而是它把资产卖掉之后准备干什么；'
+                 '卖资产本身不构成新逻辑，钱的新去向才构成' % (name, main_txt or '原来那块'))
+    elif '再融资' in lab:
+        link = ('明面做%s，这次是拿资本市场的钱去扩自己这条线，属于本行加杠杆做大，'
+                '不是换赛道；要分清扩产和转型是两回事' % (main_txt or '原来那摊生意'))
+        risk = ('融资获批只是拿到钱的资格，募投项目建成、爬坡、达产都要时间；'
+                '摊薄是确定的，产能兑现是不确定的')
+        teach = ('读%s要看募投项目投到哪、什么时候投产，而不是看它拿了批文就当利好；'
+                 '本行扩产的逻辑，最终要用出货量和毛利率验证' % name)
+    else:
+        link = ('明面是%s，这次动作围绕的还是自己这条生意链，'
+                '属于本行内的资源腾挪，暂时看不到跨到别的产业上去' % (main_txt or '原来那摊生意'))
+        risk = ('公告披露的是动作本身，金额与落地节奏要看后续进展公告；'
+                '现在只能确认公司在动，不能确认动出了新增长')
+        teach = ('读%s先认清它%s这块本行，再看这次动作有没有把边界往外推；'
+                 '没推出去之前，别按新赛道给它估值' % (name, main_txt or '原来那块'))
+    return {'main': (main_txt + ('（%s主营构成）' % rd if rd else '')) or (name + '本行'),
+            'dark': dark, 'link': link, 'evid': seg or a['t'],
+            'src': '公司公告正文（东财全文）', 'date': a['d'],
+            'risk': risk, 'teach': teach, 'from': 'dig_act',
+            'note': '近%d天公告里没有非主营新赛道，这条是公司正在发生的实际动作' % _DIG_LOOKBACK}
+
+
+def _open_dig(code, name):
+    """六层公司逻辑深挖·原文兜底层。读公司自己的公告正文挖非主营延伸；
+    真挖不到就返回 None（上层如实说明），绝不退回量价数字，也绝不每只印同一句。"""
+    c6 = _pure_code(code)
+    if not c6:
+        return None
+    _dig_load()
+    if c6 in _DIG_CACHE:
+        return _DIG_CACHE[c6] or None
+    rd, items = ('', [])
+    try:
+        rd, items = _mainop_of(c6)
+    except Exception:
+        pass
+    _mn = []
+    for n, _r in items[:3]:
+        n = re.sub(r'[（(](补充|其他)[）)]', '', str(n)).strip()
+        if n and n not in ('其他', '其它', '补充'):
+            _mn.append(n)
+    main_txt = '、'.join(_mn)
+    anns = _dig_ann_list(c6)
+    pick = []
+    for a in anns:
+        t = a['t']
+        if any(k in t for k in _DIG_SKIP):
+            continue
+        pri = 2 if any(k in t for k in _DIG_PRI_IRM) else (1 if any(k in t for k in _DIG_PRI_BIZ) else 0)
+        if pri == 0:
+            continue
+        pick.append((pri, a))
+    pick.sort(key=lambda x: (_dig_ord(x[1]['d']), -x[0]))
+    pick = [a for _p, a in pick[:_DIG_BODY_N]]
+    got = None
+    for a in pick:
+        body = _dig_body(a['ac'])
+        if not body or len(body) < 120:
+            continue
+        tr, kw, seg = _dig_hit(body, main_txt)
+        if not tr:
+            continue
+        hard, soft, cap, sell = _dig_stage(body)
+        got = (a, tr, kw, seg, hard, soft, cap, sell, body)
+        break
+    if not got:
+        _alt = _dig_action(c6, name, main_txt, rd, anns)
+        _DIG_CACHE[c6] = _alt
+        _dig_save()
+        return _alt
+    a, tr, kw, seg, hard, soft, cap, sell, _bd = got
+    if cap:
+        link = ('明面还是%s，新赛道不是自己从头干，是靠股权/基金把这条线挂进来——资本整合式延伸，'
+                '兑现要看被投企业自己的经营，不是看母公司报表' % (main_txt or '原来那摊生意'))
+    elif main_txt:
+        link = ('明面做%s，这次把手伸到%s，靠的是原有客户资源、渠道或产线能复用，'
+                '属于产业延伸；能不能真延伸过去，看正文写的是资格/送样/认证还是已批量' % (main_txt, tr))
+    else:
+        link = ('主营构成这次没取到，只能按公告正文认这条线：%s；缺主营数据做对照，'
+                '先按「新业务」而不是「同源延伸」看待' % tr)
+    if hard and not soft:
+        risk = ('正文用的是落地口径（取得资格/中标/已供货这类），进展是真的；'
+                '但公司没单列这块收入，能不能变利润要等财报分部数据，现在仍是预期不是业绩')
+    elif soft:
+        risk = ('正文自己写了不确定性——订单金额没定、要另签采购订单、或只是框架意向，'
+                '钱还没落地；证伪点很明确：后续没有正式订单/合同公告，这条逻辑就作废')
+    elif cap:
+        risk = ('资本动作型延伸，参股比例、是否并表、标的有没有实际收入，正文没写清就不能当业绩算；'
+                '一次性投资收益不等于新业务跑通')
+    elif sell:
+        risk = ('这是资产处置/收缩动作，先把老包袱卸掉，新方向还没接上；'
+                '要盯后续有没有新的投向公告，否则只是收缩不是转型')
+    else:
+        risk = ('正文披露的是业务动向不是订单金额，处在讲阶段；'
+                '要等公司给出批量供货或收入单列，才谈得上兑现')
+    teach = ('读%s别只盯它%s的老本行，真正在动的是%s这条新线；'
+             '看公告只盯一件事——有没有从「拟/意向/框架」变成「中标/供货/取得」，'
+             '变了才是逻辑兑现，没变就只是情绪' % (name, main_txt or '原来那块', tr))
+    _pf, _pb = _dig_partner(_bd or '')
+    _who = ''
+    if _pf:
+        _who = '对手方是%s' % _pf + ('，主营%s' % _pb if _pb else '')
+    out = {'main': (main_txt + ('（%s主营构成）' % rd if rd else '')) or (name + '本行'),
+           'dark': ('%s——%s' % (tr, a['t'])) + ('；' + _who if _who else ''),
+           'link': link,
+           'evid': seg or a['t'],
+           'src': ('公司投资者关系活动记录' if any(k in a['t'] for k in _DIG_PRI_IRM)
+                   else '公司公告正文（东财全文）'),
+           'date': a['d'],
+           'risk': risk,
+           'teach': teach,
+           'from': 'dig'}
+    _DIG_CACHE[c6] = out
+    _dig_save()
+    return out
+
+
 def _open_real(code, name, row=None):
     """竞价票「自己的真实数据」——用来替掉每只都一样的规则模板句。
     全部取自当日快照 + 已缓存日K，算不出的字段返回 None，绝不编。
@@ -23807,6 +24145,13 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, sh
     ind = _open_ind(code)
     ver = _OPEN_VERIFIED.get(str(code)) or mine
     live = None if ver else _open_dark_live(code, name)
+    # 用户红线：卡面要的是公司逻辑，不是量价数字。核实库/模型/快讯三条都空时，
+    # 走公司自己的公告与调研原文挖六层，仍然给公司逻辑；数字只在最后压成一行。
+    if not ver and not live and not extra_dark:
+        try:
+            ver = _open_dig(code, name)
+        except Exception:
+            ver = None
     _rf = _open_real(code, name, row)
     band, bcol, bwhy = _open_real_tag(_rf, now_pct)
     h = ['<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:9px 11px;margin:7px 0;">']
@@ -23824,12 +24169,34 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, sh
                      % (GREY, bid_pct, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
     if ver:
         h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">① 明面锚：%s</div>' % ver.get('main', ind))
-        h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸（非主营）：%s</div>' % ver.get('dark', ''))
+        _d2lab = ('② 公司当前动作（本行内，没挖到非主营新赛道）'
+                  if ver.get('from') == 'dig_act' else '② 暗线延伸（非主营）')
+        _d2col = '#9aa4b2' if ver.get('from') == 'dig_act' else '#e9d18a'
+        h.append('<div style="font-size:12.5px;color:%s;line-height:1.75;margin-top:3px;">%s：%s</div>'
+                 % (_d2col, _d2lab, ver.get('dark', '')))
         h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">③ 同源逻辑：%s</div>' % ver.get('link', ''))
+        _ev = str(ver.get('evid', '') or '')
+        # 证据原文太长会把卡撑爆，截到第一个完整句末为止，最多 130 字
+        if len(_ev) > 130:
+            _cut = _ev.find('。', 40)
+            _ev = (_ev[:_cut + 1] if 40 < _cut <= 150 else _ev[:130].rstrip('，、；') + '…')
         h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">④ 证据：%s（%s·%s）</div>'
-                 % (ver.get('evid', ''), ver.get('src', ''), ver.get('date', '')))
+                 % (_ev, ver.get('src', ''), ver.get('date', '')))
         h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⑤ 风险锚：%s</div>' % ver.get('risk', ''))
         h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">⑥ 读法：%s</div>' % str(ver.get('teach','')).replace('读法：','',1))
+        if ver.get('note'):
+            h.append('<div style="font-size:11.5px;color:#8a93a3;line-height:1.6;margin-top:3px;">※ %s</div>' % ver['note'])
+        # 量价只作脚注压成一行：用户要的是公司逻辑，不是数据罗列
+        _ft = []
+        if _rf.get('vq') is not None:
+            _ft.append('%s量是昨天的 %.1f%%' % ('竞价' if _rf.get('is_bid') else '当日', _rf['vq']))
+        if _rf.get('pos60') is not None:
+            _ft.append('价在 60 日区间 %.0f%% 位置' % _rf['pos60'])
+        if _rf.get('turn'):
+            _ft.append('换手 %.2f%%' % _rf['turn'])
+        if _ft:
+            h.append('<div style="font-size:11.5px;color:#6b7280;line-height:1.6;margin-top:4px;'
+                     'border-top:1px solid #243044;padding-top:4px;">量价脚注：%s</div>' % '｜'.join(_ft))
     elif live:
         h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸（快讯原文）：%s</div>' % live.get('causal', ''))
     elif extra_dark:
