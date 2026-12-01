@@ -8292,6 +8292,13 @@ def build_auction(title='竞价观察'):
             _op_col = _c(_op) if _op is not None else GREY
             # 集合竞价阶段腾讯快照的 lb 字段恒为 0，不是真的取不到量。
             # 用「竞价量/昨日全天量」折算成同一时点可比的强度，口径写在卡面上，不印「未取得」。
+            try:
+                _nw = _bj_now()
+                _mw = _nw.hour * 60 + _nw.minute
+                _isbid = (9 * 60 + 15) <= _mw <= (9 * 60 + 30)
+            except Exception:
+                _isbid = False
+            _vw = '竞价' if _isbid else '当日'
             if _d['lb']:
                 _lb_t = '%.2f' % _d['lb']
             elif _d.get('vq'):
@@ -8308,8 +8315,9 @@ def build_auction(title='竞价观察'):
                         + ';border-radius:8px;padding:9px 11px;margin:6px 0;">'
                         '<b style="color:#fff;">🐉 ' + _d['name'] + '</b>'
                         + '<span style="color:' + _op_col + ';font-weight:800;float:right;">开' + _op_txt + '</span>'
-                        + '<div style="color:' + GREY + ';font-size:12px;">现价 %.2f　竞价量比 %s　竞价量 %s%s</div>'
-                        % (float(_d.get('price') or 0), _lb_t, _vq_t, _pt)
+                        + (('<div style="color:' + GREY + ';font-size:12px;">现价 %.2f　'
+                            + _vw + '量比 %s　' + _vw + '量 %s%s</div>')
+                           % (float(_d.get('price') or 0), _lb_t, _vq_t, _pt))
                         + ('<div style="color:#a78bfa;font-size:12.5px;margin-top:3px;line-height:1.62;">🔍 暗线：'
                            + _dn + '</div>' if _dn else '')
                         + ('<div style="color:#e9ecef;font-size:12.5px;margin-top:2px;line-height:1.6;">👉 '
@@ -23596,8 +23604,15 @@ _OPEN_VERIFIED.update({
 
 
 def _open_levels(code):
-    sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
-    k = _klines_em(sym, 12)
+    """10日价位。取数失败必须返回 None，不能把异常抛出去——
+    2026-12-01 实测：_klines_em 偶发 RemoteDisconnected 会一路冒泡到
+    _dawn_exemplar → build_auction，把整张 09:25 竞价卡打崩。一只票的K线取不到，
+    不该让整张卡消失。"""
+    try:
+        sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
+        k = _klines_em(sym, 12)
+    except Exception:
+        return None
     if not k or len(k) < 10:
         return None
     c = [x[2] for x in k]
@@ -23606,7 +23621,10 @@ def _open_levels(code):
 
 
 def _open_ind(code):
-    rows = _wk_ulist([str(code)])
+    try:
+        rows = _wk_ulist([str(code)])
+    except Exception:
+        return ''
     return (rows[0].get('f100') or '') if rows else ''
 
 
@@ -23749,6 +23767,15 @@ def _dig_hit(body, main_txt):
                 i = body.find(k, _ans)
                 if i < 0:
                     i = _ans
+            else:
+                # 命中词落在投资人提问里：往后找公司答复，证据只认公司说的话
+                _a2 = body.find('答：', i)
+                _a3 = body.find('答复：', i)
+                _cand = [x for x in (_a2, _a3) if 0 <= x - i < 600]
+                if _cand:
+                    _st2 = min(_cand)
+                    _i2 = body.find(k, _st2)
+                    i = _i2 if 0 <= _i2 - _st2 < 900 else _st2 + 2
             _l = max(body.rfind('。', 0, i), body.rfind('；', 0, i), body.rfind('答复：', 0, i))
             _st = _l + 1 if _l >= 0 else max(0, i - 60)
             _r = body.find('。', i)
@@ -23806,68 +23833,126 @@ def _dig_ord(d):
         return 0
 
 
+# 公司动作阶梯：越靠前业务实质越强。原来的做法是按关键词粗匹配，
+# 结果双成药业「向控股子公司提供财务资助展期」因为含「控股」被当成收购扩张，
+# 而真正有逻辑的「精氨加压素注射液获新西兰上市许可」被压在后面——这是错的。
+_DIG_LADDER = (
+    (9, '产品获批/资质落地', ('上市许可', '注册批件', '批准文号', 'GMP', '符合性检查', '认证',
+                              '中标', '供货', '订单', '量产', '投产', '专利', '新品')),
+    (8, '重大合同/合作', ('合同', '协议', '合作', '经销', '战略')),
+    (7, '资产出售/剥离', ('出售', '转让', '剥离', '处置', '注销')),
+    (6, '收购/并表扩张', ('收购', '受让', '增资', '合并', '设立', '合资', '投资基金')),
+    (5, '再融资/扩产', ('可转换公司债券', '可转债', '向不特定对象发行', '定向增发', '注册批复')),
+    (4, '转债条款变动', ('转股价格', '向下修正', '赎回', '回售')),
+    (3, '财务资助/担保', ('财务资助', '担保', '展期', '借款')),
+    (1, '治理与人事', ('董事会', '股东会', '制度', '细则', '辞职', '聘任', '补选', '修订', '汇总表')),
+)
+
+
+_DIG_GOV = ('董事会', '股东会', '股东大会', '委员会', '辞职', '聘任', '补选', '换届',
+            '制度', '细则', '议事规则', '法律意见', '汇总表', '专项报告', '转股情况',
+            '工作细则', '管理办法', '决议公告', '律师', '核查意见')
+_DIG_CB = ('转股价格', '向下修正', '赎回', '回售')
+
+
+def _dig_ladder(t):
+    """按业务实质给这条公告定档，返回 (分值, 档名)；认不出返回 (0, '')。
+    治理与例行披露先拦截，避免关键词误命中把人事公告当成业务动作。"""
+    if any(k in t for k in _DIG_CB):
+        return 4, '转债条款变动'
+    if any(k in t for k in _DIG_GOV):
+        return 1, '治理与人事'
+    for sc, lab, kws in _DIG_LADDER:
+        if sc in (1, 4):
+            continue
+        if any(k in t for k in kws):
+            return sc, lab
+    return 0, ''
+
+
 def _dig_action(c6, name, main_txt, rd, anns):
-    """没挖到非主营新赛道时的第二条路：把公司自己正在发生的重大动作说清楚。
-    资产出售/收购/再融资/大额合同本身就是公司逻辑，不是量价数字。挖不到才返回 None。"""
-    _ACT = (('资产出售/剥离', ('出售', '转让', '剥离', '处置')),
-            ('收购/并表扩张', ('收购', '受让', '增资', '控股', '合并')),
-            ('再融资/扩产', ('可转换公司债券', '可转债', '向不特定对象发行', '定向增发', '注册批复')),
-            ('对外投资/产业基金', ('投资基金', '共同投资', '设立', '合资')),
-            ('重大合同/资格', ('合同', '中标', '资格', '订单')))
+    """没挖到非主营新赛道时的第二条路：按业务实质挑出公司真正在做的那件事，说清楚。
+    叙述必须跟档位一致，不许出现「标着收购、正文讲剥离」这种自相矛盾。"""
     cand = []
     for a in anns:
-        t = a['t']
-        if any(k in t for k in _DIG_SKIP) and not any(
-                k in t for k in ('出售', '转让', '收购', '可转债', '合同')):
+        sc, lab = _dig_ladder(a['t'])
+        if sc <= 0:
             continue
-        for lab, kws in _ACT:
-            if any(k in t for k in kws):
-                cand.append((lab, a))
-                break
+        cand.append((sc, lab, a))
     if not cand:
         return None
-    cand.sort(key=lambda x: _dig_ord(x[1]['d']))
-    lab, a = cand[0]
+    # 先按业务实质，再按日期新→旧
+    cand.sort(key=lambda x: (-x[0], _dig_ord(x[2]['d'])))
+    sc, lab, a = cand[0]
     body = _dig_body(a['ac'])
     seg = ''
     if body:
-        for k in ('本次', '公司拟', '交易', '合同'):
-            i = body.find(k)
+        for k in ('本次', '公司', '近日', '交易'):
+            i = body.find(k, 200)
             if i > 0:
-                seg = body[i:i + 180]
+                seg = body[i:i + 190]
                 r = seg.find('。')
                 if r > 30:
                     seg = seg[:r + 1]
                 break
-    hard, soft, cap, sell = _dig_stage(body or a['t'])
-    dark = '%s——%s' % (lab, a['t'])
-    if sell:
-        link = ('明面是%s，这次动的是把老资产卸出去，属于业务结构调整；'
-                '卸完之后钱投向哪里，才是下一步真正的看点' % (main_txt or '原来那摊生意'))
-        risk = ('这是收缩/腾挪动作，不是新业务落地；处置收益多为一次性，'
-                '不能当成长期利润；后续没有新的投向公告，逻辑就停在这里')
-        teach = ('读%s现在要盯的不是它%s的老本行赚多少，而是它把资产卖掉之后准备干什么；'
-                 '卖资产本身不构成新逻辑，钱的新去向才构成' % (name, main_txt or '原来那块'))
-    elif '再融资' in lab:
+    _mt = main_txt or '原来那摊生意'
+    if sc >= 8:
+        link = ('明面做%s，这次是把自己这条线的产品/资格往前推了一步，属于本行兑现，'
+                '不是换赛道；分量取决于批的是什么、卖给谁、能不能上量' % _mt)
+        risk = ('获批/签约只是拿到入场券，收入要等实际发货和回款；'
+                '公告没给金额的，就不能自己替它算业绩')
+        teach = ('读%s要盯的是这张批文/这份合同后面有没有出货，'
+                 '本行内的利好最终都要用销量和毛利率验证，不是看公告标题热不热闹' % name)
+    elif sc == 7:
+        link = ('明面是%s，这次动的是把资产/子公司卸出去，属于业务结构调整；'
+                '卸完之后钱投向哪里，才是下一步真正的看点' % _mt)
+        risk = ('这是收缩/腾挪动作，不是新业务落地；处置收益多为一次性，不能当长期利润；'
+                '后续没有新的投向公告，逻辑就停在这里')
+        teach = ('读%s现在要盯的不是老本行赚多少，而是它把资产卸掉之后准备干什么；'
+                 '卖资产本身不构成新逻辑，钱的新去向才构成' % name)
+    elif sc == 6:
+        link = ('明面是%s，这次是用股权/出资把新的经营实体挂进来，属于资本整合式扩张；'
+                '兑现要看标的自己的经营，不是看母公司公告' % _mt)
+        risk = ('出资比例、是否并表、标的有没有实际收入，公告没写清就不能当业绩算；'
+                '一次性投资收益不等于新业务跑通')
+        teach = ('读%s要看这家新挂进来的公司做什么、什么时候并表、有没有收入，'
+                 '只看到「设立/受让」就当转型，是最容易吃亏的读法' % name)
+    elif sc == 5:
         link = ('明面做%s，这次是拿资本市场的钱去扩自己这条线，属于本行加杠杆做大，'
-                '不是换赛道；要分清扩产和转型是两回事' % (main_txt or '原来那摊生意'))
+                '不是换赛道；要分清扩产和转型是两回事' % _mt)
         risk = ('融资获批只是拿到钱的资格，募投项目建成、爬坡、达产都要时间；'
                 '摊薄是确定的，产能兑现是不确定的')
-        teach = ('读%s要看募投项目投到哪、什么时候投产，而不是看它拿了批文就当利好；'
-                 '本行扩产的逻辑，最终要用出货量和毛利率验证' % name)
+        teach = ('读%s要看募投项目投到哪、什么时候投产，而不是拿了批文就当利好；'
+                 '本行扩产的逻辑最终要用出货量验证' % name)
+    elif sc == 4:
+        link = ('明面是%s，这次动的是转债条款不是产业，属于资本结构层面的安排；'
+                '跟公司做什么生意没关系，别当产业逻辑读' % _mt)
+        risk = ('转股价下修是为了促转股、减轻还债压力，对正股是摊薄预期；'
+                '这类公告常被误当成利好，实际要看下修后转股价与现价的距离')
+        teach = ('读%s这条公告要先分清它改的是债的条款还是公司的生意，'
+                 '改条款影响的是股本和偿债，不是订单' % name)
+    elif sc == 3:
+        link = ('明面是%s，这次是给子公司输血/续贷，属于集团内部资金安排，'
+                '既不新增业务也不新增产能' % _mt)
+        risk = ('财务资助和担保展期说明子公司现金流紧，要留意资产负债率与偿债压力；'
+                '这是风险信号不是成长信号')
+        teach = ('读%s这类公告要反过来看——为什么要展期，'
+                 '子公司缺钱才是这条公告真正告诉你的事' % name)
     else:
-        link = ('明面是%s，这次动作围绕的还是自己这条生意链，'
-                '属于本行内的资源腾挪，暂时看不到跨到别的产业上去' % (main_txt or '原来那摊生意'))
-        risk = ('公告披露的是动作本身，金额与落地节奏要看后续进展公告；'
-                '现在只能确认公司在动，不能确认动出了新增长')
-        teach = ('读%s先认清它%s这块本行，再看这次动作有没有把边界往外推；'
-                 '没推出去之前，别按新赛道给它估值' % (name, main_txt or '原来那块'))
+        link = ('明面是%s，近段时间披露的都是治理、人事和制度，没有业务层面的动作；'
+                '也就是说今天盘面上的钱不是公司事件给的' % _mt)
+        risk = ('公司自己没有新催化，涨跌主要由板块情绪和资金决定；'
+                '这种票没有公司层面的支撑，情绪退潮时没人接')
+        teach = ('读%s现在别去找故事，公司近期什么都没说；'
+                 '要做就按纯情绪票的纪律做，量没了就走，别拿不存在的逻辑安慰自己' % name)
     return {'main': (main_txt + ('（%s主营构成）' % rd if rd else '')) or (name + '本行'),
-            'dark': dark, 'link': link, 'evid': seg or a['t'],
+            'dark': '%s——%s' % (lab, a['t']),
+            'link': link, 'evid': seg or a['t'],
             'src': '公司公告正文（东财全文）', 'date': a['d'],
             'risk': risk, 'teach': teach, 'from': 'dig_act',
-            'note': '近%d天公告里没有非主营新赛道，这条是公司正在发生的实际动作' % _DIG_LOOKBACK}
-
+            'note': ('近%d天公告里没有非主营新赛道，这条是公司正在发生的实际动作' % _DIG_LOOKBACK
+                     if sc >= 3 else
+                     '近%d天公告只有治理与人事，公司层面没有业务催化' % _DIG_LOOKBACK)}
 
 def _open_dig(code, name):
     """六层公司逻辑深挖·原文兜底层。读公司自己的公告正文挖非主营延伸；
@@ -23927,7 +24012,11 @@ def _open_dig(code, name):
     else:
         link = ('主营构成这次没取到，只能按公告正文认这条线：%s；缺主营数据做对照，'
                 '先按「新业务」而不是「同源延伸」看待' % tr)
-    if hard and not soft:
+    _is_irm = any(k in a['t'] for k in _DIG_PRI_IRM)
+    if _is_irm:
+        risk = ('这是公司在调研里自己讲的口径，不是订单公告——说到什么阶段就是什么阶段，'
+                '需求好不等于它拿到单；要等定期报告里这块收入单列出来，才算兑现')
+    elif hard and not soft:
         risk = ('正文用的是落地口径（取得资格/中标/已供货这类），进展是真的；'
                 '但公司没单列这块收入，能不能变利润要等财报分部数据，现在仍是预期不是业绩')
     elif soft:
