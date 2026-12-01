@@ -2035,3 +2035,12 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-01 10:07:11 >>> 计划槽时刻 1007（去重键按此生成，防补跑重复推）
 12-01 10:07:11 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-01 10:09:24     break| SLOT break PUSH True 执行成功
+12-01 10:09:26 持久化(break)：已推送
+12-01 10:09:26 <<< 完成槽位 break，用时 134.7s
+12-01 10:15:12 >>> 执行槽位 watch @ 10:15:12
+12-01 10:15:12 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-01 10:20:05     watch| [stock_f10] survey 失败: 002897 Expecting value: line 1 column 1 (char 0)
+12-01 10:20:05     watch| [stock_f10] conception 失败: 000034 Expecting value: line 1 column 1 (char 0)
+12-01 10:20:05     watch| [stock_f10] conception 失败: 300563 Expecting value: line 1 column 1 (char 0)
+12-01 10:20:05     watch| SLOT watch PUSH True 执行成功; 执行成功
+12-01 10:20:05     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
