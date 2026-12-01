@@ -2056,3 +2056,10 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-01 10:25:30 >>> 计划槽时刻 1022（去重键按此生成，防补跑重复推）
 12-01 10:25:30 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-01 10:30:34     break| SLOT break PUSH True 执行成功
+12-01 10:30:35 持久化(break)：已推送
+12-01 10:30:35 <<< 完成槽位 break，用时 304.7s
+12-01 10:30:35 >>> 执行槽位 newsfire @ 10:30:35
+12-01 10:30:35 >>> 计划槽时刻 1030（去重键按此生成，防补跑重复推）
+12-01 10:30:35 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-01 10:35:40     newsfire| [newsfire] 待涨关联异常: KeyError('基础建设')
+12-01 10:35:40     newsfire| SLOT newsfire PUSH True 执行成功
