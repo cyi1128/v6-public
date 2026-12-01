@@ -1078,5 +1078,53 @@
   "close": 78.27,
   "pct": 17.68,
   "next_open_pct": -0.8687875303436732
+ },
+ {
+  "date": "2026-12-01",
+  "code": "300485",
+  "name": "赛升药业",
+  "close": 8.25,
+  "pct": 14.9,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-01",
+  "code": "688489",
+  "name": "三未信安",
+  "close": 31.8,
+  "pct": 17.95,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-01",
+  "code": "300127",
+  "name": "银河磁体",
+  "close": 23.96,
+  "pct": 19.26,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-01",
+  "code": "300066",
+  "name": "三川智慧",
+  "close": 4.38,
+  "pct": 11.17,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-01",
+  "code": "688618",
+  "name": "三旺通信",
+  "close": 23.33,
+  "pct": 12.27,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-01",
+  "code": "300748",
+  "name": "金力永磁",
+  "close": 26.2,
+  "pct": 14.56,
+  "next_open_pct": null
  }
 ]
