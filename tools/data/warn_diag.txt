@@ -4808,3 +4808,11 @@
 05:58:31 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
 05:58:32 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 05:58:40 [llm] OK purpose=break len=2
+06:08:05 [反模板放行:break] 管住手
+06:08:05 [llm] OK purpose=break len=397
+06:10:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+06:10:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+06:10:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:10:08 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+06:10:15 [llm] OK purpose=break len=2
+06:11:13 [llm] OK purpose=break len=358
