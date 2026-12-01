@@ -8290,7 +8290,14 @@ def build_auction(title='竞价观察'):
             _op = _d['op']
             _op_txt = ('%+.1f%%' % _op) if _op is not None else '未就绪'
             _op_col = _c(_op) if _op is not None else GREY
-            _lb_t = ('%.2f' % _d['lb']) if _d['lb'] else '未取得'
+            # 集合竞价阶段腾讯快照的 lb 字段恒为 0，不是真的取不到量。
+            # 用「竞价量/昨日全天量」折算成同一时点可比的强度，口径写在卡面上，不印「未取得」。
+            if _d['lb']:
+                _lb_t = '%.2f' % _d['lb']
+            elif _d.get('vq'):
+                _lb_t = '昨量%.0f%%折算' % _d['vq']
+            else:
+                _lb_t = '未取得'
             _vq_t = ('昨量%.0f%%' % _d['vq']) if _d.get('vq') else '未取得'
             _pt = ('　位置 %s' % _d['ptag']) if _d.get('ptag') else ''
             _md = (omap or {}).get(_d['name']) or {}
@@ -8743,7 +8750,7 @@ def build_auction(title='竞价观察'):
         _mine5 = (ds_map or {}).get(_s5.get('name')) or None
         _pc5b = float(_s5.get('pct') or 0)
         _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b,
-                                            mine=_mine5, show_levels=False))
+                                            mine=_mine5, show_levels=False, row=_s5))
     if not _lg_blocks:
         _lg_blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">今日竞价池为空，不硬凑个股；先读下方道恩范本掌握挖逻辑的方法。</div>')
     inner = (sec_sent_html + _own_html
@@ -23619,6 +23626,182 @@ def _open_dark_live(code, name):
     return None
 
 
+def _open_real(code, name, row=None):
+    """竞价票「自己的真实数据」——用来替掉每只都一样的规则模板句。
+    全部取自当日快照 + 已缓存日K，算不出的字段返回 None，绝不编。
+    返回：竞价量占昨量%、换手、近5日累计、60日区间位置、距60日高、昨日涨幅、公告条数。
+    """
+    o = {'code': str(code or ''), 'name': name or ''}
+    try:
+        sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
+        arr = _au_klines(sym, 70)
+        o['kl_ok'] = bool(arr and len(arr) >= 2)
+        px = float((row or {}).get('price') or 0)
+        if not px and arr:
+            px = float(arr[-1][2])
+        o['px'] = px or None
+        if arr and len(arr) >= 2:
+            c = [float(r[2]) for r in arr]
+            v = [float(r[5]) for r in arr]
+            # 主通道末根是「今天」，c[-1]/c[-2] 算出来的是今天的涨幅，不是昨天的。
+            # 昨天涨幅必须用 c[-2]/c[-3]，否则卡上「昨天收」印的是今天的数。
+            _ht = str(arr[-1][0])[:10] == _bj_now().strftime('%Y-%m-%d')
+            _yi = -2 if _ht else -1
+            if abs(_yi - 1) <= len(c) and c[_yi - 1] > 0:
+                o['prev_pct'] = round((c[_yi] / c[_yi - 1] - 1) * 100, 2)
+            if len(c) >= 6 and c[-6] > 0:
+                o['chg5'] = round((px / c[-6] - 1) * 100, 2) if px else None
+            _w = arr[-60:] if len(arr) >= 60 else arr
+            _hi = max(float(r[3]) for r in _w)
+            _lo = min(float(r[4]) for r in _w)
+            o['hi60'], o['lo60'], o['n60'] = _hi, _lo, len(_w)
+            if px and _hi > _lo:
+                o['pos60'] = round((px - _lo) / (_hi - _lo) * 100, 1)
+                o['to_hi'] = round((_hi / px - 1) * 100, 1)
+            # 竞价量占昨日全天量：row['vol'] 单位是手，日K量也是手，同口径直接比
+            _vq = float((row or {}).get('vol') or 0)
+            if _vq > 0 and v[_yi] > 0:
+                o['vq'] = round(_vq / v[_yi] * 100, 1)
+                o['bid_wan'] = round(_vq / 10000.0, 1)
+            # 只有 09:15–09:30 这一段的 vol 才是集合竞价量；其余时点它是当日累计量，
+            # 卡片必须改口叫「当日成交」，否则把全天量说成竞价量是假数据。
+            try:
+                _n = _bj_now()
+                _mins = _n.hour * 60 + _n.minute
+                o['is_bid'] = (9 * 60 + 15) <= _mins <= (9 * 60 + 30)
+            except Exception:
+                o['is_bid'] = False
+        o['turn'] = float((row or {}).get('turn') or 0) or None
+        o['lb'] = float((row or {}).get('lb') or 0) or None
+    except Exception:
+        pass
+    # 备用K线通道：_au_fetch 抽风时不让整块塌成「量未取得」。
+    # 两条通道口径不同，必须归一——_get_klines_raw 的量是「股」且末根停在昨天，
+    # _au_klines 的量是「手」且含当日根。直接混用会错 100 倍并错一天。
+    if not o.get('kl_ok'):
+        try:
+            raw = _get_klines_raw(sym, 200)
+            if raw and len(raw) >= 3:
+                c = [float(r[2]) for r in raw]
+                v = [float(r[5]) / 100.0 for r in raw]
+                _today = _bj_now().strftime('%Y-%m-%d')
+                _has_today = str(raw[-1][0])[:10] == _today
+                _yi = -1 if not _has_today else -2
+                px = o.get('px') or float((row or {}).get('price') or 0)
+                o['px'] = px or None
+                if c[_yi - 1] > 0:
+                    o['prev_pct'] = round((c[_yi] / c[_yi - 1] - 1) * 100, 2)
+                _b5 = _yi - 4
+                if abs(_b5) <= len(c) and px and c[_b5] > 0:
+                    o['chg5'] = round((px / c[_b5] - 1) * 100, 2)
+                _w = raw[-60:]
+                _hi = max(float(r[3]) for r in _w)
+                _lo = min(float(r[4]) for r in _w)
+                o['hi60'], o['lo60'], o['n60'] = _hi, _lo, len(_w)
+                if px and _hi > _lo:
+                    o['pos60'] = round((px - _lo) / (_hi - _lo) * 100, 1)
+                    o['to_hi'] = round((_hi / px - 1) * 100, 1)
+                _vq = float((row or {}).get('vol') or 0)
+                if _vq > 0 and v[_yi] > 0:
+                    o['vq'] = round(_vq / v[_yi] * 100, 1)
+                    o['bid_wan'] = round(_vq / 10000.0, 1)
+                try:
+                    _n = _bj_now()
+                    _mins = _n.hour * 60 + _n.minute
+                    o['is_bid'] = (9 * 60 + 15) <= _mins <= (9 * 60 + 30)
+                except Exception:
+                    o['is_bid'] = False
+                o['kl_ok'] = True
+                o['kl_src'] = '备用通道'
+        except Exception:
+            pass
+    try:
+        _ann = get_stock_ann(str(code), 5) or []
+        o['ann_n'] = len(_ann)
+        o['ann_t'] = ((_ann[0].get('t') or _ann[0].get('title') or '').strip()[:44]) if _ann else ''
+    except Exception:
+        o['ann_n'], o['ann_t'] = None, ''
+    return o
+
+
+def _open_real_tag(f, now_pct):
+    """按这只票自己的量与位置分档，不再对全池印同一句「落在量价带，逻辑可研究」。"""
+    if now_pct > 8.5:
+        return ('不追', GREEN, '今天已经涨 %.2f%%，超出竞价带，开盘不追' % now_pct)
+    if not (2.5 <= now_pct <= 8.5):
+        return ('未启动·观察', GREY, '现在 %+.2f%%，不在 2.5–8.5%% 带里' % now_pct)
+    vq, pos = f.get('vq'), f.get('pos60')
+    _w = '竞价' if f.get('is_bid') else '当日'
+    if vq is None:
+        _tn = f.get('turn')
+        if _tn and _tn >= 15.0:
+            return ('巨换手·量未取', GOLD,
+                    '日K没取到，但快照换手已 %.2f%%，高开 %.2f%% 是筹码在大换手' % (_tn, now_pct))
+        if _tn and _tn >= 5.0:
+            return ('换手活跃·量未取', RED,
+                    '日K没取到，快照换手 %.2f%%，高开 %.2f%%，量能倍数待确认' % (_tn, now_pct))
+        if _tn:
+            return ('薄换手·量未取', GREY,
+                    '日K没取到，快照换手只有 %.2f%%，高开 %.2f%% 参与的人不多' % (_tn, now_pct))
+        return ('量未取得', GREY, '高开 %.2f%%，日K和换手都没取到，先不下结论' % now_pct)
+    if vq < 8.0:
+        return ('缩量高开', GREY, '%s量只有昨天的 %.1f%%，高开 %.2f%% 是薄量抬的' % (_w, vq, now_pct))
+    if pos is None:
+        return ('放量·位置未知', RED, '%s量是昨天的 %.1f%%，位置没算出来' % (_w, vq))
+    # 3 倍以上昨天全天量属天量，和温和放量不是一回事：低位天量多为事件驱动或换庄，
+    # 高位天量则常见派发，必须单独成档，不能都印「低位放量」。
+    if vq >= 300.0:
+        _side = '价还在 60 日区间 %.0f%% 位置' % pos if pos <= 60.0 else '价已在 60 日区间 %.0f%% 位置' % pos
+        return ('天量·%s' % ('低位' if pos <= 60.0 else '高位'), GOLD,
+                '%s量是昨天的 %.1f 倍，%s' % (_w, vq / 100.0, _side))
+    if pos <= 60.0:
+        return ('低位放量', RED, '%s量是昨天的 %.1f%%，价还在 60 日区间的 %.0f%% 位置' % (_w, vq, pos))
+    return ('高位换手', GOLD, '%s量是昨天的 %.1f%%，价已在 60 日区间 %.0f%% 位置' % (_w, vq, pos))
+
+
+def _open_real_lines(f):
+    """把这只票的真实数字摆出来，代替「待调研核实（不拿明面顶替）」那句空话。"""
+    ls = []
+    _seg = []
+    if f.get('bid_wan') is not None and f.get('vq') is not None:
+        _seg.append('%s成交 %.1f 万手，是昨天全天量的 %.1f%%'
+                    % ('竞价' if f.get('is_bid') else '当日', f['bid_wan'], f['vq']))
+    if f.get('turn'):
+        _seg.append('换手 %.2f%%' % f['turn'])
+    if f.get('prev_pct') is not None:
+        _seg.append('昨天收 %+.2f%%' % f['prev_pct'])
+    if _seg:
+        ls.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">'
+                  '① %s：%s</div>' % ('今早竞价量' if f.get('is_bid') else '当日量能', '；'.join(_seg)))
+    _seg2 = []
+    if f.get('pos60') is not None:
+        _seg2.append('现价 %.2f 元在近 %d 日 %.2f–%.2f 元区间的 %.0f%% 位置，离区间高点还有 %.1f%%'
+                     % (f.get('px') or 0, f.get('n60') or 0, f.get('lo60') or 0,
+                        f.get('hi60') or 0, f['pos60'], f.get('to_hi') or 0))
+    if f.get('chg5') is not None:
+        _seg2.append('近 5 个交易日累计 %+.2f%%' % f['chg5'])
+    if not _seg2:
+        _fb = []
+        if f.get('px'):
+            _fb.append('快照现价 %.2f 元' % f['px'])
+        if f.get('turn'):
+            _fb.append('换手 %.2f%%' % f['turn'])
+        _seg2.append('日K这次没取到，60 日区间位置和近 5 日累计算不了，不猜；能确认的只有'
+                     + ('、'.join(_fb) if _fb else '快照也没给价和换手'))
+    ls.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.75;margin-top:3px;">'
+              '② 位置：%s</div>' % '；'.join(_seg2))
+    if f.get('ann_n'):
+        ls.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:3px;">'
+                  '③ 公司近 5 天有 %d 条公告，最新一条：%s</div>' % (f['ann_n'], f.get('ann_t') or '标题未取到'))
+    elif f.get('ann_n') == 0:
+        ls.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">'
+                  '③ 公司近 5 天一条公告都没有，今早这笔钱是盘面给的，不是公告给的。</div>')
+    if not ls:
+        ls.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">'
+                  '这只票的日K和快照都没取到，量、位置、公告三项全缺，不给结论。</div>')
+    return ls
+
+
 def _open_band(code, now_pct):
     if _wk_limit_up(code, now_pct) or now_pct > 8.5:
         return ('不追', GREEN, '已大涨/涨停，开盘不追，只看不买')
@@ -23627,12 +23810,13 @@ def _open_band(code, now_pct):
     return ('未启动·观察', GREY, '还没启动或已回落，等确认不预判')
 
 
-def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True):
+def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None):
     lv = _open_levels(code) if show_levels else None
     ind = _open_ind(code)
     ver = _OPEN_VERIFIED.get(str(code)) or mine
     live = None if ver else _open_dark_live(code, name)
-    band, bcol, bwhy = _open_band(code, now_pct)
+    _rf = _open_real(code, name, row)
+    band, bcol, bwhy = _open_real_tag(_rf, now_pct)
     h = ['<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:9px 11px;margin:7px 0;">']
     if head:
         h.append('<div style="font-size:14.5px;font-weight:800;color:#e9ecef;">%s <span style="color:%s;font-weight:400;">%s</span>'
@@ -23659,7 +23843,7 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, sh
     elif extra_dark:
         h.append('<div style="font-size:12.5px;color:#e9d18a;line-height:1.75;margin-top:3px;">② 暗线延伸：%s</div>' % extra_dark)
     else:
-        h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">② 暗线延伸：待调研核实（不拿明面顶替）。</div>')
+        h.extend(_open_real_lines(_rf))
     if lv:
         _conf = lv['ma10'] if lv['close'] < lv['ma10'] else lv['hi']
         _fail = lv['ma5'] if lv['close'] > lv['ma5'] else lv['lo']
@@ -23703,7 +23887,7 @@ def build_open_check():
         sym = ('sh' if code.startswith('6') else 'sz') + code
         q = _qt(sym)
         now_pct = float(q['pct']) if q and q.get('prev') else float(it.get('pct') or 0)
-        blocks.append(_open_logic_block(code, name, float(it.get('pct') or 0), now_pct))
+        blocks.append(_open_logic_block(code, name, float(it.get('pct') or 0), now_pct, row=q))
     if not blocks:
         blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">今日竞价池为空，不硬凑个股；先读下方道恩范本掌握挖逻辑的方法。</div>')
     body = ('<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">🎯 竞价票逐只深挖（明面锚→暗线延伸→证据→点位）</div>'
@@ -28066,7 +28250,7 @@ def build_break():
                   % (price, (RED if nowpct >= 0 else GREEN), nowpct))
             blocks.append(head + pl + _open_logic_block(code, nm, None, nowpct,
                           extra_dark=text[:60], mine=(mine if mine and str(mine.get('code')) == code else None),
-                          show_levels=False))
+                          show_levels=False, row=q))
     if not blocks:
         print('[break] 新突发均无可靠标的映射，静默')
         return None
