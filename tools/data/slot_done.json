@@ -571,5 +571,6 @@
  "ext|2026-12-01|0750": true,
  "pre|2026-12-01": true,
  "warn|2026-12-01": true,
- "auction|2026-12-01": true
+ "auction|2026-12-01": true,
+ "break|2026-12-01|0937": true
 }
