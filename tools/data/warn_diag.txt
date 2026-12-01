@@ -4748,3 +4748,13 @@
 01:38:20 [llm] OK purpose=break len=428
 01:39:27 [llm] OK purpose=break len=2
 01:40:04 [llm] OK purpose=break len=283
+01:54:15 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:54:15 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:54:15 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+01:56:16 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-Flash-Next tag=timeout
+01:56:16 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=timeout
+01:56:16 [llm] 两波并发均无返回 purpose=break
+01:56:16 [ask_deepseek] 首轮无返回即止损 purpose=break
+01:56:16 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
+01:57:42 [反模板放行:break] 管住手/凭什么
+01:57:42 [llm] OK purpose=break len=850
