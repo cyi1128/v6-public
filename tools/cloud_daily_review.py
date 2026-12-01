@@ -23802,14 +23802,6 @@ def _open_real_lines(f):
     return ls
 
 
-def _open_band(code, now_pct):
-    if _wk_limit_up(code, now_pct) or now_pct > 8.5:
-        return ('不追', GREEN, '已大涨/涨停，开盘不追，只看不买')
-    if 2.5 <= now_pct <= 8.5:
-        return ('可研究', RED, '落在2.5%–8.5%量价带，逻辑可研究')
-    return ('未启动·观察', GREY, '还没启动或已回落，等确认不预判')
-
-
 def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None):
     lv = _open_levels(code) if show_levels else None
     ind = _open_ind(code)
