@@ -1999,3 +1999,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-01 09:35:12 >>> 预算：LLM 1200s / 单模型 300s / 子进程上限 1500s
 12-01 09:36:10     open| [open] build exception: Remote end closed connection without response
 12-01 09:36:10     open| SLOT open 无内容（模型未返回或数据不可用），不推送
+12-01 09:36:11 持久化(open)：已推送
+12-01 09:36:11 <<< 完成槽位 open，用时 59.6s
+12-01 09:37:11 >>> 执行槽位 break @ 09:37:11
+12-01 09:37:11 >>> 计划槽时刻 0937（去重键按此生成，防补跑重复推）
+12-01 09:37:11 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-01 09:41:28     break| SLOT break PUSH True 执行成功
