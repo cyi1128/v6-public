@@ -580,5 +580,6 @@
  "break|2026-12-01|1022": true,
  "newsfire|2026-12-01": true,
  "break|2026-12-01|1052": true,
- "hourly|2026-12-01|11": true
+ "hourly|2026-12-01|11": true,
+ "break|2026-12-01|1107": true
 }
