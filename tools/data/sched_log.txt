@@ -2125,3 +2125,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-01 11:30:01 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-01 11:42:43     noon| [build] exception: 1
 12-01 11:42:43     noon| SLOT noon PUSH True 执行成功
+12-01 11:42:44 持久化(noon)：已推送
+12-01 11:42:44 <<< 完成槽位 noon，用时 763.1s
+12-01 11:42:44 >>> 执行槽位 news @ 11:42:44
+12-01 11:42:44 >>> 计划槽时刻 1140（去重键按此生成，防补跑重复推）
+12-01 11:42:44 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-01 11:45:38     news| SLOT news PUSH True 执行成功
