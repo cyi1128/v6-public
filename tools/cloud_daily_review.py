@@ -516,6 +516,10 @@ RED, GREEN, GOLD, TEAL, GREY = '#c2504a', '#3e9863', '#b1852e', '#2f8fa1', '#6b7
 AUCTION_TOP_N = 10         # 竞价输出数量（v3：Top10，尾盘用）
 AUCTION_TOP_MAIN = 3      # 早盘竞价只出 Top3（用户指令：回到小白速判 TOP3 口径，因子加太多走势反而差）
 AUCTION_TOP_LIST = 10     # 2026-11-24 用户指令：行情好还只给 5 只太少 -> 名单放到 10 只，
+# 2026-12-01 用户指令：有多少只符合筛选就列多少只，不再截断成 3/5/10 只。
+AUCTION_SHOW_ALL = True     # True=全列；False=退回旧口径（仅备查，不再使用）
+AUCTION_DIG_MAX = 0         # 逐只公司逻辑最多展开几只，0=不设上限
+AUCTION_DIG_BUDGET = 150.0  # 展开耗时上限（秒）；超时的票在卡面写明未展开，不静默省略
                           #   前 3 只做重点深挖，第 4-10 只做备选（带触发位），两段不重复
 TRACK_POOL_N = 6           # 收盘可跟踪池数量（可配置）
 FOCUS_N = 6                # 盘前重点个股数（可配置）
@@ -3388,12 +3392,17 @@ def _safe_industry(v):
     return s
 
 
+_CLIST_PAGES = 0
+
+
 def _clist_gainers():
     """全市场涨幅榜（仅沪深主板+创业板，剔除科创/北交所）。失败返回 []。https 优先，失败换 http。
     分页取数 pn=1..3：东财 clist 单页实际只返回前 100（pz=600 也会被截断），
     竞价/盘中涨幅前 100 基本全是 7%+ 的大涨票，2-7% 高开票大量在 100 名外——
     单页取数会导致硬过滤后全滤（实证 2026-11-02 竞价「今日无符合」），必须分页拼接。"""
     rows = []
+    global _CLIST_PAGES
+    _CLIST_PAGES = 0
     for scheme in ('https', 'http'):
         merged = []
         for pn in (1, 2, 3):
@@ -3430,6 +3439,7 @@ def _clist_gainers():
                     break
             if _rows:
                 merged.extend(_rows)
+                _CLIST_PAGES += 1
             else:
                 break                                # 某页连续失败即停（避免拿不全的降级数据）
         if not merged:
@@ -8264,9 +8274,31 @@ def build_auction(title='竞价观察'):
                 op = (q['open'] / q['prev'] - 1) * 100
             vq_ratio = None
             try:
-                arr = get_klines(h['code'], 2)
-                if len(arr) >= 2 and float(arr[-2][5]) > 0 and q.get('vol'):
-                    vq_ratio = (q['vol'] * 100) / float(arr[-2][5]) * 100
+                # q['vol'] 单位是手；_get_klines_raw 的量是股。原来用 get_klines 又按股换算，
+                # 而 get_klines 返回的同样是手，等于多乘了 100，昨量占比被放大 100 倍
+                # （道恩股份真实 81.3% 印成 8131%）。这里统一走 股/手 换算。
+                _c6h = _pure_code(h['code'])
+                _syc = ('sh' if _c6h.startswith('6') else 'sz') + _c6h
+                raw = _get_klines_raw(_syc, 10)
+                if raw and len(raw) >= 2 and q.get('vol'):
+                    _td0 = _bj_now().strftime('%Y-%m-%d')
+                    _pv = raw[-2][5] if str(raw[-1][0])[:10] == _td0 else raw[-1][5]
+                    if float(_pv) > 0:
+                        vq_ratio = float(q['vol']) * 100.0 / float(_pv) * 100.0
+                        # 接口有时给「手」有时给「股」，差 100 倍。正常个股当日量占昨量
+                        # 不会到 4000%（40 倍），超了就说明单位错了，按手重算。
+                        if vq_ratio > 4000:
+                            vq_ratio = vq_ratio / 100.0
+                if vq_ratio is None and q.get('vol'):
+                    # 备用通道：_au_klines 的量本身就是手，跟 q['vol'] 同口径，直接比
+                    _a5 = _au_klines(_syc, 6)
+                    if _a5 and len(_a5) >= 2:
+                        _td1 = _bj_now().strftime('%Y-%m-%d')
+                        _pv2 = _a5[-2][5] if str(_a5[-1][0])[:10] == _td1 else _a5[-1][5]
+                        if float(_pv2) > 0:
+                            vq_ratio = float(q['vol']) / float(_pv2) * 100.0
+                            if vq_ratio > 4000:
+                                vq_ratio = vq_ratio / 100.0
             except Exception:
                 pass
             _, ptag = _pos_risk(h['code'], q['price'])
@@ -8391,9 +8423,14 @@ def build_auction(title='竞价观察'):
     # 而那恰恰是竞价最好做的形态）。热度/家数只作为加分项参与打分，不再一票否决。
     mem = load_memory()
     _calc_resonance(cands, heat, cnt, mem, is_tail=False)
-    _score_dead = _bj_now().replace(hour=9, minute=25, second=50, microsecond=0)
+    # 2026-12-01：卡面要「有多少只列多少只」，第 4 名往后一律要有分，否则排名是假的。
+    # 原来 09:25:50 一到就把 13 名之后截成 0 分，卡上出现一串「0分」的票。
+    # 改成只在硬截止（09:26:40）才停，停下的票在名单里标「未评分」，不印 0 分。
+    _score_dead = _bj_now().replace(hour=9, minute=26, second=40, microsecond=0)
+    # 截止只在集合竞价窗口内有意义；收盘后/复盘跑一律全打分，否则整张名单全是「未评分」
+    _score_inwin = (_bj_now().hour == 9 and _bj_now().minute >= 25)
     for i, s in enumerate(cands):
-        if _bj_now() >= _score_dead and i >= AUCTION_TOP_LIST + 2:
+        if _score_inwin and _bj_now() >= _score_dead:
             # v80-E3：截断阈值跟着 TOP10 放宽（留 2 只余量），否则第 4-10 名都是兜底 0 分，排名作废
             print(f'[auction] 打分截止 {_bj_now()}，已算 {i} 只，截断保证 09:27 前推送')
             break
@@ -8402,7 +8439,9 @@ def build_auction(title='竞价观察'):
     for s in cands:
         s.setdefault('score', 0)
     cands.sort(key=lambda x: -x['score'])
-    tops = cands[:AUCTION_TOP_MAIN]
+    # 2026-12-01 用户指令「有多少符合筛选多少」：不再截 front 3/10，
+    # tops 就是全部过闸门的票；账本仍只记前 10（账本口径未变，避免改动历史收益计算）。
+    tops = list(cands) if AUCTION_SHOW_ALL else cands[:AUCTION_TOP_MAIN]
     _list10 = cands[:AUCTION_TOP_LIST]
     # —— 并发：选股深挖 + 实盘确认深挖并行，压缩 LLM 串行耗时，保证 09:27 前推送 ——
     _cinfos = []
@@ -8444,7 +8483,7 @@ def build_auction(title='竞价观察'):
     _mkt_ctx = (f'大盘：涨停{_lu}家/炸板{_zb}家({_zbr:.0f}%) 情绪分{int(_mscore)}({_mlabel}) '
                 f'最强板块{(_zt_top[0][0] if _zt_top else "—")}')
     # 2026-11-21：深挖覆盖 TOP5 可关注全名单（原只传重点3只，第4名起永远没有暗线）
-    _ds_fut = _ex.submit(_auction_mine6, tops, heat, _zt_top, _mkt_ctx)
+    _ds_fut = _ex.submit(_auction_mine6, tops[:10], heat, _zt_top, _mkt_ctx)
     _cf_fut = _ex.submit(_confirm_ds, _cinfos, _mkt_ctx)
     # 2026-11-30：竞价账本只认 9:25 竞价批次（入场价＝当日开盘价＝竞价成交价）。
     # 尾盘 14:45 那批是另一套筛选、入场价也不是开盘价，写进同一个池会让账本收益全算错，
@@ -8671,8 +8710,8 @@ def build_auction(title='竞价观察'):
         _pool_prev = ''
     _funnel_txt = ('<div style="margin-top:6px;font-size:12px;color:%s;line-height:1.65;">'
                    '全市场涨幅榜 <b style="color:#e9ecef;">%d</b> 只 → 过板块/ST/次新/高开/换手 <b style="color:#e9ecef;">%d</b> 只 '
-                   '→ 过量能/近5日涨幅 <b style="color:#e9ecef;">%d</b> 只 → 评分取前 %d</div>'
-                   % (GREY, _n_all, _n_cheap, _n_cands, min(AUCTION_TOP_LIST, max(_n_cands, 0))))
+                   '→ 过量能/近5日涨幅 <b style="color:#e9ecef;">%d</b> 只（全部列出，不再截断）</div>'
+                   % (GREY, _n_all, _n_cheap, _n_cands))
     pick = f"""{_funnel_txt}{top3_txt}<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🎯 备选 {max(min(AUCTION_TOP_LIST, max(_n_cands, 0)) - 3, 0)} 只（第 4 名起，只在回踩/放量时才有位子）</div>
 {rows or '<div style="color:' + GREY + ';font-size:13px;">今日无符合硬过滤条件的竞价票（涨幅榜未取得或全被过滤）</div>'}{_pool_prev}
 <div style="margin-top:8px;font-size:12px;color:{GREY};line-height:1.65;">📌 这是今天的第 1 筛（09:25 竞价）。10:00、11:00、13:00、14:00、14:55 还会用同一套闸门和同一个评分各筛一次，
@@ -8753,17 +8792,103 @@ def build_auction(title='竞价观察'):
         print('[auction] 持仓深挖超时/失败，只印数据:', repr(_he)[:60])
     _own_html = _render_own(_hold_map)
     # 2026-11-30 重设计：竞价观察改用公司逻辑暗线深挖（道恩范本法），隐藏风向/实盘确认/备选指标堆料/漏斗等冗余段
+    # —— 有多少只符合筛选：先报数，再全名单一行一只（不截断、不省略）——
+    _roster = []
+    for _i7, _s7 in enumerate((tops or []), 1):
+        _pc7 = float(_s7.get('pct') or 0)
+        _sc7 = float(_s7.get('score') or 0)
+        _ind7 = str(_s7.get('industry') or '').strip()
+        if _ind7 in ('', '其他'):
+            _ind7 = ''
+        _roster.append('<div style="font-size:12px;color:#aeb6c2;line-height:1.9;">'
+                       '<span style="color:%s;display:inline-block;width:26px;">%d</span>'
+                       '<span style="color:#e9ecef;display:inline-block;width:78px;">%s</span>'
+                       '<span style="color:%s;display:inline-block;width:58px;">%s</span>'
+                       '<b style="color:%s;display:inline-block;width:56px;">%+.1f%%</b>'
+                       '<span style="color:%s;">%s%s</span></div>'
+                       % (GREY, _i7, _s7.get('name') or '', GREY, _s7.get('code') or '',
+                          (RED if _pc7 >= 0 else GREEN), _pc7,
+                          GREY, (_ind7 + '·' if _ind7 else ''),
+                          (('%.0f分' % _sc7) if _sc7 > 0 else '未评分')))
+    _cnt_line = ('<div style="margin-top:8px;padding:8px 11px;background:#1c2830;border-left:4px solid %s;'
+                 'border-radius:8px;font-size:13.5px;color:#e9ecef;line-height:1.6;">'
+                 '符合筛选 <b style="color:%s;font-size:16px;">%d</b> 只，全部列出（全市场涨幅榜 %d 只 → '
+                 '过板块/ST/次新/高开/换手 %d 只 → 过量能与近5日涨幅 %d 只）</div>'
+                 % (GOLD, GOLD, len(tops or []), _n_all, _n_cheap, _n_cands))
+    # —— 前三只速览 ——
+    _brief = []
+    for _i6, _s6 in enumerate((tops or [])[:3], 1):
+        try:
+            _brief.append(_open_brief(_s6, _i6, (ds_map or {}).get(_s6.get('name'))))
+        except Exception as _be:
+            print('[auction] 速览行失败 %s: %s' % (_s6.get('name'), repr(_be)[:40]))
+    # —— 后面：逐只公司逻辑与证据（全量，不省略）——
     _lg_blocks = []
-    for _s5 in (tops or [])[:5]:
+    _t_dig = time.time()
+    _n_skipped = 0
+    _n_deep = 0
+    for _i8, _s5 in enumerate((tops or []), 1):
+        if AUCTION_DIG_BUDGET and (time.time() - _t_dig) > AUCTION_DIG_BUDGET:
+            _n_skipped = len(tops) - _i8 + 1
+            print('[auction] 公司逻辑展开超预算 %.0fs，剩 %d 只未展开（卡面会写明）'
+                  % (time.time() - _t_dig, _n_skipped))
+            break
         _mine5 = (ds_map or {}).get(_s5.get('name')) or None
         _pc5b = float(_s5.get('pct') or 0)
-        _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b,
-                                            mine=_mine5, show_levels=False, row=_s5))
+        # 先问一次挖掘层：挖到非主营新赛道才铺层，否则一行带过，不硬凑六层
+        _v8 = None
+        try:
+            _v8 = _open_dig(_s5.get('code'), _s5.get('name'))
+        except Exception as _e8:
+            _v8 = None
+        if _v8 and _v8.get('from') != 'dig_act' and not _mine5:
+            try:
+                _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b,
+                                                    mine=_mine5, show_levels=False, row=_s5,
+                                                    no_risk=True))
+                _n_deep += 1
+                continue
+            except Exception as _le:
+                print('[auction] 逻辑块失败 %s: %s' % (_s5.get('name'), repr(_le)[:40]))
+        _mn8 = str((_v8 or {}).get('main') or _s5.get('industry') or '') or '主营构成未取到'
+        _mn8 = _mn8.split('（')[0].strip()
+        _lg_blocks.append('<div style="font-size:12px;color:#aeb6c2;line-height:1.85;'
+                          'border-bottom:1px solid #1c2431;padding:4px 2px;">'
+                          '<span style="color:%s;display:inline-block;width:26px;">%d</span>'
+                          '<b style="color:#e9ecef;">%s</b>'
+                          '<span style="color:%s;font-size:11px;"> %s</span>'
+                          '<span style="color:%s;"> · %s</span>'
+                          '<span style="color:#8a93a3;"> · %s</span>'
+                          '<span style="color:#7b8494;"> ｜ 最近一条是 %s 的%s，没有非主营新业务</span></div>'
+                          % (GREY, _i8, _s5.get('name') or '',
+                          GREY, _s5.get('code') or '',
+                          (_c(_pc5b)), ('%+.1f%%' % _pc5b), _mn8,
+                          str((_v8 or {}).get('date') or '最近'),
+                          (str((_v8 or {}).get('dark') or '').split('——')[0].strip() or '例行公告')))
     if not _lg_blocks:
-        _lg_blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">今日竞价池为空，不硬凑个股；先读下方道恩范本掌握挖逻辑的方法。</div>')
-    inner = (sec_sent_html + _own_html
-             + '<div style="margin-top:8px;font-size:14px;font-weight:800;color:#ff922b;">🎯 竞价票逐只公司逻辑深挖（明面锚→暗线→同源→证据→风险锚→读法）</div>'
-             + ''.join(_lg_blocks) + _dawn_exemplar() + pos_cap_line(emotion, None))
+        _lg_blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">'
+                          '今日竞价池为空，不硬凑个股。</div>')
+    _skip_note = ''
+    if _n_skipped > 0:
+        _skip_note = ('<div style="font-size:11.5px;color:#8a93a3;line-height:1.6;margin-top:8px;">'
+                      '※ 上面还有 %d 只过了闸门但没展开公司逻辑（一次生成时间不够），'
+                      '名单在下一批推送里补齐，不静默省略。</div>' % _n_skipped)
+    _n_show = len(tops or [])
+    _page_note = ''
+    try:
+        if _CLIST_PAGES and _CLIST_PAGES < 3:
+            _page_note = ('<div style="margin-top:5px;font-size:11px;color:#8a93a3;line-height:1.6;">'
+                          '※ 涨幅榜这次只取到 %d/3 页（数据源降级），过闸门的只数会偏少，'
+                          '不是筛选变严了。</div>' % _CLIST_PAGES)
+    except Exception:
+        _page_note = ''
+    inner = (sec_sent_html + _own_html + _cnt_line + _page_note
+             + ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
+                '🎯 前三只速览</div>' + (''.join(_brief) if _brief else
+                '<div style="font-size:12.5px;color:#9aa4b2;">今日无票过闸门。</div>'))
+             + ('<div style="margin-top:12px;font-size:14px;font-weight:800;color:#ff922b;">'
+                '📚 逐只公司逻辑与证据（共 %d 只；其中挖到非主营新赛道的已展开，其余一行带过）</div>' % _n_show)
+             + ''.join(_lg_blocks) + _skip_note + pos_cap_line(emotion, None))
     _ex.shutdown(wait=False)
     return _wrap(inner, '🔔', title, show_reson=False)
 
@@ -23688,7 +23813,7 @@ _DIG_PRI_BIZ = ('合同', '中标', '供货', '订单', '合作', '认证', '资
 
 
 def _dig_path():
-    return os.path.join(_AU_KL_PATH, 'dig_%s.json' % _bj_now().strftime('%Y%m%d'))
+    return os.path.join(_AU_KL_PATH, 'dig_v5_%s.json' % _bj_now().strftime('%Y%m%d'))
 
 
 def _dig_load():
@@ -23802,6 +23927,11 @@ def _dig_stage(body):
     return hard, soft, cap, out
 
 
+_BAD_PARTNER = ('汇率', '环境', '变化', '叠加', '市场', '行业', '风险', '政策', '需求', '价格',
+                '成本', '客户', '订单', '产能', '产品', '业务', '战略', '布局', '趋势', '竞争',
+                '宏观', '板块', '资金', '预期', '公司治理')
+
+
 def _dig_partner(body):
     """从公告正文认出交易对手方全名 + 它是干什么的。
     小白看到「向燧原采购」根本不知道燧原是谁，暗线必须把对手方身份说清。"""
@@ -23809,6 +23939,10 @@ def _dig_partner(body):
     m = re.search(r'与([\u4e00-\u9fa5A-Za-z（）()]{4,30}(?:公司|集团|研究院|中心))', body)
     if m:
         full = m.group(1)
+        # 「与汇率环境变化叠加公司」这种是正文里的普通句子，不是对手方名字。
+        # 抽出来当对手方会让暗线变成笑话，直接丢掉。
+        if any(k in full for k in _BAD_PARTNER):
+            full = ''
     if not full:
         m = re.search(r'公司名称[：:]\s*([\u4e00-\u9fa5A-Za-z（）()]{4,30}(?:公司|集团))', body)
         if m:
@@ -23850,9 +23984,27 @@ _DIG_LADDER = (
 
 
 _DIG_GOV = ('董事会', '股东会', '股东大会', '委员会', '辞职', '聘任', '补选', '换届',
+            # 注销回购股份、减少注册资本是股本变动，不是资产处置；原来被当成「剥离」
+            '注销部分回购', '减少注册资本', '回购股份', '注册资本', '股权激励', '限制性股票',
+            '业绩说明会', '投资者关系活动记录', '募集资金', '三方监管', '监管协议', '专户存储',
+            # 股东层面与股本层面的动作不是公司业务：减持、战略配售、限售解禁、优先购买权
+            '减持', '增持', '限售', '解禁', '上市流通', '配售', '资管计划', '优先购买权',
+            '持股变动', '权益变动', '询价转让', '员工持股', '优先认购权', '放弃参股', '放弃控股',
             '制度', '细则', '议事规则', '法律意见', '汇总表', '专项报告', '转股情况',
             '工作细则', '管理办法', '决议公告', '律师', '核查意见')
 _DIG_CB = ('转股价格', '向下修正', '赎回', '回售')
+
+# 没有非主营新赛道时，按档位只说一句中性事实，不许把动作讲成转型故事
+_DIG_NEUTRAL = {
+    '产品获批/资质落地': '拿到的是批文或资格，变成收入要等实际发货和回款',
+    '重大合同/合作': '签的是合同或合作，金额与落地节奏要看后续订单',
+    '资产出售/剥离': '这是一次处置，多半一次性，不等于新业务',
+    '收购/并表扩张': '要看参股比例和是否并表，没写清就不能当业绩',
+    '再融资/扩产': '钱到位和产能释放都有周期，短期报表看不到',
+    '转债条款变动': '动的是融资结构和转股条款，不是经营层面',
+    '财务资助/担保': '这是给子公司或关联方的信用支持，不是新业务',
+    '治理与人事': '全是制度、人事和股本，没有业务动作',
+}
 
 
 def _dig_ladder(t):
@@ -24229,7 +24381,88 @@ def _open_real_lines(f):
     return ls
 
 
-def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None):
+def _clean_ann(t):
+    """公告标题去掉公司全名和「的公告」这种电报腔：
+    「海南双成药业股份有限公司关于公司通过药品GMP符合性检查的公告」→「通过药品GMP符合性检查」"""
+    t = str(t or '').strip()
+    t = re.sub(r'^[一-龥A-Za-z0-9（）()·]{2,24}?(?:股份有限公司|有限责任公司|有限公司)', '', t)
+    t = t.replace('关于公司', '关于')
+    t = re.sub(r'(暨|的)?公告$', '', t).strip()
+    t = re.sub(r'^(暨|的)', '', t).strip()
+    t = re.sub(r'^关于', '', t).strip()
+    return t or str(t)
+
+
+def _open_brief(s_, i, mine=None):
+    """前三只速览：一只两行。第一行名字/代码/竞价涨幅/量能/位置，第二行一句结论。
+    不铺六层，速览就是让人三秒知道这三只是什么货色。"""
+    code = str(s_.get('code') or '')
+    name = s_.get('name') or code
+    pct = float(s_.get('pct') or 0)
+    f = _open_real(code, name, s_)
+    _vq = f.get('vq')
+    _pos = f.get('pos60')
+    _bits = []
+    if _vq is not None:
+        _bits.append('量 %s' % ('%.1f倍' % (_vq / 100.0) if _vq >= 100 else '%.0f%%' % _vq))
+    elif f.get('turn'):
+        _bits.append('换手 %.2f%%' % f['turn'])
+    if _pos is not None:
+        _bits.append('60日位 %.0f%%' % _pos)
+    if f.get('chg5') is not None:
+        _bits.append('近5日 %+.1f%%' % f['chg5'])
+    _meta = ' · '.join(_bits) or '数据未取到'
+    _md = mine or {}
+    _one = str(_md.get('dark') or '').strip()
+    if not _one:
+        try:
+            _d = _open_dig(code, name) or {}
+            _one = str(_d.get('dark') or '').strip()
+        except Exception:
+            _one = ''
+    _dv = {}
+    if _one:
+        try:
+            _dv = _open_dig(code, name) or {}
+        except Exception:
+            _dv = {}
+        _lab = _one.split('——')[0].strip()
+        _evd = str(_dv.get('evid') or '').strip()
+        if _lab and _evd and '治理' not in _lab:
+            # 公告标题对小白是废话（「投资者关系管理信息20261117」），
+            # 换成正文里公司自己那句话，配上赛道标签，一句能读懂。
+            _evd = re.sub(r'^(答复|答|回复)[：:]', '', _evd)
+            _p1 = _evd.split('。')[0]
+            if len(_p1) > 58:
+                _p1 = _p1[:58].rstrip('，、；') + '…'
+            _one = '%s，%s' % (_clean_ann(_lab), _clean_ann(_p1))
+    if _one and '治理与人事' in _one:
+        # 速览是给人三秒看懂的，不能把「治理与人事」当公司逻辑摆出来
+        _mn = ''
+        try:
+            _dd = _open_dig(code, name) or {}
+            _mn = str(_dd.get('main', '') or '')
+        except Exception:
+            _mn = ''
+        _mn = _mn.split('（')[0].strip()
+        _one = ('主营%s，近 120 天公告只到治理与股本变动，没有业务催化，涨的是板块'
+                % _mn) if _mn else '近 120 天公告只到治理与股本变动，没有业务催化，涨的是板块'
+    if not _one:
+        _one = '公司逻辑本次没挖到，只认盘面'
+    if len(_one) > 78:
+        _one = _one[:78].rstrip('，、；') + '…'
+    return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:8px 10px;margin:6px 0;">'
+            '<div style="font-size:13.5px;color:#e9ecef;"><b style="color:%s;">%d. %s</b>'
+            '<span style="color:%s;font-size:11.5px;"> %s</span>'
+            '<b style="color:%s;float:right;">%+.2f%%</b></div>'
+            '<div style="font-size:11.5px;color:%s;margin-top:3px;">%s</div>'
+            '<div style="font-size:12px;color:#c9d1dd;margin-top:3px;line-height:1.6;">%s</div></div>'
+            % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
+               GREY, _meta, _one))
+
+
+def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None,
+                      no_risk=False):
     lv = _open_levels(code) if show_levels else None
     ind = _open_ind(code)
     ver = _OPEN_VERIFIED.get(str(code)) or mine
@@ -24257,12 +24490,58 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, sh
             h.append('<div style="font-size:12px;color:%s;margin-top:2px;">竞价高开 %.2f%% → 现在 <b style="color:%s">%+.2f%%</b>　%s</div>'
                      % (GREY, bid_pct, (RED if now_pct >= 0 else GREEN), now_pct, bwhy))
     if ver:
+        # 只有治理与人事公告的票：铺 ②③④ 三层只会每只印同一句话（用户最烦这个）。
+        # 改成一层说清它自己最新那条公告是什么，再压一行量价，不用模板句凑层数。
+        _gov_only = (ver.get('from') == 'dig_act' and '治理与人事' in str(ver.get('dark', '')))
         h.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:5px;">① 明面锚：%s</div>' % ver.get('main', ind))
+        if ver.get('from') == 'dig_act':
+            _dk = str(ver.get('dark', ''))
+            _lab1, _t1 = (_dk.split('——', 1) + [''])[:2] if '——' in _dk else (_dk, '')
+            _neu = _DIG_NEUTRAL.get(_lab1.strip(), '这是公司层面的例行动作，不构成新业务')
+            if _lab1.strip() == '治理与人事':
+                h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">'
+                         '② 公司这一层：近 120 天公告只到治理与股本变动，最新一条《%s》（%s）——%s；'
+                         '今天这笔钱是板块和资金给的，公司没给逻辑</div>'
+                         % (_t1 or _dk, ver.get('date', ''), _neu))
+            else:
+                h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:3px;">'
+                         '② 公司这一层：近 120 天最实质的一条是《%s》（%s），算「%s」——%s；'
+                         '没有非主营新赛道，今天的钱不是这条公告给的</div>'
+                         % (_t1 or _dk, ver.get('date', ''), _lab1.strip(), _neu))
+            # 证据只在正文真有内容时才印，标题复读一遍没有意义
+            _evn = str(ver.get('evid', '') or '')
+            if len(_evn) > 26 and _evn.strip() != (_t1 or '').strip():
+                if len(_evn) > 130:
+                    _cutn = _evn.find('。', 40)
+                    _evn = (_evn[:_cutn + 1] if 40 < _cutn <= 150 else _evn[:130].rstrip('，、；') + '…')
+                h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">'
+                         '③ 证据：%s（%s·%s）</div>' % (_evn, ver.get('src', ''), ver.get('date', '')))
+            _ftg = []
+            if _rf.get('vq') is not None:
+                _ftg.append('%s量是昨天的 %.1f%%' % ('竞价' if _rf.get('is_bid') else '当日', _rf['vq']))
+            if _rf.get('pos60') is not None:
+                _ftg.append('价在 60 日区间 %.0f%% 位置' % _rf['pos60'])
+            if _rf.get('turn'):
+                _ftg.append('换手 %.2f%%' % _rf['turn'])
+            if _ftg:
+                h.append('<div style="font-size:11.5px;color:#6b7280;line-height:1.6;margin-top:4px;'
+                         'border-top:1px solid #243044;padding-top:4px;">量价脚注：%s</div>' % '｜'.join(_ftg))
+            h.append('</div>')
+            return ''.join(h)
         _d2lab = ('② 公司当前动作（本行内，没挖到非主营新赛道）'
                   if ver.get('from') == 'dig_act' else '② 暗线延伸（非主营）')
         _d2col = '#9aa4b2' if ver.get('from') == 'dig_act' else '#e9d18a'
+        _dkv = str(ver.get('dark', '') or '')
+        # 调研记录/管理信息这类文档标题本身没有信息量，换成正文里公司自己讲的那句事实
+        if '——' in _dkv:
+            _lt, _tt2 = _dkv.split('——', 1)
+            if re.search(r'投资者关系|调研|管理信息|记录表', _tt2):
+                _ev2 = re.sub(r'^(答复|答|回复)[：:]|^[（(]\d+[）)]', '', str(ver.get('evid', '') or '')).strip()
+                _f2 = _ev2.split('。')[0][:52]
+                if len(_f2) > 12:
+                    _dkv = '%s——%s' % (_lt, _f2)
         h.append('<div style="font-size:12.5px;color:%s;line-height:1.75;margin-top:3px;">%s：%s</div>'
-                 % (_d2col, _d2lab, ver.get('dark', '')))
+                 % (_d2col, _d2lab, _dkv))
         h.append('<div style="font-size:12px;color:#9aa4b2;line-height:1.7;margin-top:2px;">③ 同源逻辑：%s</div>' % ver.get('link', ''))
         _ev = str(ver.get('evid', '') or '')
         # 证据原文太长会把卡撑爆，截到第一个完整句末为止，最多 130 字
@@ -24271,8 +24550,10 @@ def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, sh
             _ev = (_ev[:_cut + 1] if 40 < _cut <= 150 else _ev[:130].rstrip('，、；') + '…')
         h.append('<div style="font-size:12px;color:#66d9e8;line-height:1.7;margin-top:2px;">④ 证据：%s（%s·%s）</div>'
                  % (_ev, ver.get('src', ''), ver.get('date', '')))
-        h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⑤ 风险锚：%s</div>' % ver.get('risk', ''))
-        h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">⑥ 读法：%s</div>' % str(ver.get('teach','')).replace('读法：','',1))
+        # 2026-12-01 用户指令：竞价观察卡删掉风险锚与读法两层，只保留公司逻辑与证据
+        if not no_risk:
+            h.append('<div style="font-size:12px;color:#ff8787;line-height:1.7;margin-top:2px;">⑤ 风险锚：%s</div>' % ver.get('risk', ''))
+            h.append('<div style="font-size:12px;color:#b197fc;line-height:1.7;margin-top:2px;">⑥ 读法：%s</div>' % str(ver.get('teach','')).replace('读法：','',1))
         if ver.get('note'):
             h.append('<div style="font-size:11.5px;color:#8a93a3;line-height:1.6;margin-top:3px;">※ %s</div>' % ver['note'])
         # 量价只作脚注压成一行：用户要的是公司逻辑，不是数据罗列
