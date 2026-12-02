@@ -1157,6 +1157,37 @@ def get_klines(code, n=20):
     return _kl
 
 
+def _kl_vol_fix(arr):
+    """日K量单位归一：腾讯实时今日bar是「手」，东财历史bar是「股」，同一数组里混着。
+    以数组中位数为基准，明显小两个数量级、乘100又回到量级内的那根，按手→股换算。"""
+    try:
+        if not arr or len(arr) < 3:
+            return arr
+        vs = sorted([float(r[5]) for r in arr if len(r) > 5 and float(r[5] or 0) > 0])
+        if len(vs) < 3:
+            return arr
+        med = vs[len(vs) // 2]
+        # 整列口径：腾讯历史/东财给股，腾讯盘中给手。A股单日成交量中位数 < 300 万时基本是「手」，
+        # 整列统一 ×100 归到股；再逐根补一次混源的情况。
+        if med < 3.0e6:
+            for r in arr:
+                try:
+                    r[5] = float(r[5] or 0) * 100.0
+                except Exception:
+                    pass
+            med = med * 100.0
+        for r in arr:
+            try:
+                v = float(r[5] or 0)
+                if 0 < v < med / 25.0 and v * 100.0 >= med / 5.0:
+                    r[5] = v * 100.0
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return arr
+
+
 def _get_klines_raw(code, n=20):
     url = f'https://ifzq.gtimg.cn/appstock/app/fqkline/get?param={code},day,,,{n},qfq'
     try:
@@ -1166,7 +1197,7 @@ def _get_klines_raw(code, n=20):
             node = _data.get(code, {}) or {}
             ks = node.get('qfqday') or node.get('day') or []
             if ks:
-                return ks
+                return _kl_vol_fix(ks)
     except Exception:
         pass
     # 腾讯接口限流/异常（HTTP 501）时回退东财，再退新浪；两家以上都给不出才认失败
@@ -1174,11 +1205,11 @@ def _get_klines_raw(code, n=20):
         try:
             k = _klines_em(code, n)
             if k:
-                return k
+                return _kl_vol_fix(k)
         except Exception:
             time.sleep(0.4)
     try:
-        return _klines_sina(code, n)
+        return _kl_vol_fix(_klines_sina(code, n) or [])
     except Exception:
         return []
 
@@ -3474,6 +3505,25 @@ def _clist_gainers():
             break
     if not rows:
         rows = _clist_gainers_alt()
+    # 2026-12-02：竞价时段东财 clist 常返回半截（大量空壳行被丢），2026-12-02 09:27 只凑到 45 只，
+    # 结果过闸门只剩 2 只。有效行 < 120 时用新浪涨幅榜补齐（同口径 code/name/pct/vol/turn），
+    # 只补缺，不覆盖东财行（东财有量比/行业/上市日）。
+    if rows and len(rows) < 120:
+        try:
+            _alt = _clist_gainers_alt() or []
+            _have = set(str(x.get('code') or '') for x in rows)
+            _add = 0
+            for x in _alt:
+                c = str(x.get('code') or '')
+                if c and c not in _have:
+                    _have.add(c)
+                    rows.append(x)
+                    _add += 1
+            if _add:
+                print('[auction] 东财涨幅榜只有 %d 只有效行，新浪补 %d 只，池子 %d 只'
+                      % (len(rows) - _add, _add, len(rows)))
+        except Exception as _pe:
+            print('[auction] 池子补全失败:', repr(_pe)[:50])
     for x in rows:
         if x.get('industry') and x['industry'] != '其他':
             _IND_CACHE[str(x['code'])] = x['industry']
@@ -8287,7 +8337,7 @@ def build_auction(title='竞价观察'):
                         vq_ratio = float(q['vol']) * 100.0 / float(_pv) * 100.0
                         # 接口有时给「手」有时给「股」，差 100 倍。正常个股当日量占昨量
                         # 不会到 4000%（40 倍），超了就说明单位错了，按手重算。
-                        if vq_ratio > 4000:
+                        if vq_ratio > 600:
                             vq_ratio = vq_ratio / 100.0
                 if vq_ratio is None and q.get('vol'):
                     # 备用通道：_au_klines 的量本身就是手，跟 q['vol'] 同口径，直接比
@@ -8297,7 +8347,7 @@ def build_auction(title='竞价观察'):
                         _pv2 = _a5[-2][5] if str(_a5[-1][0])[:10] == _td1 else _a5[-1][5]
                         if float(_pv2) > 0:
                             vq_ratio = float(q['vol']) / float(_pv2) * 100.0
-                            if vq_ratio > 4000:
+                            if vq_ratio > 600:
                                 vq_ratio = vq_ratio / 100.0
             except Exception:
                 pass
@@ -8811,15 +8861,14 @@ def build_auction(title='竞价观察'):
                           GREY, (_ind7 + '·' if _ind7 else ''),
                           (('%.0f分' % _sc7) if _sc7 > 0 else '未评分')))
     _cnt_line = ('<div style="margin-top:8px;padding:8px 11px;background:#1c2830;border-left:4px solid %s;'
-                 'border-radius:8px;font-size:13.5px;color:#e9ecef;line-height:1.6;">'
-                 '符合筛选 <b style="color:%s;font-size:16px;">%d</b> 只，全部列出（全市场涨幅榜 %d 只 → '
-                 '过板块/ST/次新/高开/换手 %d 只 → 过量能与近5日涨幅 %d 只）</div>'
-                 % (GOLD, GOLD, len(tops or []), _n_all, _n_cheap, _n_cands))
+                 'border-radius:8px;font-size:14px;color:#e9ecef;">'
+                 '符合筛选 <b style="color:%s;font-size:17px;">%d</b> 只</div>'
+                 % (GOLD, GOLD, len(tops or [])))
     # —— 前三只速览 ——
     _brief = []
     for _i6, _s6 in enumerate((tops or [])[:3], 1):
         try:
-            _brief.append(_open_brief(_s6, _i6, (ds_map or {}).get(_s6.get('name'))))
+            _brief.append(_open_brief(_s6, _i6, (ds_map or {}).get(_s6.get('name')), heat))
         except Exception as _be:
             print('[auction] 速览行失败 %s: %s' % (_s6.get('name'), repr(_be)[:40]))
     # —— 后面：逐只公司逻辑与证据（全量，不省略）——
@@ -8830,41 +8879,18 @@ def build_auction(title='竞价观察'):
     for _i8, _s5 in enumerate((tops or []), 1):
         if AUCTION_DIG_BUDGET and (time.time() - _t_dig) > AUCTION_DIG_BUDGET:
             _n_skipped = len(tops) - _i8 + 1
-            print('[auction] 公司逻辑展开超预算 %.0fs，剩 %d 只未展开（卡面会写明）'
+            print('[auction] 逐只展开超预算 %.0fs，剩 %d 只未展开'
                   % (time.time() - _t_dig, _n_skipped))
             break
-        _mine5 = (ds_map or {}).get(_s5.get('name')) or None
-        _pc5b = float(_s5.get('pct') or 0)
-        # 先问一次挖掘层：挖到非主营新赛道才铺层，否则一行带过，不硬凑六层
-        _v8 = None
         try:
-            _v8 = _open_dig(_s5.get('code'), _s5.get('name'))
-        except Exception as _e8:
-            _v8 = None
-        if _v8 and _v8.get('from') != 'dig_act' and not _mine5:
-            try:
-                _lg_blocks.append(_open_logic_block(_s5.get('code'), _s5.get('name'), _pc5b, _pc5b,
-                                                    mine=_mine5, show_levels=False, row=_s5,
-                                                    no_risk=True))
+            _lg_blocks.append(_au_block(_s5, _i8, (ds_map or {}).get(_s5.get('name')), heat))
+            if (ds_map or {}).get(_s5.get('name')):
                 _n_deep += 1
-                continue
-            except Exception as _le:
-                print('[auction] 逻辑块失败 %s: %s' % (_s5.get('name'), repr(_le)[:40]))
-        _mn8 = str((_v8 or {}).get('main') or _s5.get('industry') or '') or '主营构成未取到'
-        _mn8 = _mn8.split('（')[0].strip()
-        _lg_blocks.append('<div style="font-size:12px;color:#aeb6c2;line-height:1.85;'
-                          'border-bottom:1px solid #1c2431;padding:4px 2px;">'
-                          '<span style="color:%s;display:inline-block;width:26px;">%d</span>'
-                          '<b style="color:#e9ecef;">%s</b>'
-                          '<span style="color:%s;font-size:11px;"> %s</span>'
-                          '<span style="color:%s;"> · %s</span>'
-                          '<span style="color:#8a93a3;"> · %s</span>'
-                          '<span style="color:#7b8494;"> ｜ 最近一条是 %s 的%s，没有非主营新业务</span></div>'
-                          % (GREY, _i8, _s5.get('name') or '',
-                          GREY, _s5.get('code') or '',
-                          (_c(_pc5b)), ('%+.1f%%' % _pc5b), _mn8,
-                          str((_v8 or {}).get('date') or '最近'),
-                          (str((_v8 or {}).get('dark') or '').split('——')[0].strip() or '例行公告')))
+        except Exception as _le:
+            print('[auction] 逐只块失败 %s: %s' % (_s5.get('name'), repr(_le)[:40]))
+            _lg_blocks.append('<div style="font-size:12.5px;color:#aeb6c2;line-height:1.7;'
+                              'border-bottom:1px solid #1c2431;padding:5px 2px;">%d %s %s</div>'
+                              % (_i8, _s5.get('name') or '', _s5.get('code') or ''))
     if not _lg_blocks:
         _lg_blocks.append('<div style="font-size:12.5px;color:#9aa4b2;line-height:1.7;margin:6px 0;">'
                           '今日竞价池为空，不硬凑个股。</div>')
@@ -8882,13 +8908,15 @@ def build_auction(title='竞价观察'):
                           '不是筛选变严了。</div>' % _CLIST_PAGES)
     except Exception:
         _page_note = ''
-    inner = (sec_sent_html + _own_html + _cnt_line + _page_note
+    # 2026-12-02 用户指令：只留个股和个股信息，规则性板块（情绪周期/档位建议/漏斗链/仓位公式）全部不印
+    _brief_n = min(3, len(tops or []))
+    inner = (_own_html + _cnt_line
              + ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
-                '🎯 前三只速览</div>' + (''.join(_brief) if _brief else
-                '<div style="font-size:12.5px;color:#9aa4b2;">今日无票过闸门。</div>'))
+                '🎯 速览（前 %d 只）</div>' % _brief_n + (''.join(_brief) if _brief else
+                '<div style="font-size:12.5px;color:#9aa4b2;">今天没有票过闸门。</div>'))
              + ('<div style="margin-top:12px;font-size:14px;font-weight:800;color:#ff922b;">'
-                '📚 逐只公司逻辑与证据（共 %d 只；其中挖到非主营新赛道的已展开，其余一行带过）</div>' % _n_show)
-             + ''.join(_lg_blocks) + _skip_note + pos_cap_line(emotion, None))
+                '📚 逐只（%d 只）</div>' % _n_show)
+             + ''.join(_lg_blocks) + _skip_note)
     _ex.shutdown(wait=False)
     return _wrap(inner, '🔔', title, show_reson=False)
 
@@ -24381,6 +24409,230 @@ def _open_real_lines(f):
     return ls
 
 
+_CONC_CACHE = {}
+_CONC_NOISE = ('板块', '连续亏损', '摘帽', '融资融券', '重仓', '预增', '预盈', '破净', '送转',
+               '创投', '转债', 'MSCI', '标准普尔', '富时罗素', '深股通', '沪股通', '股权转让',
+               '参股', '社保', 'QFII', '基金', '回购', '减持', '质押', '解禁', '限售',
+               '龙虎榜', '指数', '中证', '上证', '深证', 'Ⅱ', 'Ⅲ', '债', '标的', '折算')
+_CONC_SKIPWORD = ('经营范围', '优势', '地位', '实力', '品牌', '协同', '客户资源', '共识', '壁垒',
+                  '研发实力', '创新能力', '竞争力', '风险', '分红', '股利', '利润分配', '市值管理',
+                  '投资者关系', '治理', '股权激励', '薪酬', '内部控制', '公司章程')
+
+
+def _conc_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
+                        'concept_v1_%s.json' % _bj_now().strftime('%Y%m%d'))
+
+
+def _conc_load():
+    global _CONC_CACHE
+    if _CONC_CACHE:
+        return
+    try:
+        with open(_conc_path(), encoding='utf-8') as f:
+            _CONC_CACHE.update(json.load(f) or {})
+    except Exception:
+        pass
+
+
+def _conc_save():
+    try:
+        os.makedirs(os.path.dirname(_conc_path()), exist_ok=True)
+        tmp = _conc_path() + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(_CONC_CACHE, f, ensure_ascii=False)
+        os.replace(tmp, _conc_path())
+    except Exception:
+        pass
+
+
+def _concept_of(code):
+    """东财 F10 核心题材：所属板块（真概念）+ 公司自己写的业务/题材段落。
+    这是「题材」而不是「主营明面」的来源，全部是公司披露原文。"""
+    c6 = _pure_code(code)
+    if not c6:
+        return {}
+    _conc_load()
+    if c6 in _CONC_CACHE:
+        return _CONC_CACHE[c6] or {}
+    out = {'boards': [], 'themes': []}
+    try:
+        import urllib.request
+        import gzip as _gz
+        pre = 'SH' if c6.startswith('6') else 'SZ'
+        u = ('https://emweb.securities.eastmoney.com/PC_HSF10/CoreConception/PageAjax?code=%s%s'
+             % (pre, c6))
+        _rq = urllib.request.Request(u, headers={
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+            'Referer': 'https://emweb.securities.eastmoney.com/',
+            'Accept-Encoding': 'gzip'})
+        _raw = urllib.request.urlopen(_rq, timeout=12).read()
+        if _raw[:2] == b'\x1f\x8b':
+            _raw = _gz.decompress(_raw)
+        txt = _raw.decode('utf-8', 'ignore')
+        ok = bool(txt)
+        if ok and txt:
+            d = json.loads(txt)
+            _bd = []
+            for x in (d.get('ssbk') or []):
+                b = str(x.get('BOARD_NAME') or '').strip()
+                if b and not any(k in b for k in _CONC_NOISE):
+                    _bd.append(b)
+            out['boards'] = _bd[:8]
+            for x in (d.get('hxtc') or []):
+                k = str(x.get('KEYWORD') or '').strip()
+                t = str(x.get('MAINPOINT_CONTENT') or '').strip()
+                if not k or len(t) < 40:
+                    continue
+                if any(w in k for w in _CONC_SKIPWORD):
+                    continue
+                out['themes'].append({'k': k, 't': t})
+    except Exception as e:
+        print('[auction] 题材取数失败 %s: %s' % (c6, repr(e)[:40]))
+    _CONC_CACHE[c6] = out
+    _conc_save()
+    return out
+
+
+def _au_theme(code, name, ind='', heat=None, boards=None):
+    """挑一条最能代表今天这波钱的题材线：优先命中当日热点词/行业，其次叫「××业务」的那段，
+    只用公司披露里的原话，不套模板。返回 (题材名, 公司自己的那句事实)。"""
+    c = _concept_of(code) or {}
+    _bd = c.get('boards') or (boards or [])
+    themes = c.get('themes') or []
+    _keys = []
+    if heat:
+        try:
+            _keys = [str(k) for k in (heat.keys() if hasattr(heat, 'keys') else heat)][:12]
+        except Exception:
+            _keys = []
+    if ind:
+        _keys.append(str(ind))
+    _pick = None
+    _best = -99
+    for t in themes:
+        if any(w in str(t.get('k') or '') for w in ('分红', '股利', '利润分配', '市值管理',
+                                                   '治理', '股权激励', '投资者关系', '薪酬')):
+            continue
+        _sc = 0
+        _tx = t['t'][:400]
+        if any(w in _tx[:30] for w in ('秉持', '依托', '始终', '注重', '致力于', '锚定', '统筹',
+                                     '坚持', '围绕', '为进一步', '面对', '凭借', '发挥', '借助')):
+            continue
+        if '业务' in t['k'] or '板块' in t['k'] or '主营' in t['k']:
+            _sc += 2
+        if re.search(r'\d+(\.\d+)?\s*(亿|万|%)|\d{4}\s*年', _tx):
+            _sc += 2
+        if any(w in _tx for w in ('中标', '签订', '投产', '量产', '送样', '取得', '订单',
+                                 '项目', '交付', '供货', '获批', '扩产', '收购', '建成')):
+            _sc += 3
+        if any(w in _tx[:40] for w in ('行业', '市场', '根据', '随着', '近年来', '我国', '规划', '宏观')):
+            _sc -= 3
+        if any(w in _tx[:30] for w in ('秉持', '依托', '始终', '注重', '致力于', '锚定', '统筹',
+                                     '坚持', '围绕', '为进一步', '凭借', '发挥', '借助')):
+            _sc -= 3
+        _hard = bool(re.search(r'\d+(\.\d+)?\s*(亿|万|%|元|个|家|台|吨|条|项|人|座)', _tx)) or any(
+            w in _tx for w in ('中标', '签订', '投产', '量产', '送样', '取得订单', '交付',
+                              '供货', '获批', '扩产', '收购', '建成投产', '开发完成', '完成建设',
+                              '落地', '投运', '上线', '发布', '推出')) \
+            or (re.search(r'20(2[4-6])\s*年', _tx) and any(
+                w in _tx for w in ('收入', '订单', '业务', '客户', '产能', '销量', '项目')))
+        if not _hard:
+            continue
+        _ys = re.findall(r'20(\d{2})\s*年', _tx)
+        if _ys:
+            _ymax = max(int(x) for x in _ys)
+            if _ymax < 2023:
+                _sc -= 4
+            elif _ymax >= 2025:
+                _sc += 2
+        if any(w in _tx for w in ('尚未', '不涉及', '没有开展', '不会', '暂不')):
+            _sc -= 4
+        if any(k and (k in t['k'] or (len(k) >= 2 and k in _tx[:120])) for k in _keys):
+            _sc += 2
+        if _sc > _best:
+            _best, _pick = _sc, t
+    # 没有「近两年事实」也没有「业务/数字」的段落，一律不拿来当题材
+    if _best < 2:
+        _pick = None
+    if not _pick:
+        return ('', '')
+    _lab = str(_pick['k']).strip()
+    _txt = re.sub(r'\s+', '', str(_pick['t']))
+    _sents = re.split(r'[。；]', _txt)
+    _fact = ''
+    for _x in _sents:
+        _x = _x.strip()
+        if len(_x) >= 18 and (re.search(r'\d', _x) or any(w in _x for w in ('中标', '签订', '投产', '量产', '送样', '取得', '完成', '突破', '增长', '订单', '项目'))):
+            _fact = _x
+            break
+    if not _fact:
+        _fact = (_sents[0] if _sents and len(_sents[0]) >= 18 else '') or _txt
+    if len(_fact) > 96:
+        _cut = _fact.find('，', 40)
+        _fact = (_fact[:_cut] if 40 < _cut <= 96 else _fact[:96].rstrip('，、；') + '…')
+    return (_lab, _fact)
+
+
+def _clean_body(t, n=80):
+    """公告正文/题材段清洗：去掉中文字之间被拆出来的空格、连续标点，再截到一句完整话。"""
+    t = re.sub(r'\s+', '', str(t or ''))
+    t = re.sub(r'(\\u3000)', '', t)
+    t = re.sub(r'，{2,}', '，', t)
+    t = re.sub(r'[（(]\d{1,2}[）)]', '', t)
+    t = re.sub(r'^[（(]\d+[）)]', '', t)
+    t = re.sub(r'^\d+\s*[.、)）]\s*', '', t)
+    t = re.sub(r'^(答复|回答|答|回复)[：:]', '', t).strip()
+    t = re.sub(r'^尊敬的投资者[^，,。]*[，,。]?', '', t).strip()
+    t = re.sub(r'^[^？?]{0,36}[？?]\s*(答[：:]?)?', '', t).strip()
+    t = re.sub(r'^[一二三四五六七八九十]+、', '', t)
+    t = re.sub(r'^(问题|提问)[一二三四五六七八九十\d]+[：:]', '', t)
+    t = re.sub(r'^投资者提出的主要问题及公司回复[^：:]*[：:]?', '', t)
+    t = re.sub(r'^(二、)?公司(回复|答复)[：:]', '', t)
+    if len(t) > n:
+        _c = t.find('。', int(n * 0.5))
+        t = (t[:_c + 1] if int(n * 0.5) < _c <= n + 20 else t[:n].rstrip('，、；') + '…')
+    return t
+
+
+def _au_tag_src(lab, bds=None):
+    """标签取题材名的第一个词组，取不到再退到概念板块名，绝不截半个词。"""
+    s0 = str(lab or '')
+    for sep in ('与', '、', '·', '｜'):
+        s0 = s0.split(sep)[0]
+    s0 = s0.replace('业务', '').strip()
+    if s0:
+        return s0[:6]
+    for b in (bds or []):
+        b = re.sub(r'(Ⅱ|Ⅲ|II|III)$', '', str(b)).strip()
+        if b:
+            return b[:6]
+    return None
+
+
+def _au_tags(f, tags_theme=None):
+    """每只票都带标签：按它自己的量与位置分，不是全池一句话。"""
+    t = []
+    pos, vq, chg5, turn = f.get('pos60'), f.get('vq'), f.get('chg5'), f.get('turn')
+    if vq is not None and vq >= 300:
+        t.append(('天量竞价', '#d9480f'))
+    if pos is not None and pos >= 80:
+        t.append(('高位换手', '#b1852e'))
+    elif pos is not None and pos <= 40 and (vq or 0) >= 150:
+        t.append(('低位爆量', '#c2504a'))
+    if chg5 is not None and chg5 >= 15:
+        t.append(('近5日强势', '#e03131'))
+    if turn and turn >= 8:
+        t.append(('换手活跃', '#9c36b5'))
+    elif vq is not None and 0 < vq < 50:
+        t.append(('缩量高开', '#6b7280'))
+    if tags_theme:
+        t.append((tags_theme, '#2f8fa1'))
+    if not t:
+        t.append(('温和放量', '#5c7cfa'))
+    return t[:4]
+
+
 def _clean_ann(t):
     """公告标题去掉公司全名和「的公告」这种电报腔：
     「海南双成药业股份有限公司关于公司通过药品GMP符合性检查的公告」→「通过药品GMP符合性检查」"""
@@ -24393,72 +24645,137 @@ def _clean_ann(t):
     return t or str(t)
 
 
-def _open_brief(s_, i, mine=None):
-    """前三只速览：一只两行。第一行名字/代码/竞价涨幅/量能/位置，第二行一句结论。
-    不铺六层，速览就是让人三秒知道这三只是什么货色。"""
+def _open_brief(s_, i, mine=None, heat=None):
+    """速览：一只三行——标题（名字/代码/标签/涨幅），一行真实量价，一行题材与催化。
+    字号放大到能看清，正文不拿公告碎片硬塞。"""
     code = str(s_.get('code') or '')
     name = s_.get('name') or code
     pct = float(s_.get('pct') or 0)
     f = _open_real(code, name, s_)
+    _lab, _fact = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
+    _c = _concept_of(code) or {}
+    _bds = _c.get('boards') or []
+    _tg = _au_tags(f, _au_tag_src(_lab, _bds))
+    _tags_html = ''.join('<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;'
+                         'padding:1px 6px;margin-right:5px;">%s</span>' % (c, c, n) for n, c in _tg)
     _vq = f.get('vq')
     _pos = f.get('pos60')
     _bits = []
     if _vq is not None:
-        _bits.append('量 %s' % ('%.1f倍' % (_vq / 100.0) if _vq >= 100 else '%.0f%%' % _vq))
+        _bits.append('%s量 昨量%.0f%%' % ('竞价' if f.get('is_bid') else '当日', _vq))
     elif f.get('turn'):
         _bits.append('换手 %.2f%%' % f['turn'])
     if _pos is not None:
         _bits.append('60日位 %.0f%%' % _pos)
     if f.get('chg5') is not None:
         _bits.append('近5日 %+.1f%%' % f['chg5'])
-    _meta = ' · '.join(_bits) or '数据未取到'
-    _md = mine or {}
-    _one = str(_md.get('dark') or '').strip()
-    if not _one:
-        try:
-            _d = _open_dig(code, name) or {}
-            _one = str(_d.get('dark') or '').strip()
-        except Exception:
-            _one = ''
-    _dv = {}
-    if _one:
-        try:
-            _dv = _open_dig(code, name) or {}
-        except Exception:
-            _dv = {}
-        _lab = _one.split('——')[0].strip()
-        _evd = str(_dv.get('evid') or '').strip()
-        if _lab and _evd and '治理' not in _lab:
-            # 公告标题对小白是废话（「投资者关系管理信息20261117」），
-            # 换成正文里公司自己那句话，配上赛道标签，一句能读懂。
-            _evd = re.sub(r'^(答复|答|回复)[：:]', '', _evd)
-            _p1 = _evd.split('。')[0]
-            if len(_p1) > 58:
-                _p1 = _p1[:58].rstrip('，、；') + '…'
-            _one = '%s，%s' % (_clean_ann(_lab), _clean_ann(_p1))
-    if _one and '治理与人事' in _one:
-        # 速览是给人三秒看懂的，不能把「治理与人事」当公司逻辑摆出来
-        _mn = ''
-        try:
-            _dd = _open_dig(code, name) or {}
-            _mn = str(_dd.get('main', '') or '')
-        except Exception:
-            _mn = ''
-        _mn = _mn.split('（')[0].strip()
-        _one = ('主营%s，近 120 天公告只到治理与股本变动，没有业务催化，涨的是板块'
-                % _mn) if _mn else '近 120 天公告只到治理与股本变动，没有业务催化，涨的是板块'
-    if not _one:
-        _one = '公司逻辑本次没挖到，只认盘面'
-    if len(_one) > 78:
-        _one = _one[:78].rstrip('，、；') + '…'
-    return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:8px 10px;margin:6px 0;">'
-            '<div style="font-size:13.5px;color:#e9ecef;"><b style="color:%s;">%d. %s</b>'
-            '<span style="color:%s;font-size:11.5px;"> %s</span>'
+    if f.get('turn') and _vq is not None:
+        _bits.append('换手 %.2f%%' % f['turn'])
+    _meta = '　'.join(_bits) or '数据未取到'
+    _line = ''
+    if _lab and _fact:
+        _line = '题材 <b style="color:#e9d18a;">%s</b>｜%s' % (_lab.replace('业务', ''), _clean_body(_fact, 96))
+    elif _bds:
+        _line = '板块 <b style="color:#e9d18a;">%s</b>' % '·'.join(_bds[:3])
+    _cat = ''
+    try:
+        _d = _open_dig(code, name) or {}
+        _dk = str(_d.get('dark') or '')
+        _evd = _clean_body(_d.get('evid') or '', 70)
+        _neg = any(w in _evd for w in ('尚未', '不涉及', '没有开展', '不存在', '暂不', '未开展'))
+        if any(w in _evd[:24] for w in ('随着', '行业', '市场', '根据', '宏观', '政策', '我们认为')):
+            _neg = True
+        _gov = re.search(r'回购|注销|减持|增持|股权激励|限售|解禁|董事会|监事会|股东大会|选举|聘任', _dk + _evd)
+        if _dk and _d.get('from') != 'dig_act' and not _neg and not _gov:
+            _fl, _tt = (_dk.split('——', 1) + [''])[:2]
+            if re.search(r'投资者关系|调研|管理信息|记录表', _tt):
+                _tt = _evd
+            if _tt:
+                _cat = '催化《%s》%s' % (_clean_body(_tt, 46), _d.get('date') or '')
+        elif _dk and '治理与人事' not in _dk and not _neg and not _gov:
+            _cat = '最近一条《%s》%s' % (_clean_body(_dk.split('——')[-1], 40), _d.get('date') or '')
+    except Exception:
+        _cat = ''
+    return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:10px 12px;margin:7px 0;">'
+            '<div style="font-size:15.5px;color:#e9ecef;line-height:1.5;"><b style="color:%s;">%d. %s</b>'
+            '<span style="color:%s;font-size:12px;"> %s</span>'
             '<b style="color:%s;float:right;">%+.2f%%</b></div>'
-            '<div style="font-size:11.5px;color:%s;margin-top:3px;">%s</div>'
-            '<div style="font-size:12px;color:#c9d1dd;margin-top:3px;line-height:1.6;">%s</div></div>'
+            '<div style="font-size:12.5px;color:%s;margin-top:4px;">%s</div>'
+            '<div style="font-size:13.5px;color:#dfe4ee;margin-top:5px;line-height:1.68;">%s%s</div>'
+            '<div style="margin-top:5px;">%s</div></div>'
             % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _one))
+               GREY, _meta, _line, ('' if not _cat else '<br>' + _cat), _tags_html))
+
+def _au_block(s_, i, mine=None, heat=None):
+    """逐只：一个整合的详细信息，不再拆 ①②③④ 规则层。
+    结构＝标题（名字/代码/标签/涨幅）+ 真实量价一行 + 题材（概念板块 + 公司自己的说法）+ 今日催化。"""
+    code = str(s_.get('code') or '')
+    name = s_.get('name') or code
+    pct = float(s_.get('pct') or 0)
+    bid = float(s_.get('_bidpct') or pct)
+    f = _open_real(code, name, s_)
+    conc = _concept_of(code) or {}
+    _lab, _fact = _au_theme(code, name, str(s_.get('industry') or ''), heat, conc.get('boards'))
+    _bd = conc.get('boards') or []
+    _tg = _au_tags(f, _au_tag_src(_lab, _bd))
+    _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
+                         'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
+    _bt = []
+    if f.get('vq') is not None:
+        _bt.append('%s量 昨量%.0f%%' % ('竞价' if f.get('is_bid') else '当日', f['vq']))
+    if f.get('pos60') is not None:
+        _bt.append('60日位 %.0f%%' % f['pos60'])
+    if f.get('turn'):
+        _bt.append('换手 %.2f%%' % f['turn'])
+    if f.get('chg5') is not None:
+        _bt.append('近5日 %+.1f%%' % f['chg5'])
+    _meta = '　'.join(_bt) or '量价没取到'
+    _bd_txt = ''
+    if _bd:
+        _bd_txt = '　' + '·'.join(_bd[:4])
+    _theme_html = ''
+    if _lab and _fact:
+        _theme_html = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.72;margin-top:6px;">'
+                       '题材<b style="color:#e9d18a;">%s</b>：%s</div>'
+                       % (_lab.replace('业务', ''), _clean_body(_fact, 108)))
+    elif _bd:
+        _theme_html = ('<div style="font-size:13px;color:#9aa4b2;line-height:1.7;margin-top:6px;">'
+                       '板块 <b style="color:#e9d18a;">%s</b></div>' % '·'.join(_bd[:3]))
+    _cat = ''
+    try:
+        _d = _open_dig(code, name) or {}
+        _dk = str(_d.get('dark') or '')
+        _evd2 = _clean_body(_d.get('evid') or '', 120)
+        _neg2 = any(w in _evd2 for w in ('尚未', '不涉及', '没有开展', '不存在', '暂不', '未开展'))
+        if any(w in _evd2[:24] for w in ('随着', '行业', '市场', '根据', '宏观', '政策', '我们认为')):
+            _neg2 = True
+        _gov2 = re.search(r'回购|注销|减持|增持|股权激励|限售|解禁|董事会|监事会|股东大会|选举|聘任', _dk + _evd2)
+        if _dk and _d.get('from') != 'dig_act' and not _neg2 and not _gov2:
+            _fl2, _tt2 = (_dk.split('——', 1) + [''])[:2]
+            if re.search(r'投资者关系|调研|管理信息|记录表', _tt2):
+                _tt2 = _evd2
+            else:
+                _tt2 = _clean_body(_tt2, 58)
+            if _tt2:
+                _cat = ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
+                        '今日催化：%s（%s·%s）</div>'
+                        % (_clean_body(_tt2, 88), _d.get('date') or '', _d.get('src') or '公司公告'))
+        elif _dk and '治理与人事' not in _dk and not _neg2 and not _gov2:
+            _cat = ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
+                    '今日催化：%s（%s）</div>'
+                    % (_clean_body(_dk.split('——')[-1], 60), _d.get('date') or '公告'))
+    except Exception:
+        _cat = ''
+    return ('<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:10px 12px;margin:8px 0;">'
+            '<div style="font-size:14.5px;font-weight:800;color:#e9ecef;line-height:1.5;">'
+            '<span style="color:%s;font-weight:400;font-size:12px;display:inline-block;width:24px;">%d</span>'
+            '<b style="color:#e9ecef;">%s</b><span style="color:%s;font-size:11.5px;"> %s</span>'
+            '<b style="color:%s;float:right;font-size:14.5px;">%+.2f%%</b></div>'
+            '<div style="font-size:12.5px;color:%s;margin-top:4px;">%s%s</div>'
+            '%s%s'
+            '<div style="margin-top:6px;">%s</div></div>'
+            % (GREY, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
+               GREY, _meta, _bd_txt, _theme_html, _cat, _tags_html))
 
 
 def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None,
