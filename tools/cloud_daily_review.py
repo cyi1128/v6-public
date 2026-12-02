@@ -4667,6 +4667,57 @@ def _sina_sector_pct():
         return {}
 
 
+SECTOR_RANK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'sector_rank.json')
+_SECTOR_FAKE = ('次新股', '开发区', '大盘', '中小板', '创业板', '科创板', '上证', '深成')
+
+
+def _sector_rank_today(n=4):
+    """今天涨得最好的 n 个行业板块。新浪行业→东财行业→当天缓存，全失败返回 []。"""
+    today = _bj_now().strftime('%Y-%m-%d')
+    rows = []
+
+    def _take(cand):
+        cand = [c for c in cand if c['name'] not in _SECTOR_FAKE and c['pct'] is not None]
+        cand.sort(key=lambda z: -z['pct'])
+        return cand[:n]
+
+    # 1) 东财行业板块（板块名与账本 industry 同口径；云端优先用这个）
+    try:
+        url = ('https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=30&po=1&np=1&fltt=2&invt=2'
+               '&fid=f3&fs=m:90+t:2&fields=f3,f14,f12,f104,f105')
+        txt, ok = _getm(url, 'sector_rank')
+        if ok and txt:
+            _d = json.loads(txt)
+            rows = _take([{'name': str(x.get('f14') or ''), 'pct': float(x.get('f3') or 0),
+                           'cnt': int((x.get('f104') or 0) + (x.get('f105') or 0))}
+                          for x in ((_d.get('data') or {}).get('diff') or []) if x.get('f14')])
+    except Exception:
+        rows = []
+    # 2) 新浪行业板块兜底（本机实测可通）
+    if not rows:
+        try:
+            sec = _sina_sector_pct() or {}
+            rows = _take([{'name': k, 'pct': float(v.get('pct')), 'cnt': int(v.get('cnt') or 0)}
+                          for k, v in sec.items()
+                          if v.get('pct') is not None and int(v.get('cnt') or 0) >= 8])
+        except Exception:
+            rows = []
+    if rows:
+        try:
+            json.dump({'date': today, 'rows': rows}, open(SECTOR_RANK_PATH, 'w', encoding='utf-8'),
+                      ensure_ascii=False)
+        except Exception:
+            pass
+        return rows
+    try:
+        _c = json.load(open(SECTOR_RANK_PATH, encoding='utf-8')) or {}
+        if str(_c.get('date') or '') == today and _c.get('rows'):
+            return _c['rows'][:n]
+    except Exception:
+        pass
+    return []
+
+
 def _sector_pct_for(theme, sec_map):
     """theme→板块涨跌幅：精确匹配→子串匹配（前2字）→None。"""
     if not theme or not sec_map:
@@ -14042,38 +14093,39 @@ def build_auction_track():
     except Exception as _e:
         print('[atrack] 持有路径异常:', _e)
 
-    # ——— 三、板块题材 ———
+    # ——— 三、板块：今天涨得最好的前四个（纯板块口径，不列个股） ———
     try:
         _g = {}
         for x in evals:
             _ind = _at_ind_fix(x) or '待补'
             _g.setdefault(_ind, []).append(x)
-        if _g:
-            inner += _sec('板块分布', '按行业归 %d 个' % len(_g))
-            _gk = sorted(_g.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-            _gk_top = _gk[:10]
-            _rest = _gk[10:]
-            if _rest:
-                _gk_top = _gk_top + [('其他 %d 个' % len(_rest),
-                                      [y for _k, _v2 in _rest for y in _v2])]
-            for _ind, _xs in _gk_top:
-                _vv = [_pick_cur(y) for y in _xs]
-                _av2 = sum(_vv) / len(_vv)
-                # 2026-12-02(4)：中间那条空白补成员（票名 + 累计），一行能看出这板块是谁在拖、谁在扛。
-                _mm = '　'.join('%s %s' % (str(y.get('name') or y.get('code')),
-                                           ('%+.1f%%' % _pick_cur(y)))
-                                for y in sorted(_xs, key=lambda z: -_pick_cur(z))[:3])
-                if len(_xs) > 3:
-                    _mm += '　等 %d 只' % len(_xs)
+        _sr = _sector_rank_today(4)
+        if _sr:
+            inner += _sec('板块分布', '今日涨幅前四')
+            for r in _sr:
+                _nm = str(r.get('name') or '')
+                _pt = float(r.get('pct') or 0)
+                _cn = int(r.get('cnt') or 0)
+                _mid = ('成分 %d 只' % _cn) if _cn else ''
                 inner += ('<div style="display:flex;align-items:baseline;'
-                          'font-size:11.5px;padding:3.5px 0;border-bottom:1px solid #1b222d;">'
-                          '<span style="color:%s;white-space:nowrap;">%s<span style="color:%s;font-size:9.5px;">'
-                          ' · %d 笔</span></span>'
+                          'font-size:11.5px;padding:4px 0;border-bottom:1px solid #1b222d;">'
+                          '<span style="color:%s;white-space:nowrap;">%s</span>'
                           '<span style="flex:1;min-width:0;color:%s;font-size:9px;margin-left:8px;'
                           'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">%s</span>'
                           '<span style="font-weight:700;color:%s;font-feature-settings:\'tnum\';'
-                          'white-space:nowrap;">%s</span>'
-                          '</div>' % (TXT, _ind, DIM, len(_xs), SUB, _mm, _cc(_av2), _pn(_av2)))
+                          'white-space:nowrap;">%+.2f%%</span></div>'
+                          % (TXT, _nm, SUB, _mid, _cc(_pt), _pt))
+        else:
+            inner += _sec('板块分布', '按行业归 %d 个（今日板块行情未取到）' % len(_g))
+            _gk = sorted(_g.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:10]
+            for _ind, _xs in _gk:
+                _av2 = sum(_pick_cur(y) for y in _xs) / len(_xs)
+                inner += ('<div style="display:flex;justify-content:space-between;align-items:baseline;'
+                          'font-size:11.5px;padding:3.5px 0;border-bottom:1px solid #1b222d;">'
+                          '<span style="color:%s;">%s<span style="color:%s;font-size:9.5px;">'
+                          ' · %d 笔</span></span>'
+                          '<span style="font-weight:700;color:%s;font-feature-settings:\'tnum\';">%s</span>'
+                          '</div>' % (TXT, _ind, DIM, len(_xs), _cc(_av2), _pn(_av2)))
     except Exception as e:
         print('[atrack] 板块统计异常:', e)
 
