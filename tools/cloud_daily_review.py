@@ -25294,50 +25294,110 @@ def _au_heat_find(heat, cname):
     return (best[0], best[1]) if best else None
 
 
-def _au_zt_resonance(tags, heat, news, name=''):
-    """涨停共振：今天涨停最密的线、本票挂在哪条线上、有没有直接相关的消息。"""
+def _au_evi_of(code, name, news, days=6):
+    """这票最近的硬证据：优先公告（带日期和标题），其次快讯（带时间）。没有就返回 None。"""
+    _bad = ('担保', '质押', '核查意见', '决议', '说明会', '投资者关系', '登记表', '异常波动',
+            '风险提示', '澄清', '停牌', '复牌', '股东大会', '年度报告', '半年度报告', '季度报告')
+    _good = ('收购', '购买', '受让', '参股', '中标', '合同', '协议', '合作', '投资', '设立',
+             '增资', '订单', '供货', '项目', '算力', '数据中心', '服务器', 'GPU', '液冷', '量子')
+    try:
+        for dt, ac, tt in _au_ann_list(code):
+            tt2 = tt.split(':', 1)[-1]
+            if any(b in tt2 for b in _bad) or not any(g in tt2 for g in _good):
+                continue
+            if days and dt:
+                import datetime as _d
+                try:
+                    _dd = _d.datetime.strptime(dt, '%Y-%m-%d')
+                    if (_bj_now() - _dd).days > days:
+                        break
+                except Exception:
+                    pass
+            return ('ann', dt, _clean_ann(tt2)[:26])
+    except Exception:
+        pass
+    for nw in (news or []):
+        _t = str(nw.get('title') or '')
+        if name and name in _t:
+            _ts = str(nw.get('ts') or '')
+            _hm = _ts[11:16] if len(_ts) >= 16 else ''
+            return ('news', _hm, _t[:32].rstrip('。'))
+    return None
+
+
+def _au_code_by_name(name):
+    try:
+        for c, x in (_zt_today_map() or {}).items():
+            if str(x.get('n') or '') == str(name):
+                return str(c)
+    except Exception:
+        pass
+    return ''
+
+
+def _au_zt_resonance(tags, heat, news, name='', code=''):
+    """涨停共振（证据版）：它挂的线上今天有没有板、那条线的火源是哪份公告或哪条快讯、它自己有没有新披露。"""
     if not tags:
         return ''
-    top = _au_heat_top(heat, 3)
-    parts = []
-    if top:
-        parts.append('今天涨停最密的是' + '、'.join('%s %d家' % (b, n) for b, n, _ in top))
     c_t = [t['n'] for t in tags if t['kind'] == 'c']
-    _hit = []
+    _hit = None
     for nm in c_t:
         f = _au_heat_find(heat, nm)
         if f:
-            _hit.append((nm, f[0], int((f[1] or {}).get('n') or 0), (f[1] or {}).get('eg') or []))
+            _hit = (nm, f[0], int((f[1] or {}).get('n') or 0), (f[1] or {}).get('eg') or [])
+            break
+    parts = []
     if _hit:
-        nm, b, n, eg = _hit[0]
-        _eg = '、'.join(eg[:2])
-        seg = '它挂在%s上，这条线今天%d家封板' % (nm, n)
-        if _eg:
-            seg += '，代表是' + _eg
-        seg += ('，它自己就在这批封板票里' if name and name in eg else '，它没挂进这批名单')
+        nm, b, n, eg = _hit
+        _nl = ''
+        _bt = re.sub(r'[（(].*?[）)]', '', str(b))
+        _toks = [x for x in re.split(r'[^\u4e00-\u9fa5A-Za-z]', _bt) if len(x) >= 2 and x not in _AU_GENERIC_KW]
+        for nw in (news or []):
+            _t = str(nw.get('title') or '')
+            if not _t:
+                continue
+            if any(tk and len(tk) >= 2 and tk in _t for tk in _toks[:3]):
+                _ts = str(nw.get('ts') or '')
+                _nl = (_ts[11:16] + ' ' if len(_ts) >= 16 else '') + _t[:32].rstrip('。')
+                break
+        _src = None
+        for _en in eg[:2]:
+            _ec = _au_code_by_name(_en)
+            if not _ec:
+                continue
+            _e = _au_evi_of(_ec, _en, news)
+            if _e:
+                _src = (_en, _e)
+                break
+        seg = '它挂在%s上，这条线今天有%d家封板' % (nm, n)
+        if _nl:
+            seg += '，消息面证据「%s」' % _nl
+        elif _src:
+            _en, _e = _src
+            if _e[0] == 'ann':
+                seg += '，同批里最新硬信息是 %s %s 公告《%s》' % (_en, _e[1], _e[2])
+            else:
+                seg += '，同批里最新硬信息是 %s %s 快讯「%s」' % (_en, _e[1], _e[2])
+        else:
+            seg += ''
+        if name and name in eg:
+            seg += '；它自己就在这批里'
+        else:
+            seg += '；它自己没挂进这批'
         parts.append(seg)
     elif c_t:
-        parts.append('它挂的%s今天都没进涨停榜，是自己在走' % '、'.join(c_t[:2]))
-    # 消息面：只认直接点到这条线的标题，不做行业传导
-    _msg = ''
-    _keys = []
-    for nm, b, n, eg in (_hit or []):
-        _keys.append(str(b).replace('概念', ''))
-        _keys.extend([x for x in eg[:2] if x])
-    for nw in (news or []):
-        _t = str(nw.get('title') or '')
-        if not _t:
-            continue
-        for k in _keys:
-            if k and len(k) >= 3 and k in _t:
-                _msg = _t[:34]
-                break
-        if _msg:
-            break
-    if _msg:
-        parts.append('消息面「%s」直接点的就是这条线' % _msg.rstrip('。'))
-    else:
-        parts.append('今天没有直接点这条线的报道，纯板块联动')
+        parts.append('它挂的%s今天都没板，也没有对应的新公告' % '、'.join(c_t[:2]))
+    _own = _au_evi_of(code, name, news) if code else None
+    _had_src = bool(parts and ('消息面证据' in parts[0] or '同批里最新硬信息' in parts[0]))
+    if _own:
+        if _own[0] == 'ann':
+            parts.append('它自己 %s 有公告《%s》' % (_own[1], _own[2]))
+        else:
+            parts.append('它自己 %s 有快讯「%s」' % (_own[1], _own[2]))
+    elif _had_src:
+        parts.append('它这边近期没有新公告，也没有直接快讯')
+    elif parts:
+        parts[0] = parts[0].rstrip('。') + '，它和这批票近期都查不到公告或直接快讯，纯资金接力'
     return '；'.join(parts) + '。'
 
 
@@ -25939,7 +25999,7 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
                 _dsct = ' '.join(str(t.get('t') or '') for t in ((_concept_of(code) or {}).get('themes') or []))
             except Exception:
                 _dsct = ''
-            _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name)
+            _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name, code=code)
         except Exception as _dre:
             print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
     _zt_body = ''
