@@ -25162,6 +25162,156 @@ def _au_dark_html(link):
             '暗线关联：%s</div>' % link)
 
 
+_ZT_TAG_SKIP = ('深股通', '沪股通', '融资融券', '转债标的', '富时罗素', 'MSCI', '标准普尔',
+                '基金重仓', '社保', 'QFII', '机构重仓', '创业板综', '深成500', '中证500', '上证380',
+                '上证50', '沪深300', '专精特新', '预盈预增', '业绩预增', '高送转', '破净股',
+                '股权转让', '参股银行', '参股券商', 'AB股', 'AH股', '注册制次新股',
+                '最近多板', '昨日涨停', '昨日连板', '昨日触板', '高换手', '破增发价', '股权激励')
+
+
+def _au_biz_items(biz_txt):
+    """从「主营构成(产品)：反光材料 占约57.7%(3.0亿)/…」里拆出 [(产品名, 占比%)]，按占比降序。"""
+    out = []
+    txt = str(biz_txt or '')
+    if not txt:
+        return out
+    txt = re.sub(r'^.*?：', '', txt)
+    txt = re.sub(r'（[0-9]{4}[^）]*）$', '', txt)
+    for seg in txt.split('/'):
+        mm = re.search(r'([^ ]+?)\s*占约?\s*(\d+(?:\.\d+)?)%', seg)
+        if mm:
+            try:
+                out.append((mm.group(1).strip(), float(mm.group(2))))
+            except Exception:
+                pass
+    out.sort(key=lambda z: -z[1])
+    return out
+
+
+def _au_zt_tags(code, industry='', biz=None):
+    """异动解读三条：概念里今天最强的两条 + 主营产品一条（真实归属，不猜）。
+    返回 [{'n':名,'p':板块涨幅或None,'kind':'c'/'m','share':主营占比}]"""
+    cons = _concepts_of(code) or []
+    ind = str(industry or '').strip()
+    tags = []
+    _seen = set()
+    for nm, pc in cons:
+        if any(k in nm for k in _ZT_TAG_SKIP):
+            continue
+        if ind and nm == ind:
+            continue
+        _pf = nm[:2]
+        if _pf in _seen:
+            continue
+        _seen.add(_pf)
+        tags.append({'n': nm, 'p': pc, 'kind': 'c', 'share': None})
+        if len(tags) >= 2:
+            break
+    items = _au_biz_items(biz)
+    main = None
+    for nm, sh in (items or []):
+        nm2 = nm.strip()
+        if len(nm2) < 2 or nm2 in [t['n'] for t in tags]:
+            continue
+        if ('服务业' in nm2 or nm2.endswith('行业')) and (sh or 0) >= 90:
+            continue          # 行业汇总项，不是产品线，当主营没意义
+        main = {'n': nm2, 'p': None, 'kind': 'm', 'share': sh}
+        break
+    if main:
+        tags.append(main)
+    elif ind and ind not in [t['n'] for t in tags]:
+        tags.append({'n': ind, 'p': None, 'kind': 'm', 'share': None})
+    return tags
+
+
+_AU_ZT_SYN2 = {
+    '算力': ('GPU', '服务器', '算力', '智算', '数据中心', 'IDC', '维修', '散热'),
+    '人工智能': ('人工智能', 'AI', 'GPU', '智能', '算法', '大模型'),
+    'AI': ('人工智能', 'AI', 'GPU', '智能', '算法', '大模型'),
+    '华为': ('华为', '昇腾', '鲲鹏', '欧拉', '服务器', '国产'),
+    '机器人': ('机器人', '关节', '减速器', '丝杠', '伺服'),
+    '固态电池': ('固态', '电解质', '锂电'),
+    '卫星': ('卫星', '低轨', '通信'),
+    '量子': ('量子',),
+    '数据要素': ('数据',),
+    '云计算': ('云计算', 'IDC', '数据中心', '服务器'),
+}
+
+
+def _zt_kws(tag):
+    core = str(tag or '').replace('概念', '')
+    kws = {core}
+    for k, v in _AU_ZT_SYN2.items():
+        if k in core:
+            kws.update(v)
+    if len(core) >= 2:
+        kws.add(core[:2])
+    return [k for k in kws if len(k) >= 2]
+
+
+def _au_zt_dig(tags, biz_items, heat, dsc=''):
+    """按三条题材写挖掘：概念侧给板块涨幅和涨停家数，主营侧给收入占比，点到真受益还是蹭。"""
+    if not tags:
+        return ''
+    _h = heat or {}
+    if isinstance(_h, dict) and 'heat' in _h:
+        _h = _h.get('heat') or {}
+    parts = []
+    c_t = [t for t in tags if t['kind'] == 'c']
+    m_t = [t for t in tags if t['kind'] == 'm']
+    if c_t:
+        seg = []
+        for t in c_t:
+            txt = '%s +%.2f%%' % (t['n'], t['p'] or 0)
+            n = None
+            eg = ''
+            for k, v in (_h.items() if isinstance(_h, dict) else []):
+                core = re.sub(r'[（(].*?[）)]', '', str(k))
+                if t['n'][:2] and (t['n'][:2] in core or core[:2] in t['n']):
+                    n = (v or {}).get('n')
+                    eg = ((v or {}).get('eg') or [''])[0]
+                    break
+            if n:
+                txt += '（涨停%d家%s）' % (n, '，带头' + eg if eg else '')
+            seg.append(txt)
+        parts.append('今天扫它的是' + '、'.join(seg))
+    if m_t:
+        t = m_t[0]
+        if t.get('share'):
+            parts.append('%s是它自己的本行，收入里占%.1f%%' % (t['n'], float(t['share'])))
+        else:
+            parts.append('%s是它的主营方向' % t['n'])
+    # 概念与主营真对上没有：命中主营项就给占比，小身位和真收入分开说
+    if c_t and biz_items:
+        _hit = None
+        for t in c_t:
+            for k in _zt_kws(t['n']):
+                _m = [x for x in biz_items if k in x[0]]
+                if _m:
+                    _hit = (t, _m[0][0], _m[0][1])
+                    break
+            if _hit:
+                break
+        if _hit:
+            _t, _pn2, _sh2 = _hit
+            if (_sh2 or 0) >= 15:
+                parts.append('收入里%s占%.1f%%，这条是真业务，不只是概念' % (_pn2, float(_sh2)))
+            else:
+                parts.append('沾边的只有%s，收入里占%.1f%%，是小身位，撑不起题材的想象' % (_pn2, float(_sh2 or 0)))
+        else:
+            _dd = str(dsc or '')
+            _kwh = None
+            for t in c_t:
+                if any(k in _dd for k in _zt_kws(t['n'])):
+                    _kwh = t['n'].replace('概念', '')
+                    break
+            if _kwh:
+                parts.append('披露里写了跟%s的合作，收入还没体现，先当预期' % _kwh)
+            else:
+                parts.append('主营里找不到这两条对应的收入，钱还没落地，炒的是预期不是业绩')
+    return '；'.join(parts) + '。'
+
+
 def _au_tags(f, tags_theme=None, hot_board=None):
     """每只票都带标签：涨停异动题材挂第一个，其余按它自己的量与位置分。"""
     t = []
@@ -25427,6 +25577,40 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
     _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
+    # —— 异动解读：概念题材两条 + 主营一条，真实归属 ——
+    _biz_txt = ''
+    if not no_llm:            # 超预算的票不再额外打 F10，省时间，只给概念标签
+        try:
+            _biz_txt = _stock_income(code) or ''
+        except Exception:
+            _biz_txt = ''
+    _zt = []
+    try:
+        _zt = _au_zt_tags(code, str(s_.get('industry') or ''), _biz_txt)
+    except Exception as _ze:
+        print('[auction] 异动解读取不到 %s: %s' % (name, repr(_ze)[:40]))
+    _zt_html = ''
+    _zt_dig = ''
+    if _zt:
+        _pcs = []
+        for _t in _zt:
+            _col = '#e8c468' if _t['kind'] == 'm' else '#6fd3e0'
+            _pcs.append('<span style="color:%s;">%s</span>' % (_col, _t['n']))
+        _zt_html = ('<div style="font-size:12.5px;color:#8a93a3;margin-top:5px;line-height:1.7;">'
+                    '异动解读 <span style="color:#39424f;">·</span> ' + '+'.join(_pcs) + '</div>')
+        try:
+            _dsct = ''
+            try:
+                _dsct = ' '.join(str(t.get('t') or '') for t in ((_concept_of(code) or {}).get('themes') or []))
+            except Exception:
+                _dsct = ''
+            _zt_dig = _au_zt_dig(_zt, _au_biz_items(_biz_txt), heat, _dsct)
+        except Exception as _dre:
+            print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
+    _zt_body = ''
+    if _zt_dig:
+        _zt_body = ('<div style="font-size:12.5px;color:#c7cedb;line-height:1.75;margin-top:4px;">'
+                    '<span style="color:#e8c468;">题材挖掘</span> ' + _zt_dig + '</div>')
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
@@ -25447,7 +25631,7 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             '%s'
             '<div style="margin-top:6px;">%s</div></div>'
             % (GREY, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _body, _tags_html))
+               GREY, _meta, _zt_html + _zt_body + _body, _tags_html))
 
 
 def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None,
