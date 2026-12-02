@@ -732,3 +732,9 @@
 12-02 13:30:11 >>> 计划槽时刻 1330（去重键按此生成，防补跑重复推）
 12-02 13:30:11 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-02 13:30:11     newsfire| SLOT newsfire 本窗口已推（slot_done 去重），跳过
+12-02 13:30:13 持久化(newsfire)：已推送
+12-02 13:30:13 <<< 完成槽位 newsfire，用时 1.9s
+12-02 13:30:13 >>> 执行槽位 watch @ 13:30:13
+12-02 13:30:13 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-02 13:34:26     watch| [pulse] 板块榜第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
+12-02 13:34:26     watch| SLOT watch: 无异动或构建失败，不推送
