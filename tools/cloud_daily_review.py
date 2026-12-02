@@ -8506,11 +8506,11 @@ def build_auction(title='竞价观察'):
             _md = (omap or {}).get(_d['name']) or {}
             _dn = str(_md.get('dark') or '').strip()
             if not _dn:
-                # 持仓段也要暗线：模型没给就按公告事实自己拉一条，不留空
+                # 持仓段暗线：模型没给就用公司自己的公告硬事实补一条（禁 F10 概念理由）
                 try:
                     _hc = _pure_code(_d['code'])
-                    _ht = _au_zt_tags(_hc, '', None, None)
-                    _dn = _au_chain_line(_hc, _ht, [])
+                    _cr = _au_company_reasons(_hc, [], 1)
+                    _dn = _cr[0] if _cr else ''
                 except Exception:
                     _dn = ''
             _rd = str(_md.get('read') or '').strip()
@@ -25826,6 +25826,7 @@ def _au_zt_resonance(tags, heat, news, name='', code='', pct=0.0):
 
 _ZT_ANN_CACHE = {}
 _ZT_ANN_BODY = {}
+_AU_BODY_DOWN = False   # 东财正文接口被断连/限流时置真，本进程不再重试，改走标题/评述事实
 _ZT_REASON_TOKEN = {}
 
 
@@ -25857,24 +25858,58 @@ def _au_ann_list(code):
 
 
 def _au_ann_body(art):
-    """公告正文（前2600字够用），带缓存。"""
+    """公告正文（前2600字够用），带内存+磁盘缓存与退避重试（东财偶发断连）。"""
     a = str(art or '').strip()
     if not a:
         return ''
+    global _AU_BODY_DOWN
+    if _AU_BODY_DOWN:
+        return ''
     if a in _ZT_ANN_BODY:
         return _ZT_ANN_BODY[a]
-    txt = ''
     try:
-        u = ('https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code=%s'
-             '&client_source=web&page_index=1') % a
-        rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-                                               'Referer': 'https://data.eastmoney.com/'})
-        d = json.loads(urllib.request.urlopen(rq, timeout=10).read().decode('utf-8', 'ignore'))
-        txt = str(((d.get('data') or {}).get('notice_content') or ''))[:2600]
-    except Exception as e:
-        print('[auction] 公告正文取不到 %s: %s' % (a, str(e)[:40]))
+        _dc = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_annbody_cache.json')
+        if os.path.exists(_dc):
+            with open(_dc, 'r', encoding='utf-8') as _f:
+                _disk = json.load(_f)
+            if a in _disk and _disk[a]:
+                _ZT_ANN_BODY[a] = _disk[a]
+                return _disk[a]
+    except Exception:
+        _disk = {}
+    txt = ''
+    for _try in range(3):
+        try:
+            time.sleep(0.2 + 0.4 * _try)
+            u = ('https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code=%s'
+                 '&client_source=web&page_index=1') % a
+            rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                                                   'Referer': 'https://data.eastmoney.com/'})
+            d = json.loads(urllib.request.urlopen(rq, timeout=12).read().decode('utf-8', 'ignore'))
+            txt = str(((d.get('data') or {}).get('notice_content') or ''))[:2600]
+            if txt:
+                break
+        except Exception as e:
+            _es = str(e)
+            if '10054' in _es or 'ConnectionReset' in type(e).__name__ or '强迫关闭' in _es:
+                _AU_BODY_DOWN = True
+                print('[auction] 公告正文接口断连，本进程改走标题/评述事实: %s' % a)
+                break
+            if _try == 2:
+                print('[auction] 公告正文取不到 %s: %s' % (a, _es[:40]))
     txt = re.sub(r'[\s\u3000]+', '', txt)
-    _ZT_ANN_BODY[a] = txt
+    if txt:
+        _ZT_ANN_BODY[a] = txt
+        try:
+            _disk = {}
+            if os.path.exists(_dc):
+                with open(_dc, 'r', encoding='utf-8') as _f:
+                    _disk = json.load(_f)
+            _disk[a] = txt
+            with open(_dc, 'w', encoding='utf-8') as _f:
+                json.dump(_disk, _f, ensure_ascii=False)
+        except Exception:
+            pass
     return txt
 
 
@@ -26341,6 +26376,261 @@ def _au_pack(s_, f, hot, link, cat):
     return pack
 
 
+# ===== v47 同花顺「异动解读」式：标签标题 + 行业原因(真实快讯) + 公司原因(公告/主营) =====
+# 用户 2026-12-02 指令：禁用 F10 概念理由与规则模版；个股速览/逐只一律改成
+# 「机器人材料+DVA产业化+资产出售」式标签 + 行业原因(带日期数字的真实产业新闻) + 公司原因(公告/主营真实数字)。
+_AU_IND_SYN = {
+    '算力': ('算力', '英伟达', '数据中心', '智算', 'GPU', 'AI基础设施', '服务器'),
+    '智算': ('智算', '算力', '数据中心', '英伟达', '液冷'),
+    'AIDC': ('数据中心', '智算', '算力', '英伟达', '液冷'),
+    '液冷': ('液冷', '数据中心', '服务器', '英伟达'),
+    '数据中心': ('数据中心', '算力', '英伟达', '服务器', '液冷'),
+    '华为': ('华为', '鲲鹏', '昇腾', '鸿蒙'),
+    '鲲鹏': ('华为', '鲲鹏', '昇腾'),
+    '昇腾': ('华为', '昇腾', '鲲鹏'),
+    '鸿蒙': ('华为', '鸿蒙'),
+    '机器人': ('机器人', '特斯拉', 'Optimus', '人形', '减速器', '灵巧手'),
+    '人形': ('机器人', '特斯拉', 'Optimus', '人形'),
+    '量子': ('量子',),
+    '光模块': ('光模块', '光通信', 'CPO', '英伟达'),
+    'PCB': ('PCB', '电路板', '英伟达'),
+    '人工智能': ('英伟达', '人工智能', '大模型', 'AI'),
+    'AI': ('英伟达', '人工智能', '大模型', 'AI'),
+    '信创': ('信创', '国产', '鲲鹏', '昇腾'),
+    '网络安全': ('网络安全', '数据安全', '信创'),
+}
+_AU_EXT_PROD = {'液冷': '液冷阀门', '数据中心': '数据中心阀门', '量子': '量子功能材料',
+                '算力': '算力业务', '机器人': '机器人材料', '光模块': '光模块', 'PCB': 'PCB'}
+_AU_NEWS_DEEP = []
+
+
+def _au_news_deep():
+    """整卡只拉一次较深快讯（东财7×24 前4页≈200条），供行业原因匹配真实产业催化。"""
+    global _AU_NEWS_DEEP
+    if _AU_NEWS_DEEP:
+        return _AU_NEWS_DEEP
+    out = []
+    seen = set()
+    for pg in (1, 2, 3, 4):
+        try:
+            u = 'https://newsapi.eastmoney.com/kuaixun/v1/getlist_102_ajaxResult_50_%d_.html' % pg
+            r = _get(u)
+            d = json.loads(r[r.find('{'):])
+            for x in (d.get('LivesList') or []):
+                t = re.sub(r'<[^>]+>', '', x.get('title') or '').strip()
+                s = re.sub(r'<[^>]+>', '', x.get('digest') or '').strip()
+                nid = str(x.get('newsid') or x.get('id') or (t + s)[:24])
+                if nid in seen:
+                    continue
+                seen.add(nid)
+                out.append({'id': nid, 'title': t, 'summary': s,
+                            'ts': x.get('showtime', ''), 'src': '东财7×24'})
+        except Exception:
+            continue
+    if not out:
+        out = _au_news_once(80) or []
+    _AU_NEWS_DEEP = out
+    return out
+
+
+def _au_ind_kws(board):
+    core = str(board or '').replace('概念', '').split('(')[0].split('（')[0].strip()
+    kws = list(_AU_IND_SYN.get(core, ()))
+    for k in _zt_kws(board):
+        if len(k) >= 2 and k not in _AU_GENERIC_KW and k not in kws:
+            kws.append(k)
+    if core and core not in kws:
+        kws.append(core)
+    return kws
+
+
+def _au_news_trim(s, n=110):
+    s = re.sub(r'\s+', '', str(s or ''))
+    if len(s) <= n:
+        return s.rstrip('，,、；;')
+    j = s.rfind('。', 0, n)
+    if j >= 40:
+        return s[:j + 1]
+    c = max(s.rfind('，', 0, n), s.rfind('；', 0, n))
+    return (s[:c] if c > 40 else s[:n]).rstrip('，,、；;')
+
+
+def _au_industry_reason(tags, heat, news, limit=2):
+    """行业原因：真实快讯里与该股所挂线直接相关的产业催化（带日期/数字/事件动词），
+    排掉纯下跌盘面噪音；不编不套模版。"""
+    boards = [t['n'] for t in (tags or []) if t.get('kind') == 'c']
+    for b, n, eg in _au_heat_top(heat, 3):
+        if b not in boards:
+            boards.append(b)
+    _strong = ('英伟达', '华为', '特斯拉', 'Optimus', '量子', '液冷', '光模块', 'PCB',
+               '机器人', '鸿蒙', '鲲鹏', '昇腾', '美光', '台积电', '算力', '数据中心', '智算', 'AIDC')
+    _event = ('宣布', '推出', '发布', '签约', '战略合作', '中标', '量产', '合作', '成立',
+              '大涨', '暴涨', '突破', '破1亿', '5000亿', '授予', '表彰', '启动', '投产')
+    _noise = ('跌', '低开', '普跌', '跌幅', '下滑', '走低')
+    scored = {}
+    for nw in (news or []):
+        ti = str(nw.get('title') or '')
+        su = str(nw.get('summary') or '')
+        txt = (ti + ' ' + su).strip()
+        if not txt:
+            continue
+        best = 0
+        for b in boards:
+            h = sum(1 for k in _au_ind_kws(b) if k and k in txt)
+            if h > best:
+                best = h
+        if best <= 0:
+            continue
+        strong_ti = sum(1 for k in _strong if k in ti)
+        if strong_ti == 0 and best < 2:
+            continue
+        if any(w in ti for w in ('异动', '风险提示', '澄清', '不足', '较小', '翻倍', '涨停分析',
+                                 '成立', '企查查', 'ST')):
+            continue
+        ev = sum(1 for k in _event if k in txt)
+        if any(k in txt for k in _noise) and ev == 0:
+            continue
+        sc = best * 2 + strong_ti * 3 + ev * 2 + (1 if re.search(r'\d', txt) else 0)
+        nid = str(nw.get('id') or txt[:20])
+        if nid not in scored or sc > scored[nid][0]:
+            scored[nid] = (sc, nw)
+    items = sorted(scored.values(), key=lambda x: -x[0])[:limit]
+    out = []
+    for sc, nw in items:
+        s = _au_news_trim(str(nw.get('summary') or '').strip() or str(nw.get('title') or '').strip())
+        if s:
+            out.append(s)
+    return out
+
+
+_AU_ANN_BAD = ('担保', '质押', '询价转让', '核查意见', '决议', '说明会', '投资者关系', '异常波动',
+               '年度报告', '半年度报告', '季度报告', '风险提示', '澄清', '停牌', '复牌', '股东大会')
+_AU_ANN_GOOD = ('购买', '收购', '受让', '参股', '签署', '合作协议', '中标', '投资', '设立',
+                '增资', '进展', '出售', '转让', '合同', '订单')
+
+
+_AU_ANN_SKIP = ('进展', '许可经营', '私募', '保险', '责任险', '司法拍卖', '质押', '担保',
+                '提示性', '更正', '补充', '摘要', '正文', '法律意见')
+_AU_COOP_BAD = ('许可项目', '经营范围', '依法须经', '私募', '募集资金', '管理办法', '章程',
+                '出资协议', '逐步出资', '工商注册', '不确定性', '基地项目', '总部基地', '本合同', '本协议')
+_AU_TGT_EXACT = ('本次交易', '公司章程', '本协议', '公司', '本公司', '发行人')
+_AU_TGT_SUB = ('章程', '责任险', '保险', '私募', '基金', '基地项目', '总部基地', '全资子公司', '子公司')
+
+
+def _au_ann_cands(code, name=''):
+    """挑有硬事实的催化公告，按(事实强度,日期)排序，去重标的。返回 [(dt, facts, title)]。"""
+    cands = []
+    seen_tgt = set()
+    _self2 = str(name or '')[:2]
+    for dt, ac, tt in _au_ann_list(code):
+        tt2 = tt.split(':', 1)[-1]
+        if any(b in tt2 for b in _AU_ANN_BAD) or not any(g in tt2 for g in _AU_ANN_GOOD):
+            continue
+        if any(b in tt2 for b in _AU_ANN_SKIP):
+            continue
+        f = _au_ann_facts(_au_ann_body(ac) or tt2, tt2)
+        if f['coop'] and any(b in f['coop'] for b in _AU_COOP_BAD):
+            f['coop'] = ''
+        if f['tgt'] and (f['tgt'] in _AU_TGT_EXACT or any(b in f['tgt'] for b in _AU_TGT_SUB)
+                         or (_self2 and _self2 in f['tgt'])):
+            f['tgt'] = ''
+        strength = (2 if (f['money'] or f['ratio'] or f['coop']) else 0) + (1 if f['tgt'] else 0)
+        if strength == 0:
+            continue
+        key = f['tgt'] or tt2[:12]
+        if key in seen_tgt:
+            continue
+        seen_tgt.add(key)
+        cands.append((strength, dt, f, tt2))
+    cands.sort(key=lambda x: x[1], reverse=True)   # 日期新→旧
+    cands.sort(key=lambda x: -x[0])                # 事实强→弱（稳定，同强度保持日期序）
+    return [(dt, f, tt2) for st, dt, f, tt2 in cands]
+
+
+def _au_company_reasons(code, items, limit=2, name=''):
+    """公司原因：公告硬事实（带日期/钱/股权/标的）+ 主营构成真实占比。不写规则句。"""
+    out = []
+    for dt, f, tt2 in _au_ann_cands(code, name)[:limit]:
+        if f['ratio'] and f['tgt']:
+            s = '据%s公告，公司以%s受让%s%s股权%s' % (
+                dt, f['money'] or '现金', f['tgt'], f['ratio'],
+                '，并纳入合并报表' if f['merged'] else '')
+        elif f['coop']:
+            s = '据%s公告，%s' % (dt, _au_news_trim(f['coop'], 70))
+        elif f['money'] and f['tgt']:
+            s = '据%s公告，公司投%s于%s' % (dt, f['money'], f['tgt'])
+        else:
+            continue
+        out.append(s)
+    if not out:
+        _rev = _au_biz_review(code) or ''
+        for _sn in re.split(r'[。；\n]', _rev):
+            if any(_w in _sn for _w in ('行业基本情况', '报告期内', '隶属于', '发展阶段', '概述')):
+                continue
+            if any(_w in _sn for _w in ('落地', '量产', '供货', '应用于', '主要用于', '批量', '配套')) \
+                    and len(_sn) > 18:
+                out.append('公司自述：%s' % _au_news_trim(_sn, 70))
+                break
+    if items and len(out) < limit + 1:
+        seg = '、'.join('%s占%.1f%%' % (str(a)[:12], float(b)) for a, b in items[:2]
+                       if float(b or 0) >= 5)
+        if seg:
+            out.append('最新主营构成：%s' % seg)
+    return out[:limit + 1]
+
+
+def _au_catalyst_title(code, tags, items, name=''):
+    """标签标题：本行产品 + 外溢/催化（公告标的或评述真实产品词）， '+' 连接，对标道恩式。"""
+    parts = []
+    seen = set()
+    if items:
+        b0 = re.split(r'[及和、]', str(items[0][0]).strip())[0][:12]
+        parts.append(b0)
+        seen.add(b0)
+    for dt, f, tt2 in _au_ann_cands(code, name):
+        ph = ''
+        if f['tgt']:
+            ph = f['tgt'] + ('并表' if f['merged'] else ('合作' if f['frame'] else ''))
+        if ph and ph not in seen:
+            parts.append(ph[:16])
+            seen.add(ph)
+            seen.add(f['tgt'])
+        if len(parts) >= 3:
+            break
+    if len(parts) < 3:
+        rev = _au_biz_review(code) or ''
+        for t in (tags or []):
+            if t.get('kind') != 'c':
+                continue
+            for kw, prod in _AU_EXT_PROD.items():
+                if kw in str(t['n']) and prod in rev and prod not in seen:
+                    parts.append(prod)
+                    seen.add(prod)
+                    break
+            if len(parts) >= 3:
+                break
+    return '+'.join(parts[:3])
+
+
+def _au_ths_html(code, tags, items, heat, news, compact=False, name=''):
+    """同花顺式块：标签标题 + 行业原因( numbered 真实快讯 ) + 公司原因( numbered 公告/主营 )。"""
+    title = _au_catalyst_title(code, tags, items, name)
+    ind = _au_industry_reason(tags, heat, news, 1 if compact else 2)
+    comp = _au_company_reasons(code, items, 1 if compact else 2, name)
+    h = []
+    if title:
+        h.append('<div style="font-size:14px;font-weight:800;color:#e9ecef;margin-top:6px;line-height:1.5;">%s</div>' % title)
+    if ind:
+        h.append('<div style="font-size:12px;color:#8a93a3;margin-top:4px;">行业原因：</div>')
+        for i, s in enumerate(ind, 1):
+            h.append('<div style="font-size:12.5px;color:#cdd5e2;line-height:1.66;">%d、%s</div>' % (i, s))
+    if comp:
+        h.append('<div style="font-size:12px;color:#8a93a3;margin-top:4px;">公司原因：</div>')
+        for i, s in enumerate(comp, 1):
+            h.append('<div style="font-size:12.5px;color:#cdd5e2;line-height:1.66;">%d、%s</div>' % (i, s))
+    return ''.join(h)
+
+
 def _open_brief(s_, i, mine=None, heat=None):
     """速览：标题+真实量价(含现价)+一段操盘手大白话解读+标签。模型不可用才退回数据行。"""
     code = str(s_.get('code') or '')
@@ -26368,16 +26658,15 @@ def _open_brief(s_, i, mine=None, heat=None):
         if _cat:
             _body += ('<div style="font-size:12.5px;color:#66d9e8;margin-top:4px;line-height:1.6;">'
                       '最新披露 %s</div>' % _cat)
-    # 速览也挂暗线：底子 → 外溢线（谁、哪天） → 现在卡在哪一步，一行说完，不再展开
-    _chain = ''
+    # v47 同花顺式：标签标题 + 行业原因(真实快讯) + 公司原因(公告/主营)，禁 F10 概念理由
+    _ths = ''
     try:
         _it2 = list((_mainop_of(code) or ('', []))[1] or [])
         _zt2 = _au_zt_tags(code, str(s_.get('industry') or ''), None, _it2)
-        _chain = _au_chain_line(code, _zt2, _it2)
+        _ths = _au_ths_html(code, _zt2, _it2, heat, _au_news_deep(), compact=True,
+                            name=str(s_.get('name') or ''))
     except Exception:
-        _chain = ''
-    _chain_html = ('<div style="font-size:12px;color:#a78bfa;line-height:1.62;margin-top:5px;">'
-                   '🧭 暗线｜%s</div>' % _chain) if _chain else ''
+        _ths = ''
     return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:10px 12px;margin:7px 0;">'
             '<div style="font-size:15.5px;color:#e9ecef;line-height:1.5;"><b style="color:%s;">%d. %s</b>'
             '<span style="color:%s;font-size:12px;"> %s</span>'
@@ -26386,7 +26675,7 @@ def _open_brief(s_, i, mine=None, heat=None):
             '%s'
             '<div style="margin-top:5px;">%s</div></div>'
             % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _body + _chain_html, _tags_html))
+               GREY, _meta, _body + _ths, _tags_html))
 
 
 def _au_block(s_, i, mine=None, heat=None, no_llm=False):
@@ -26405,10 +26694,9 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
     _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
-    # —— 异动解读：概念题材两条 + 主营一条，真实归属 ——
-    _biz_txt = ''
+    # —— v47 同花顺式异动解读：标签标题 + 行业原因(真实快讯) + 公司原因(公告/主营)，禁 F10 概念理由 ——
     _biz_items = []
-    if not no_llm:            # 超预算的票不再额外打 F10，省时间，只给概念标签
+    if not no_llm:            # 超预算的票不再额外打主营构成，省时间
         try:
             _biz_items = list((_mainop_of(code) or ('', []))[1] or [])
         except Exception:
@@ -26419,45 +26707,11 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
     except Exception as _ze:
         print('[auction] 异动解读取不到 %s: %s' % (name, repr(_ze)[:40]))
     _zt_html = ''
-    _zt_dig = ''
-    if _zt:
-        _pcs = []
-        for _t in _zt:
-            _col = '#e8c468' if _t['kind'] == 'm' else '#6fd3e0'
-            _pcs.append('<span style="color:%s;">%s</span>' % (_col, _t['n']))
-        _zt_html = ('<div style="font-size:12.5px;color:#8a93a3;margin-top:5px;line-height:1.7;">'
-                    '异动解读 <span style="color:#39424f;">·</span> ' + '+'.join(_pcs) + '</div>')
-        _facts = []
-        try:
-            _facts = _au_dark_chain(_zt, code, _biz_items or _au_biz_items(_biz_txt))
-        except Exception as _fe:
-            print('[auction] 题材实证取不到 %s: %s' % (name, repr(_fe)[:40]))
-            _facts = []
-        _fcs = []
-        try:
-            _bs = _au_base_tech(code)
-        except Exception:
-            _bs = ''
-        if _bs:
-            _fcs.append('<div style="font-size:12px;color:#98a2b3;line-height:1.62;margin-top:2px;">'
-                        '<b style="color:#cdd5e2;font-weight:600;">本行底子</b>'
-                        '<span style="color:#4a5464;">｜</span>%s</div>' % _bs)
-        for _fn, _ft in _facts:
-            _fcs.append('<div style="font-size:12px;color:#98a2b3;line-height:1.62;">'
-                        '<b style="color:#dfe4ee;font-weight:600;">%s</b>'
-                        '<span style="color:#4a5464;">｜</span>%s</div>' % (_fn, _ft))
-        if _fcs:
-            _zt_html += '<div style="margin-top:3px;">' + ''.join(_fcs) + '</div>'
-        try:
-            _dsct = ''
-            try:
-                _dsct = ' '.join(str(t.get('t') or '') for t in ((_concept_of(code) or {}).get('themes') or []))
-            except Exception:
-                _dsct = ''
-            _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name, code=code, pct=pct)
-        except Exception as _dre:
-            print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
-    _zt_body = ''   # 用户口径：删掉「它为什么动」，题材只讲自家产品与用途
+    try:
+        _zt_html = _au_ths_html(code, _zt, _biz_items, heat, _au_news_deep(), name=name)
+    except Exception as _te:
+        print('[auction] 同花顺式块失败 %s: %s' % (name, repr(_te)[:40]))
+    _zt_body = ''
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
