@@ -13406,7 +13406,8 @@ def _at_eval(p):
         return None
     if entry <= 0:
         return None
-    fw = arr[idx + 1: idx + 1 + _AT_MAX]
+    # 2026-12-02(2)：D1 = 入账当日收盘（9:25 竞价价买入当天就计一格），不再从次日才算。
+    fw = arr[idx: idx + _AT_MAX]
     out = {'d': str(p.get('d')), 'code': str(p.get('code')), 'name': str(p.get('name') or p.get('code')),
            'entry': entry, 'price': p.get('price'), 'score': p.get('score'),
            'pct': p.get('pct'), 'lb': p.get('lb'), 'hs': p.get('hs'),
@@ -13872,17 +13873,27 @@ def build_auction_track():
         return ('%+.1f%%' % v) if v is not None else '—'
 
     def _row(x):
-        # 2026-12-02：改两行式。原来一行塞 名称+代码+10 格，代码被裁掉首位（300416 印成 00416），
-        # 数字也挤成一片。上排只放身份和现在，下排 10 格均分，一格 40px 左右。
+        # 2026-12-02(2)：一行两排不变，但行末「现在」换成盈亏比，每格补 % 号、口径写进列头。
         _cs = []
         for h in range(1, _AT_MAX + 1):
             v = x.get('r%d' % h)
             if v is None:
                 _cs.append('<span style="flex:1;text-align:center;color:#39424f;">·</span>')
             else:
-                _cs.append('<span style="flex:1;text-align:center;color:%s;'
-                           'font-feature-settings:\'tnum\';">%+.1f</span>' % (_cc(v), v))
-        _cur = _pick_cur(x)
+                _cs.append('<span style="flex:1;text-align:center;color:%s;white-space:nowrap;'
+                           'font-feature-settings:\'tnum\';">%+.1f%%</span>' % (_cc(v), v))
+        try:
+            _hi = float(x.get('hi'))
+            _lo = float(x.get('lo'))
+        except Exception:
+            _hi = _lo = None
+        _pkr, _pkc = '—', '#55607a'
+        if _hi is not None and _lo is not None:
+            _dd = abs(_lo) if _lo < 0 else 0.0
+            if _dd <= 0.05:
+                _pkr, _pkc = ('∞' if _hi > 0.05 else '—'), '#8b96a7'
+            else:
+                _pkr, _pkc = ('%.1f' % (max(_hi, 0.0) / _dd)), '#8b96a7'
         try:
             _sc = float(x.get('score') or 0)
         except Exception:
@@ -13892,10 +13903,10 @@ def build_auction_track():
                 '<div style="display:flex;align-items:baseline;justify-content:space-between;">'
                 '<span style="font-size:10.5px;font-weight:700;color:%s;">%s'
                 '<span style="color:%s;font-weight:400;font-size:8.5px;"> %s</span>%s</span>'
-                '<span style="white-space:nowrap;font-size:10px;font-weight:700;color:%s;">'
-                '现在 %+.1f%%</span></div>'
+                '<span style="white-space:nowrap;font-size:9px;color:#6b7688;">盈亏比 '
+                '<b style="color:%s;font-size:10px;">%s</b></span></div>'
                 '<div style="display:flex;font-size:8px;line-height:1.65;margin-top:1px;">%s</div></div>'
-                % (TXT, x['name'], DIM, str(x.get('code') or ''), _scs, _cc(_cur), _cur, ''.join(_cs)))
+                % (TXT, x['name'], DIM, str(x.get('code') or ''), _scs, _pkc, _pkr, ''.join(_cs)))
 
     # ——— 顶部 ———
     _h_r = ['从 %s 起 <b style="color:%s;">%d</b> 笔' % (_AT_START[5:], TXT, len(evals)),
@@ -13974,7 +13985,7 @@ def build_auction_track():
                   '今天没有新票落账，早盘没筛出合格的。</div>' % MID)
 
     # ——— 二、逐日跟踪 D1–D10：一票一行，10 天全摊 ———
-    inner += _sec('逐日跟踪', 'D1–D%d 收盘对入场价（%%）' % _AT_MAX)
+    inner += _sec('逐日跟踪', 'D1 = 入账当日收盘，D2 之后逐日收盘对 9:25 竞价价（%）')
     _live = [x for x in evals if int(x.get('held') or 0) < _AT_MAX]
     _mat12 = sorted([x for x in evals if int(x.get('held') or 0) >= _AT_MAX],
                     key=lambda y: (str(y.get('d') or ''), -(y.get('day') or -99)))[-12:]
@@ -14087,7 +14098,7 @@ def build_auction_track():
     else:
         inner += _sec('结算', '走满 %d 日才出' % _AT_MAX)
         inner += ('<div style="font-size:11px;color:%s;line-height:1.75;'
-                  'padding:2px 0;">第一批要等走满 %d 个交易日，收益率和胜负比到那时才出数。'
+                  'padding:2px 0;">第一批要等走满 %d 个交易日，收益率和盈亏比到那时才出数。'
                   '现在账上 %d 笔，最远的一天走到 D%d。</div>'
                   % (MID, _AT_MAX, len(evals), max([int(x.get('held') or 0) for x in evals] + [0])))
 
@@ -14121,7 +14132,8 @@ def build_auction_track():
     # ——— 口径 ———
     inner += ('<div style="margin-top:14px;padding-top:7px;border-top:1px solid %s;'
               'color:%s;font-size:9.5px;line-height:1.8;">'
-              '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；D_n = 第 n 个交易日收盘 / 入场 − 1；'
+              '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；D_n = 第 n 个交易日收盘 / 入场 − 1（D1 = 入账当日收盘）；'
+              '盈亏比 = 入场后最高浮盈 ÷ ｜入场后最大回撤｜，没跌破过入场价记 ∞；'
               '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点；'
               '入账口径 = 9:25 过闸的票按评分取前 %d 笔（底稿存全量，不止 5 只）。'
               '账本 %s 起重记，之前的批次已清空。</div>'
