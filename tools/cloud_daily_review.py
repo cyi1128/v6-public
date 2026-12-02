@@ -5587,6 +5587,50 @@ def _auction_score(s, heat, cnt, mem_days=None):
 
 
 AUCTION_POOL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'auction_pool.json')
+# 2026-12-02：竞价账本的入账底稿。竞价仓只留当天 TOP10 且字段少，账本又只取前 5，
+# 结果卡上一堆「板块待补」、样本也偏薄。这里单独把 9:25 过闸的**全部票**连板块/量比/换手/评分
+# 一起落一份，账本只读这份，不影响竞价仓结算的口径。
+AUCTION_BATCH_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'auction_batch.json')
+
+
+def _auction_batch_record(tops):
+    """9:25 竞价批次全量落库（幂等：当天已有就跳过），只留最近 12 个交易日。"""
+    try:
+        today = _bj_now().strftime('%Y-%m-%d')
+        data = {}
+        if os.path.exists(AUCTION_BATCH_PATH):
+            try:
+                data = json.load(open(AUCTION_BATCH_PATH, encoding='utf-8')) or {}
+            except Exception:
+                data = {}
+        if data.get(today):
+            print('[auction_batch] %s 已有 %d 条，不覆盖' % (today, len(data[today])))
+            return
+        rows = []
+        for s_ in (tops or []):
+            try:
+                rows.append({
+                    'code': str(s_.get('code') or ''),
+                    'name': str(s_.get('name') or ''),
+                    'price': float(s_.get('price') or 0),
+                    'score': round(float(s_.get('score') or 0), 1),
+                    'pct': round(float(s_.get('pct') or 0), 2),
+                    'ind': str(s_.get('industry') or '').strip(),
+                    'lb': round(float(s_.get('lb') or 0), 2),
+                    'hs': round(float(s_.get('turn') or 0), 2),
+                })
+            except Exception:
+                continue
+        if not rows:
+            return
+        data[today] = rows
+        for dd in sorted(data)[:-12]:
+            data.pop(dd, None)
+        with open(AUCTION_BATCH_PATH, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        print('[auction_batch] %s 落库 %d 笔（全量过闸）' % (today, len(rows)))
+    except Exception as e:
+        print('[auction_batch] record fail:', e)
 
 
 def _auction_pool_record(tops):
@@ -8541,6 +8585,7 @@ def build_auction(title='竞价观察'):
     try:
         if _bj_now().hour == 9:
             _auction_pool_record(_list10)
+            _auction_batch_record(tops)
     except Exception:
         pass
     # —— LLM 时间门双轨：竞价窗口 09:25-09:27 保推送(短预算)；非竞价/尾盘给足 LLM 时间(禁规则回退) ——
@@ -13203,6 +13248,9 @@ def _factor_signal_settle():
 # 账本独立落 data/auction_track.json：竞价仓 auction_pool.json 只留 10 天，算不了 15 日窗。
 _AT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'auction_track.json')
 _AT_MAX = 10                 # 观察窗：入场后第 10 个交易日收盘
+_AT_ROWS = 14                # 逐日跟踪卡面最多列几行（全量入账后行数会很多，统计仍按全量）
+_AT_PER_DAY = 10             # 每天入账只取评分前 10（与竞价池 TOP10 同口径，底稿仍存全量备查）
+_AT_TODAY_ROWS = 12          # 今日入账卡面最多列几行（按涨跌绝对值排序）
 _AT_KEEP = 45                # 账本保留天数（满窗后仍留档，便于回看）
 _AT_HS = (1, 2, 3, 5, 7, 10)   # 分周期口径
 # 2026-11-30 用户口径：账本从这天起清零重记，之前的批次（口径混杂、回填价偏高）一律不进账。
@@ -13249,6 +13297,28 @@ def _at_seed(d):
     不覆盖已有记录；返回新增笔数。"""
     have = {(str(p.get('d')), str(p.get('code'))) for p in (d.get('picks') or [])}
     add = []
+    # 2026-12-02：先吃 9:25 全量底稿（字段全），再退回旧的 TOP10 竞价仓、信号日志补缺
+    try:
+        _bp = {}
+        if os.path.exists(AUCTION_BATCH_PATH):
+            _bp = json.load(open(AUCTION_BATCH_PATH, encoding='utf-8')) or {}
+        for dt, items in (_bp or {}).items():
+            if str(dt) < _AT_START or not is_trading_day(str(dt)):
+                continue
+            try:
+                items = sorted(items or [], key=lambda x: -(float(x.get('score') or 0)))[:_AT_PER_DAY]
+            except Exception:
+                items = (items or [])[:_AT_PER_DAY]
+            for it in items:
+                code = str(it.get('code') or '')
+                if not code or (str(dt), code) in have:
+                    continue
+                add.append({'d': str(dt), 'code': code, 'name': str(it.get('name') or ''),
+                            'price': it.get('price'), 'score': it.get('score'), 'pct': it.get('pct'),
+                            'ind': it.get('ind'), 'lb': it.get('lb'), 'hs': it.get('hs'), 'src': 'auction'})
+                have.add((str(dt), code))
+    except Exception as e:
+        print('[atrack] 读竞价全量底稿失败:', e)
     try:
         pool = json.load(open(AUCTION_POOL_PATH, encoding='utf-8'))
         for dt, items in (pool or {}).items():
@@ -13339,6 +13409,8 @@ def _at_eval(p):
     fw = arr[idx + 1: idx + 1 + _AT_MAX]
     out = {'d': str(p.get('d')), 'code': str(p.get('code')), 'name': str(p.get('name') or p.get('code')),
            'entry': entry, 'price': p.get('price'), 'score': p.get('score'),
+           'pct': p.get('pct'), 'lb': p.get('lb'), 'hs': p.get('hs'),
+           'ind': str(p.get('ind') or '').strip(),
            'src': p.get('src') or 'auction', 'held': len(fw)}
     for h in range(1, _AT_MAX + 1):
         if len(fw) >= h:
@@ -13661,6 +13733,20 @@ def _at_tpo_block(running):
 
 
 
+def _at_ind_fix(x):
+    """板块：先认账本落库的那一格（9:25 时东财给的行业），没有才现查并回写。"""
+    v = str(x.get('ind') or '').strip()
+    if v:
+        return v
+    v = _at_ind(str(x.get('code') or ''))
+    if v:
+        try:
+            x['ind'] = v
+        except Exception:
+            pass
+    return v
+
+
 def _at_ind(code):
     """单只票的板块名：内存/文件缓存 → 东财单股接口。拿不到返回空串，卡面不写这一格。"""
     c = str(code or '')
@@ -13711,6 +13797,20 @@ def build_auction_track():
         _at_seed(d)
     except Exception as e:
         print('[atrack] 回填异常:', e)
+    # 2026-12-02：板块不再每次渲染靠联网现查（云端 17:00 查不到就满屏「待补」），
+    # 落库优先，缺的一次补齐并回写账本，之后永久有值。
+    try:
+        _miss = [p for p in (d.get('picks') or []) if not str(p.get('ind') or '').strip()]
+        _got = 0
+        for p in _miss:
+            _v = _at_ind(str(p.get('code') or ''))
+            if _v:
+                p['ind'] = _v
+                _got += 1
+        if _got:
+            print('[atrack] 补板块 %d 只' % _got)
+    except Exception as e:
+        print('[atrack] 板块补齐异常:', e)
     evals = []
     for p in d.get('picks') or []:
         try:
@@ -13748,7 +13848,7 @@ def build_auction_track():
         return ('<div style="display:flex;align-items:baseline;justify-content:space-between;'
                 'margin:12px 0 5px;">'
                 '<span style="font-size:13.5px;font-weight:800;color:#ff922b;letter-spacing:.5px;">%s</span>'
-                '<span style="font-size:9.5px;color:%s;letter-spacing:1px;">%s</span></div>' % (t, DIM, note))
+                '<span style="font-size:9.5px;color:%s;letter-spacing:1px;min-width:0;text-align:right;">%s</span></div>' % (t, DIM, note))
 
     def _pick_cur(x):
         _c1 = x.get('cur')
@@ -13760,20 +13860,30 @@ def build_auction_track():
         return ('%+.1f%%' % v) if v is not None else '—'
 
     def _row(x):
+        # 2026-12-02：改两行式。原来一行塞 名称+代码+10 格，代码被裁掉首位（300416 印成 00416），
+        # 数字也挤成一片。上排只放身份和现在，下排 10 格均分，一格 40px 左右。
         _cs = []
         for h in range(1, _AT_MAX + 1):
             v = x.get('r%d' % h)
             if v is None:
-                _cs.append('<span style="flex:1;text-align:right;color:#39424f;">—</span>')
+                _cs.append('<span style="flex:1;text-align:center;color:#39424f;">·</span>')
             else:
-                _cs.append('<span style="flex:1;text-align:right;color:%s;'
+                _cs.append('<span style="flex:1;text-align:center;color:%s;'
                            'font-feature-settings:\'tnum\';">%+.1f</span>' % (_cc(v), v))
-        return ('<div style="display:flex;align-items:baseline;padding:3.5px 0;'
-                'border-bottom:1px solid #1b222d;">'
-                '<span style="width:112px;font-size:9.5px;font-weight:600;color:%s;">%s'
-                '<span style="color:%s;font-weight:400;font-size:8px;"> %s</span></span>'
-                '<span style="flex:1;display:flex;font-size:8px;line-height:1.55;">%s</span></div>'
-                % (TXT, x['name'], DIM, str(x.get('code') or ''), ''.join(_cs)))
+        _cur = _pick_cur(x)
+        try:
+            _sc = float(x.get('score') or 0)
+        except Exception:
+            _sc = 0.0
+        _scs = ('<span style="color:#55607a;font-weight:400;font-size:8px;"> 评%.1f</span>' % _sc) if _sc else ''
+        return ('<div style="padding:4px 0 3px;border-bottom:1px solid #1b222d;">'
+                '<div style="display:flex;align-items:baseline;justify-content:space-between;">'
+                '<span style="font-size:10.5px;font-weight:700;color:%s;">%s'
+                '<span style="color:%s;font-weight:400;font-size:8.5px;"> %s</span>%s</span>'
+                '<span style="white-space:nowrap;font-size:10px;font-weight:700;color:%s;">'
+                '现在 %+.1f%%</span></div>'
+                '<div style="display:flex;font-size:8px;line-height:1.65;margin-top:1px;">%s</div></div>'
+                % (TXT, x['name'], DIM, str(x.get('code') or ''), _scs, _cc(_cur), _cur, ''.join(_cs)))
 
     # ——— 顶部 ———
     _h_r = ['从 %s 起 <b style="color:%s;">%d</b> 笔' % (_AT_START[5:], TXT, len(evals)),
@@ -13800,22 +13910,46 @@ def build_auction_track():
     inner += _sec('今日入账', '9:25 竞价 → 收盘价')
     if new_today:
         _dc = [x['day'] for x in new_today if x.get('day') is not None]
-        for x in sorted(new_today, key=lambda y: -(y.get('day') or -99)):
+        _nt = sorted(new_today, key=lambda y: -abs(y.get('day') or 0))[:_AT_TODAY_ROWS]
+        for x in _nt:
             _dv = x.get('day')
-            _ind = _at_ind(x['code']) or '板块待补'
-            inner += ('<div style="display:flex;align-items:baseline;font-size:12px;padding:4px 0;'
-                      'border-bottom:1px solid %s;">'
-                      '<span style="width:118px;color:%s;font-weight:600;">%s'
-                      '<span style="color:%s;font-weight:400;font-size:9.5px;"> %s</span></span>'
-                      '<span style="flex:1;color:%s;font-size:9.5px;">%s</span>'
-                      '<span style="width:96px;text-align:right;color:%s;font-size:10.5px;'
-                      'font-feature-settings:\'tnum\';white-space:nowrap;">%.2f→%.2f</span>'
-                      '<span style="width:56px;text-align:right;font-weight:700;font-size:12px;'
-                      'color:%s;font-feature-settings:\'tnum\';white-space:nowrap;">%s</span></div>'
-                      % (LINE, TXT, x['name'], DIM, x['code'], SUB, _ind,
-                         SUB, _at_px(x), x.get('close') or 0,
+            _ind = _at_ind_fix(x) or '板块待补'
+            _ext = ''
+            try:
+                if x.get('score'):
+                    _ext = ' · 评%.1f · 竞价%+.2f%%' % (float(x['score']), float(x.get('pct') or 0))
+            except Exception:
+                _ext = ''
+            # 2026-12-02：量比/换手是 9:25 的入场特征，只有当天底稿里有；历史笔没有就不硬凑 0。
+            try:
+                if float(x.get('lb') or 0) > 0:
+                    _ext += ' · 量比%.1f' % float(x['lb'])
+                if float(x.get('hs') or 0) > 0:
+                    _ext += ' · 换手%.2f%%' % float(x['hs'])
+            except Exception:
+                pass
+            # 2026-12-02：今日入账改两行式。原来一行塞 名称+板块+评分+入场→收盘+涨幅，
+            # 板块被挤成「软件/开发」两行、涨幅挤在边角；上排只放身份和最终涨幅，下排放板块与入场特征。
+            inner += ('<div style="padding:5px 0 4px;border-bottom:1px solid %s;">'
+                      '<div style="display:flex;align-items:baseline;justify-content:space-between;">'
+                      '<span style="font-size:11px;color:%s;font-weight:700;white-space:nowrap;">%s'
+                      '<span style="color:%s;font-weight:400;font-size:9px;"> %s</span></span>'
+                      '<span style="font-weight:800;font-size:12.5px;color:%s;'
+                      'font-feature-settings:\'tnum\';white-space:nowrap;">%s</span></div>'
+                      '<div style="display:flex;align-items:baseline;justify-content:space-between;'
+                      'font-size:8.5px;color:%s;margin-top:1px;">'
+                      '<span style="white-space:nowrap;">%s<span style="color:#55607a;">%s</span></span>'
+                      '<span style="color:#55607a;white-space:nowrap;">%s</span></div></div>'
+                      % (LINE, TXT, x['name'], DIM, x['code'],
                          _cc(_dv) if _dv is not None else DIM,
-                         ('%+.1f%%' % _dv) if _dv is not None else '—'))
+                         ('%+.1f%%' % _dv) if _dv is not None else '—',
+                         SUB, _ind, _ext,
+                         '入场 %.2f → 收盘 %.2f' % (_at_px(x), x.get('close') or 0)))
+
+        if len(new_today) > len(_nt):
+            inner += ('<div style="font-size:9px;color:%s;padding:2px 0 0;">'
+                      '今天过闸 %d 只，上面列涨跌最大的 %d 只，批均按全部 %d 只算。</div>'
+                      % (MID, len(new_today), len(_nt), len(_dc)))
         if _dc:
             _dav = sum(_dc) / len(_dc)
             inner += ('<div style="display:flex;justify-content:space-between;font-size:11px;'
@@ -13838,14 +13972,19 @@ def build_auction_track():
                   '今天刚入账 %d 笔，明天收盘出 D1，之后一天填一格，走满 %d 天结算。</div>'
                   % (DIM, len(evals), _AT_MAX))
     if _watch:
-        _hdr = ''.join('<span style="flex:1;text-align:right;">D%d</span>' % h
+        _hdr = ''.join('<span style="flex:1;text-align:center;">D%d</span>' % h
                        for h in range(1, _AT_MAX + 1))
-        inner += ('<div style="display:flex;align-items:baseline;font-size:8.5px;color:%s;'
-                  'padding:1px 0 3px;border-bottom:1px solid #1b222d;">'
-                  '<span style="width:112px;">票 · 代码</span>'
-                  '<span style="flex:1;display:flex;">%s</span></div>' % (DIM, _hdr))
-        for x in sorted(_watch, key=lambda y: (str(y.get('d') or ''), -(y.get('day') or -99))):
+        inner += ('<div style="display:flex;font-size:7.5px;color:%s;letter-spacing:.5px;'
+                  'padding:1px 0 2px;border-bottom:1px solid #1b222d;">%s</div>' % (DIM, _hdr))
+        _srt = sorted(_watch, key=lambda y: (-int(y.get('held') or 0), -(float(y.get('score') or 0)),
+                                             str(y.get('d') or '')))
+        _show = _srt[:_AT_ROWS]
+        for x in _show:
             inner += _row(x)
+        if len(_srt) > len(_show):
+            inner += ('<div style="font-size:9px;color:%s;padding:3px 0 0;">'
+                      '账上共 %d 只，这里列走得最深的 %d 只；胜率盈亏比按全量算，不只看这几行。</div>'
+                      % (DIM, len(_srt), len(_show)))
         if matured:
             inner += ('<div style="font-size:9px;color:%s;padding:3px 0 0;text-align:right;">'
                       '10 格填满的是走完的，成绩并进下面结算；满期的只留最近 12 笔</div>' % DIM)
@@ -13857,12 +13996,17 @@ def build_auction_track():
     try:
         _g = {}
         for x in evals:
-            _ind = _at_ind(x['code']) or '待补'
+            _ind = _at_ind_fix(x) or '待补'
             _g.setdefault(_ind, []).append(x)
         if _g:
             inner += _sec('板块分布', '按行业归 %d 个' % len(_g))
             _gk = sorted(_g.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-            for _ind, _xs in _gk:
+            _gk_top = _gk[:10]
+            _rest = _gk[10:]
+            if _rest:
+                _gk_top = _gk_top + [('其他 %d 个' % len(_rest),
+                                      [y for _k, _v2 in _rest for y in _v2])]
+            for _ind, _xs in _gk_top:
                 _vv = [_pick_cur(y) for y in _xs]
                 _av2 = sum(_vv) / len(_vv)
                 inner += ('<div style="display:flex;justify-content:space-between;align-items:baseline;'
@@ -13966,7 +14110,8 @@ def build_auction_track():
     inner += ('<div style="margin-top:14px;padding-top:7px;border-top:1px solid %s;'
               'color:%s;font-size:9.5px;line-height:1.8;">'
               '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；D_n = 第 n 个交易日收盘 / 入场 − 1；'
-              '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点。'
+              '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点；'
+              '入账口径 = 9:25 过闸的全部票（不是只取前 5 只）。'
               '账本 %s 起重记，之前的批次已清空。</div>'
               % (LINE, DIM, _AT_MAX, _AT_START))
     return _wrap(inner, '📒', '竞价账本')
