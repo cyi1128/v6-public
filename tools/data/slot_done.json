@@ -611,5 +611,6 @@
  "auction|2026-12-02": true,
  "open|2026-12-02": true,
  "break|2026-12-02|0937": true,
- "break|2026-12-02|0952": true
+ "break|2026-12-02|0952": true,
+ "hourly|2026-12-02|10": true
 }
