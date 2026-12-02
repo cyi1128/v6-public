@@ -13900,18 +13900,6 @@ def build_auction_track():
                 _cs.append('<span style="flex:1;text-align:center;color:%s;white-space:nowrap;'
                            'font-feature-settings:\'tnum\';">%+.1f%%</span>' % (_cc(v), v))
         try:
-            _hi = float(x.get('hi'))
-            _lo = float(x.get('lo'))
-        except Exception:
-            _hi = _lo = None
-        _pkr, _pkc = '—', '#55607a'
-        if _hi is not None and _lo is not None:
-            _dd = abs(_lo) if _lo < 0 else 0.0
-            if _dd <= 0.05:
-                _pkr, _pkc = ('∞' if _hi > 0.05 else '—'), '#8b96a7'
-            else:
-                _pkr, _pkc = ('%.1f' % (max(_hi, 0.0) / _dd)), '#8b96a7'
-        try:
             _sc = float(x.get('score') or 0)
         except Exception:
             _sc = 0.0
@@ -13922,11 +13910,10 @@ def build_auction_track():
                 '<span style="font-size:10.5px;font-weight:700;color:%s;">%s'
                 '<span style="color:%s;font-weight:400;font-size:8.5px;"> %s</span>%s</span>'
                 '<span style="white-space:nowrap;font-size:9px;color:#6b7688;">累计 '
-                '<b style="color:%s;font-size:10px;font-feature-settings:\'tnum\';">%+.1f%%</b>'
-                '　盈亏比 <b style="color:%s;font-size:10px;">%s</b></span></div>'
+                '<b style="color:%s;font-size:10px;font-feature-settings:\'tnum\';">%+.1f%%</b></span></div>'
                 '<div style="display:flex;font-size:8px;line-height:1.65;margin-top:1px;">%s</div></div>'
                 % (TXT, x['name'], DIM, str(x.get('code') or ''), _scs,
-                   _cc(_cur), _cur, _pkc, _pkr, ''.join(_cs)))
+                   _cc(_cur), _cur, ''.join(_cs)))
 
     # ——— 顶部 ———
     _h_r = ['从 %s 起 <b style="color:%s;">%d</b> 笔' % (_AT_START[5:], TXT, len(evals)),
@@ -14035,6 +14022,26 @@ def build_auction_track():
         inner += ('<div style="font-size:11px;color:%s;padding:2px 0;">'
                   '观察期里的票都走完了，成绩全在下面的结算里。</div>' % MID)
 
+    # ——— 二·五、持有路径：全账本等权，第 n 个交易日的平均累计 ———
+    try:
+        _pmax = min(_AT_MAX, max([int(x.get('held') or 0) for x in evals] or [0]))
+        if _pmax >= 1:
+            _pc = []
+            for h in range(1, _AT_MAX + 1):
+                st = _at_stats(evals, h) if h <= _pmax else {'n': 0}
+                if not st.get('n'):
+                    _pc.append('<span style="flex:1;text-align:center;color:#39424f;font-size:8px;">'
+                               'D%d<br>·</span>' % h)
+                else:
+                    _pc.append('<span style="flex:1;text-align:center;font-size:8px;color:%s;">'
+                               'D%d<br><b style="color:%s;font-size:9px;font-feature-settings:\'tnum\';">'
+                               '%+.1f%%</b></span>' % (DIM, h, _cc(st['avg']), st['avg']))
+            inner += _sec('持有路径', '全账本等权 · 第 n 日平均累计（%）')
+            inner += ('<div style="display:flex;font-size:8px;line-height:1.6;padding:2px 0 0;">%s</div>'
+                      % ''.join(_pc))
+    except Exception as _e:
+        print('[atrack] 持有路径异常:', _e)
+
     # ——— 三、板块题材 ———
     try:
         _g = {}
@@ -14052,14 +14059,50 @@ def build_auction_track():
             for _ind, _xs in _gk_top:
                 _vv = [_pick_cur(y) for y in _xs]
                 _av2 = sum(_vv) / len(_vv)
-                inner += ('<div style="display:flex;justify-content:space-between;align-items:baseline;'
+                # 2026-12-02(4)：中间那条空白补成员（票名 + 累计），一行能看出这板块是谁在拖、谁在扛。
+                _mm = '　'.join('%s %s' % (str(y.get('name') or y.get('code')),
+                                           ('%+.1f%%' % _pick_cur(y)))
+                                for y in sorted(_xs, key=lambda z: -_pick_cur(z))[:3])
+                if len(_xs) > 3:
+                    _mm += '　等 %d 只' % len(_xs)
+                inner += ('<div style="display:flex;align-items:baseline;'
                           'font-size:11.5px;padding:3.5px 0;border-bottom:1px solid #1b222d;">'
-                          '<span style="color:%s;">%s<span style="color:%s;font-size:9.5px;">'
+                          '<span style="color:%s;white-space:nowrap;">%s<span style="color:%s;font-size:9.5px;">'
                           ' · %d 笔</span></span>'
-                          '<span style="font-weight:700;color:%s;font-feature-settings:\'tnum\';">%s</span>'
-                          '</div>' % (TXT, _ind, DIM, len(_xs), _cc(_av2), _pn(_av2)))
+                          '<span style="flex:1;min-width:0;color:%s;font-size:9px;margin-left:8px;'
+                          'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">%s</span>'
+                          '<span style="font-weight:700;color:%s;font-feature-settings:\'tnum\';'
+                          'white-space:nowrap;">%s</span>'
+                          '</div>' % (TXT, _ind, DIM, len(_xs), SUB, _mm, _cc(_av2), _pn(_av2)))
     except Exception as e:
         print('[atrack] 板块统计异常:', e)
+
+    # ——— 三·五、批次战绩：按入账日分批判 ———
+    try:
+        _bd = {}
+        for x in evals:
+            _bd.setdefault(str(x.get('d') or ''), []).append(x)
+        if _bd:
+            inner += _sec('批次战绩', '按入账日 · 等权 · 累计到最新收盘')
+            for _dt in sorted(_bd):
+                _v2 = [_pick_cur(y) for y in _bd[_dt]]
+                _av3 = sum(_v2) / len(_v2)
+                _up = len([v for v in _v2 if v > 0])
+                _dn = len([v for v in _v2 if v <= 0])
+                ins = sorted(_v2)[-1]
+                outs = sorted(_v2)[0]
+                inner += ('<div style="display:flex;align-items:baseline;'
+                          'font-size:11.5px;padding:3.5px 0;border-bottom:1px solid #1b222d;">'
+                          '<span style="color:%s;white-space:nowrap;">%s<span style="color:%s;font-size:9.5px;">'
+                          ' · %d 笔</span></span>'
+                          '<span style="flex:1;min-width:0;color:%s;font-size:9px;margin-left:8px;'
+                          'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">%d 涨 %d 跌　最好 %s　最差 %s</span>'
+                          '<span style="font-weight:700;color:%s;font-feature-settings:\'tnum\';'
+                          'white-space:nowrap;">%s</span></div>'
+                          % (TXT, _dt[5:] if _dt else '—', DIM, len(_v2), SUB, _up, _dn,
+                             ('%+.1f%%' % ins), ('%+.1f%%' % outs), _cc(_av3), _pn(_av3)))
+    except Exception as _e:
+        print('[atrack] 批次战绩异常:', _e)
 
     # ——— 四、结算（走满 10 日才出） ———
     if matured:
@@ -14118,7 +14161,7 @@ def build_auction_track():
     else:
         inner += _sec('结算', '走满 %d 日才出' % _AT_MAX)
         inner += ('<div style="font-size:11px;color:%s;line-height:1.75;'
-                  'padding:2px 0;">第一批要等走满 %d 个交易日，收益率和盈亏比到那时才出数。'
+                  'padding:2px 0;">第一批要等走满 %d 个交易日，收益率和胜率到那时才出数。'
                   '现在账上 %d 笔，最远的一天走到 D%d。</div>'
                   % (MID, _AT_MAX, len(evals), max([int(x.get('held') or 0) for x in evals] + [0])))
 
@@ -14154,7 +14197,7 @@ def build_auction_track():
               'color:%s;font-size:9.5px;line-height:1.8;">'
               '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；卡面 D_n = 当日收盘涨跌幅'
               '（D1 对 9:25 竞价价，D2 起对前一交易日收盘）；累计收益 = 最新收盘 / 入场 − 1；'
-              '盈亏比 = 入场后最高浮盈 ÷ ｜入场后最大回撤｜，没跌破过入场价记 ∞；'
+              
               '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点；'
               '入账口径 = 9:25 过闸的票按评分取前 %d 笔（底稿存全量，不止 5 只）。'
               '账本 %s 起重记，之前的批次已清空。</div>'
