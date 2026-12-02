@@ -25335,11 +25335,12 @@ def _au_code_by_name(name):
     return ''
 
 
-def _au_zt_resonance(tags, heat, news, name='', code=''):
-    """涨停共振（证据版）：它挂的线上今天有没有板、那条线的火源是哪份公告或哪条快讯、它自己有没有新披露。"""
+def _au_zt_resonance(tags, heat, news, name='', code='', pct=0.0):
+    """讲它自己：这票今天为什么动。先找它自己的公告/快讯，没有就说清楚是被哪条线带的、自己在什么位置。"""
     if not tags:
         return ''
     c_t = [t['n'] for t in tags if t['kind'] == 'c']
+    _own = _au_evi_of(code, name, news) if code else None
     _hit = None
     for nm in c_t:
         f = _au_heat_find(heat, nm)
@@ -25347,57 +25348,36 @@ def _au_zt_resonance(tags, heat, news, name='', code=''):
             _hit = (nm, f[0], int((f[1] or {}).get('n') or 0), (f[1] or {}).get('eg') or [])
             break
     parts = []
-    if _hit:
-        nm, b, n, eg = _hit
-        _nl = ''
-        _bt = re.sub(r'[（(].*?[）)]', '', str(b))
-        _toks = [x for x in re.split(r'[^\u4e00-\u9fa5A-Za-z]', _bt) if len(x) >= 2 and x not in _AU_GENERIC_KW]
-        for nw in (news or []):
-            _t = str(nw.get('title') or '')
-            if not _t:
-                continue
-            if any(tk and len(tk) >= 2 and tk in _t for tk in _toks[:3]):
-                _ts = str(nw.get('ts') or '')
-                _nl = (_ts[11:16] + ' ' if len(_ts) >= 16 else '') + _t[:32].rstrip('。')
-                break
-        _src = None
-        for _en in eg[:2]:
-            _ec = _au_code_by_name(_en)
-            if not _ec:
-                continue
-            _e = _au_evi_of(_ec, _en, news)
-            if _e:
-                _src = (_en, _e)
-                break
-        seg = '它挂在%s上，这条线今天有%d家封板' % (nm, n)
-        if _nl:
-            seg += '，消息面证据「%s」' % _nl
-        elif _src:
-            _en, _e = _src
-            if _e[0] == 'ann':
-                seg += '，同批里最新硬信息是 %s %s 公告《%s》' % (_en, _e[1], _e[2])
-            else:
-                seg += '，同批里最新硬信息是 %s %s 快讯「%s」' % (_en, _e[1], _e[2])
-        else:
-            seg += ''
-        if name and name in eg:
-            seg += '；它自己就在这批里'
-        else:
-            seg += '；它自己没挂进这批'
-        parts.append(seg)
-    elif c_t:
-        parts.append('它挂的%s今天都没板，也没有对应的新公告' % '、'.join(c_t[:2]))
-    _own = _au_evi_of(code, name, news) if code else None
-    _had_src = bool(parts and ('消息面证据' in parts[0] or '同批里最新硬信息' in parts[0]))
+    _self_in = bool(_hit and name and name in _hit[3])
+    _pct = ('%+.1f%%' % float(pct or 0)) if pct else ''
     if _own:
         if _own[0] == 'ann':
-            parts.append('它自己 %s 有公告《%s》' % (_own[1], _own[2]))
+            parts.append('它今天动的原因在自己身上：%s 那份公告《%s》' % (_own[1], _own[2]))
         else:
-            parts.append('它自己 %s 有快讯「%s」' % (_own[1], _own[2]))
-    elif _had_src:
-        parts.append('它这边近期没有新公告，也没有直接快讯')
-    elif parts:
-        parts[0] = parts[0].rstrip('。') + '，它和这批票近期都查不到公告或直接快讯，纯资金接力'
+            parts.append('它今天动的原因在自己身上：%s 的快讯「%s」' % (_own[1], _own[2]))
+        if _hit:
+            parts.append('同一条线上今天还有%d家封板，它%s' % (_hit[2], '自己也在这批里' if _self_in else ('跟着走到' + (_pct or '这个位置'))))
+        else:
+            parts.append('它挂的线今天没板，这波是它自己单独在动')
+    else:
+        _v = (int(str(code)[-2:] or 0) % 3) if code else 0
+        _noev = ('它自己没有新公告，也没有直接点到它的快讯',
+                 '它这边没出新公告，快讯里也没直接提它',
+                 '公告和快讯这边都是空的，没东西解释它')[ _v ]
+        parts.append(_noev)
+        if _hit:
+            _eg = '、'.join(_hit[3][:2])
+            _band = ('这%s是顺着%s这条线走上来的', '今天%s靠%s这条线带', '这%s是%s这条线给的')[ _v ]
+            parts.append((_band % (_pct or ('这根下跌' if float(pct or 0) < 0 else '一波'), _hit[0]))
+                         + '，线上%d家封板%s' % (_hit[2], ('（' + _eg + '）') if _eg else ''))
+            parts.append((('它自己%s' % ('也在这批封板名单里' if _self_in else '只在跟涨位，没进名单')),
+                          ('它是后面跟着喝汤那一档' if not _self_in else '它自己就在封板名单里'),
+                          ('轮不到它领涨，它是被拖着走的那一档' if not _self_in else '它自己是这批里的一个'))[ _v ])
+        else:
+            if float(pct or 0) < 0:
+                parts.append('它挂的%s今天也没板，这跌是自己走出来的，消息面没有说法' % '、'.join(c_t[:2]))
+            else:
+                parts.append('它挂的%s今天也没板，这波纯靠自己的量价在走' % '、'.join(c_t[:2]))
     return '；'.join(parts) + '。'
 
 
@@ -25999,13 +25979,13 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
                 _dsct = ' '.join(str(t.get('t') or '') for t in ((_concept_of(code) or {}).get('themes') or []))
             except Exception:
                 _dsct = ''
-            _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name, code=code)
+            _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name, code=code, pct=pct)
         except Exception as _dre:
             print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
     _zt_body = ''
     if _zt_dig:
         _zt_body = ('<div style="font-size:12.5px;color:#c7cedb;line-height:1.75;margin-top:4px;">'
-                    '<span style="color:#e8c468;">涨停共振</span> ' + _zt_dig + '</div>')
+                    '<span style="color:#e8c468;">它为什么动</span> ' + _zt_dig + '</div>')
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
