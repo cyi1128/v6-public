@@ -1126,5 +1126,53 @@
   "close": 26.2,
   "pct": 14.56,
   "next_open_pct": -5.038167938931304
+ },
+ {
+  "date": "2026-12-02",
+  "code": "300053",
+  "name": "航宇微",
+  "close": 11.99,
+  "pct": 15.29,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-02",
+  "code": "688023",
+  "name": "安恒信息",
+  "close": 47.9,
+  "pct": 14.87,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-02",
+  "code": "688456",
+  "name": "有研粉材",
+  "close": 60.99,
+  "pct": 14.02,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-02",
+  "code": "300102",
+  "name": "乾照光电",
+  "close": 15.92,
+  "pct": 13.55,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-02",
+  "code": "300369",
+  "name": "绿盟科技",
+  "close": 14.25,
+  "pct": 16.8,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-02",
+  "code": "300166",
+  "name": "东方国信",
+  "close": 11.76,
+  "pct": 13.84,
+  "next_open_pct": null
  }
 ]
