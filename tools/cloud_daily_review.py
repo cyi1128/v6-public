@@ -24517,7 +24517,10 @@ def _au_theme(code, name, ind='', heat=None, boards=None):
     _pick = None
     _best = -99
     for t in themes:
-        if any(w in str(t.get('k') or '') for w in ('分红', '股利', '利润分配', '市值管理',
+        _k = str(t.get('k') or '').strip()
+        if len(_k) > 14 or any(w in _k for w in ('处于', '我国', '报告期', '公司', '我们', '随着', '截至')):
+            continue
+        if any(w in _k for w in ('分红', '股利', '利润分配', '市值管理',
                                                    '治理', '股权激励', '投资者关系', '薪酬',
                                                    '承诺', '锁定', '限售', '解禁', '核查', '保荐',
                                                    '转债', '募集', '股本')):
@@ -24597,6 +24600,7 @@ def _clean_body(t, n=80):
     t = re.sub(r'^(问题|提问)[一二三四五六七八九十\d]+[：:]', '', t)
     t = re.sub(r'^投资者提出的主要问题及公司回复[^：:]*[：:]?', '', t)
     t = re.sub(r'^(二、)?公司(回复|答复)[：:]', '', t)
+    t = re.split(r'提请|敬请|投资者注意|风险提示', t)[0].rstrip('，,。 ')
     if len(t) > n:
         _c = t.find('。', int(n * 0.5))
         t = (t[:_c + 1] if int(n * 0.5) < _c <= n + 20 else t[:n].rstrip('，、；') + '…')
