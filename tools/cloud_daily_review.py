@@ -4672,36 +4672,55 @@ _SECTOR_FAKE = ('次新股', '开发区', '大盘', '中小板', '创业板', '�
 
 
 def _sector_rank_today(n=4):
-    """今天涨得最好的 n 个行业板块。新浪行业→东财行业→当天缓存，全失败返回 []。"""
+    """今天涨得最好的 n 个行业板块（带板块内领涨股）。
+    东财行业板块→新浪行业板块→当天缓存，全失败返回 []。
+    返回 [{'name','pct','cnt','lead','lead_pct'}]"""
     today = _bj_now().strftime('%Y-%m-%d')
     rows = []
 
     def _take(cand):
-        cand = [c for c in cand if c['name'] not in _SECTOR_FAKE and c['pct'] is not None]
+        cand = [c for c in cand if c['name'] not in _SECTOR_FAKE and c.get('pct') is not None]
         cand.sort(key=lambda z: -z['pct'])
         return cand[:n]
 
-    # 1) 东财行业板块（板块名与账本 industry 同口径；云端优先用这个）
+    # 1) 东财行业板块（板块名与账本 industry 同口径；云端优先）
     try:
         url = ('https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=30&po=1&np=1&fltt=2&invt=2'
-               '&fid=f3&fs=m:90+t:2&fields=f3,f14,f12,f104,f105')
+               '&fid=f3&fs=m:90+t:2&fields=f3,f14,f12,f104,f105,f128')
         txt, ok = _getm(url, 'sector_rank')
         if ok and txt:
             _d = json.loads(txt)
             rows = _take([{'name': str(x.get('f14') or ''), 'pct': float(x.get('f3') or 0),
-                           'cnt': int((x.get('f104') or 0) + (x.get('f105') or 0))}
+                           'cnt': int((x.get('f104') or 0) + (x.get('f105') or 0)),
+                           'lead': str(x.get('f128') or '').strip(), 'lead_pct': None}
                           for x in ((_d.get('data') or {}).get('diff') or []) if x.get('f14')])
     except Exception:
         rows = []
-    # 2) 新浪行业板块兜底（本机实测可通）
+
+    # 2) 新浪行业板块兜底（带领涨股：f[12] 名称、f[9] 涨幅）
     if not rows:
         try:
-            sec = _sina_sector_pct() or {}
-            rows = _take([{'name': k, 'pct': float(v.get('pct')), 'cnt': int(v.get('cnt') or 0)}
-                          for k, v in sec.items()
-                          if v.get('pct') is not None and int(v.get('cnt') or 0) >= 8])
+            txt = _get('http://vip.stock.finance.sina.com.cn/q/view/newSinaHy.php', encoding='gbk', timeout=12)
+            mm = re.search(r'= (\{.*\})', txt, re.S)
+            if mm:
+                _raw = json.loads(mm.group(1))
+                cand = []
+                for _v in _raw.values():
+                    _f = _v.split(',')
+                    if len(_f) < 13 or len(_f[1]) < 2:
+                        continue
+                    try:
+                        _cnt = int(_f[2])
+                        if _cnt < 8:
+                            continue
+                        cand.append({'name': _f[1], 'pct': float(_f[5]), 'cnt': _cnt,
+                                     'lead': _f[12].strip(), 'lead_pct': float(_f[9])})
+                    except Exception:
+                        continue
+                rows = _take(cand)
         except Exception:
             rows = []
+
     if rows:
         try:
             json.dump({'date': today, 'rows': rows}, open(SECTOR_RANK_PATH, 'w', encoding='utf-8'),
@@ -14107,6 +14126,12 @@ def build_auction_track():
                 _pt = float(r.get('pct') or 0)
                 _cn = int(r.get('cnt') or 0)
                 _mid = ('成分 %d 只' % _cn) if _cn else ''
+                _ld = str(r.get('lead') or '').strip()
+                _lp = r.get('lead_pct')
+                if _ld:
+                    _mid += ' · 领涨 %s' % _ld
+                    if _lp is not None:
+                        _mid += ' %+.2f%%' % float(_lp)
                 inner += ('<div style="display:flex;align-items:baseline;'
                           'font-size:11.5px;padding:4px 0;border-bottom:1px solid #1b222d;">'
                           '<span style="color:%s;white-space:nowrap;">%s</span>'
