@@ -25272,6 +25272,100 @@ def _au_biz_segs(code):
     return [x.strip() for x in re.split(r'[;；]', mb) if len(x.strip()) >= 2]
 
 
+_AU_REV_CACHE = {}
+
+
+def _au_biz_review(code):
+    """东财F10经营评述（BUSINESS_REVIEW）：公司自己写产品是什么、能用在哪。取不到返回 ''。"""
+    c = str(code or '').strip()
+    if not c:
+        return ''
+    if c in _AU_REV_CACHE:
+        return _AU_REV_CACHE[c]
+    t = ''
+    try:
+        _sfx = 'SH' if c.startswith('6') else ('BJ' if c[:1] in ('4', '8') else 'SZ')
+        u = ('https://emweb.securities.eastmoney.com/PC_HSF10/BusinessAnalysis/PageAjax'
+             '?code=%s%s') % (_sfx, c)
+        req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                                                 'Referer': 'https://emweb.securities.eastmoney.com/'})
+        _raw = urllib.request.urlopen(req, timeout=12).read()
+        if _raw[:2] == b'\x1f\x8b':
+            import gzip as _gz
+            _raw = _gz.decompress(_raw)
+        d = json.loads(_raw.decode('utf-8', 'ignore'))
+        arr = d.get('jyps') or []
+        if arr:
+            t = str(arr[0].get('BUSINESS_REVIEW') or '')
+    except Exception as e:
+        print('[auction] 经营评述取不到 %s: %s' % (c, str(e)[:40]))
+    _AU_REV_CACHE[c] = t
+    return t
+
+
+_AU_USE_CUT = ()
+
+
+def _au_use_of(code, tag, kws=None):
+    """从经营评述里抽「这东西能用来干什么」的原话。没有就返回 ''。"""
+    t = _au_biz_review(code)
+    if not t:
+        return ''
+    ks = [k for k in (kws or []) if len(k) >= 2] or [str(tag)]
+    base = re.sub(r'(概念|板块|题材)$', '', str(tag))
+    if len(base) >= 2:
+        ks = list(ks) + [base]
+    _bad = ('政策', '意见', '规模', '占比', '同比', '亿元', '报告指出', '规划', '指导意见', '法案')
+    cand = []
+    for _s in re.split(r'[。；\n]', t):
+        _s = _s.strip()
+        if len(_s) < 12 or len(_s) > 170:
+            continue
+        if not any(k in _s for k in ks):
+            continue
+        if any(b in _s for b in _bad):
+            continue
+        if not re.search(r'用于|可用于|可应用于|应用于|运用|领域|市场|场景|客户|终端|服饰|装备', _s):
+            continue
+        cand.append(_s)
+    if not cand:
+        return ''
+    cand.sort(key=lambda x: -int(bool(re.search(r'用于|可用于|可应用于|应用于|运用', x))))
+    return cand[0]
+
+
+def _au_focus(s, n=54):
+    """把一句经营评述压成「产品 + 用在哪」：反光布、反光热贴，主要用于职业防护和个人安全防护。"""
+    s = re.sub(r'^[一二三四五六七八九十]+、', '', str(s or '').strip())
+    s = re.sub(r'\s+', '', s)
+    for _kw in ('主要用于', '可用于', '可应用于', '应用于', '用于'):
+        _i = s.find(_kw)
+        if _i < 0:
+            continue
+        _prod = ''
+        _pi = max(s.find('主要是'), s.find('包括'), s.find('分为'))
+        if 0 <= _pi < _i:
+            _tail = s[_pi + 3:_i]
+            _tail = _tail.split('，')[0].split(',')[0]
+            if 2 <= len(_tail) <= 16 and ('等' in _tail or '、' in _tail or '布' in _tail):
+                _prod = _tail
+        _use = s[_i:_i + n]
+        _u2 = _use
+        _c = max(_u2.rfind('，'), _u2.rfind(','), _u2.rfind('、'))
+        if len(_u2) > 34 and _c > 16:
+            _u2 = _u2[:_c]
+        return ((_prod + '，') if _prod else '') + _u2
+    return _au_cut(s, n)
+
+
+def _au_cut(s, n=54):
+    s = re.sub(r'\s+', '', str(s or ''))
+    if len(s) <= n:
+        return s
+    _c = max(s.rfind('，', 0, n), s.rfind(',', 0, n), s.rfind('、', 0, n))
+    return s[:_c] if _c > 18 else s[:n]
+
+
 def _au_tag_facts(tags, code, items, reasons=None):
     """每个题材标签落到这家公司自己的产品/技术/收入结构。返回 [(名, 说明)]，不写规则句。"""
     if not tags or not code:
@@ -25292,20 +25386,27 @@ def _au_tag_facts(tags, code, items, reasons=None):
                 k in x for k in (base,)) and x not in nm]
             _same = [x for x in segs if len(x) <= 12 and (x == base or base in x or x in base)]
             _others = [x for x in segs if len(x) <= 12 and x not in _same]
-            if _others:
+            _use = _au_use_of(code, nm)
+            if _use:
+                s += '；%s' % _au_focus(_use)
+            elif _others:
                 s += '；同条线还做%s' % '、'.join(_others[:2])
             elif len(segs) == 1:
                 _sp = [x.strip() for x in re.split(r'[,，/]', segs[0]) if 3 <= len(x.strip()) <= 12]
                 _sp = [x for x in _sp if x not in nm]
                 if _sp:
                     s += '；产品线还有%s' % '、'.join(_sp[:2])
-            if _sh >= 25 and tkws and '制造' in _au_biz_desc(code)[2]:
+            if (not _use) and _sh >= 25 and tkws and '制造' in _au_biz_desc(code)[2]:
                 s += '；技术上做%s' % '、'.join([x for x in tkws[:2]])
             _peer = ['%s %.0f%%' % (str(it)[:10], float(sh)) for it, sh in items
                      if str(it) != nm and float(sh or 0) >= 5]
             if _peer and _sh < 30:
                 s += '；收入里还有%s' % '、'.join(_peer[:2])
             out.append((nm, s))
+            continue
+        _use = _au_use_of(code, nm, kws)
+        if _use and re.search(r'用于|可用于|可应用于|应用于|运用', _use):
+            out.append((nm, _au_focus(_use)))
             continue
         hit = ''
         for seg in segs:
@@ -26114,10 +26215,7 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name, code=code, pct=pct)
         except Exception as _dre:
             print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
-    _zt_body = ''
-    if _zt_dig:
-        _zt_body = ('<div style="font-size:12.5px;color:#c7cedb;line-height:1.75;margin-top:4px;">'
-                    '<span style="color:#e8c468;">它为什么动</span> ' + _zt_dig + '</div>')
+    _zt_body = ''   # 用户口径：删掉「它为什么动」，题材只讲自家产品与用途
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
