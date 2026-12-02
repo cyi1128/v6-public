@@ -624,5 +624,6 @@
  "noon|2026-12-02": true,
  "news|2026-12-02|1140": true,
  "hourly|2026-12-02|13": true,
- "pmopen|2026-12-02": true
+ "pmopen|2026-12-02": true,
+ "break|2026-12-02|1307": true
 }
