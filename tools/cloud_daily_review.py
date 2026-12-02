@@ -13419,6 +13419,21 @@ def _at_eval(p):
                 out['r%d' % h] = (float(fw[h - 1][2]) / entry - 1.0) * 100.0
             except Exception:
                 pass
+    # 2026-12-02(3)：卡面上的 D1–D10 是「每天的收盘涨跌幅」，不是相对入场价的累计。
+    # D1 = 买入当日（收盘 / 竞价价 − 1）；D2 起 = 当日收盘 / 前一交易日收盘 − 1。
+    try:
+        _prev = float(arr[idx - 1][2]) if idx > 0 else None
+    except Exception:
+        _prev = None
+    for h in range(1, _AT_MAX + 1):
+        if len(fw) >= h:
+            try:
+                _pc = float(fw[h - 1][2])
+                _pc0 = (float(fw[h - 2][2]) if h >= 2 else entry)
+                if _pc0 and _pc0 > 0:
+                    out['q%d' % h] = (_pc / _pc0 - 1.0) * 100.0
+            except Exception:
+                pass
     if fw:
         try:
             out['cur'] = (float(fw[-1][2]) / entry - 1.0) * 100.0
@@ -13860,7 +13875,7 @@ def build_auction_track():
     def _sec(t, note=''):
         return ('<div style="display:flex;align-items:baseline;justify-content:space-between;'
                 'margin:12px 0 5px;">'
-                '<span style="font-size:13.5px;font-weight:800;color:#ff922b;letter-spacing:.5px;">%s</span>'
+                '<span style="font-size:13.5px;font-weight:800;color:#ff922b;letter-spacing:.5px;white-space:nowrap;">%s</span>'
                 '<span style="font-size:9.5px;color:%s;letter-spacing:1px;min-width:0;text-align:right;">%s</span></div>' % (t, DIM, note))
 
     def _pick_cur(x):
@@ -13876,7 +13891,9 @@ def build_auction_track():
         # 2026-12-02(2)：一行两排不变，但行末「现在」换成盈亏比，每格补 % 号、口径写进列头。
         _cs = []
         for h in range(1, _AT_MAX + 1):
-            v = x.get('r%d' % h)
+            v = x.get('q%d' % h)
+            if v is None:
+                v = x.get('r%d' % h)
             if v is None:
                 _cs.append('<span style="flex:1;text-align:center;color:#39424f;">·</span>')
             else:
@@ -13899,14 +13916,17 @@ def build_auction_track():
         except Exception:
             _sc = 0.0
         _scs = ('<span style="color:#55607a;font-weight:400;font-size:8px;"> 评%.1f</span>' % _sc) if _sc else ''
+        _cur = _pick_cur(x)
         return ('<div style="padding:4px 0 3px;border-bottom:1px solid #1b222d;">'
                 '<div style="display:flex;align-items:baseline;justify-content:space-between;">'
                 '<span style="font-size:10.5px;font-weight:700;color:%s;">%s'
                 '<span style="color:%s;font-weight:400;font-size:8.5px;"> %s</span>%s</span>'
-                '<span style="white-space:nowrap;font-size:9px;color:#6b7688;">盈亏比 '
-                '<b style="color:%s;font-size:10px;">%s</b></span></div>'
+                '<span style="white-space:nowrap;font-size:9px;color:#6b7688;">累计 '
+                '<b style="color:%s;font-size:10px;font-feature-settings:\'tnum\';">%+.1f%%</b>'
+                '　盈亏比 <b style="color:%s;font-size:10px;">%s</b></span></div>'
                 '<div style="display:flex;font-size:8px;line-height:1.65;margin-top:1px;">%s</div></div>'
-                % (TXT, x['name'], DIM, str(x.get('code') or ''), _scs, _pkc, _pkr, ''.join(_cs)))
+                % (TXT, x['name'], DIM, str(x.get('code') or ''), _scs,
+                   _cc(_cur), _cur, _pkc, _pkr, ''.join(_cs)))
 
     # ——— 顶部 ———
     _h_r = ['从 %s 起 <b style="color:%s;">%d</b> 笔' % (_AT_START[5:], TXT, len(evals)),
@@ -13985,7 +14005,7 @@ def build_auction_track():
                   '今天没有新票落账，早盘没筛出合格的。</div>' % MID)
 
     # ——— 二、逐日跟踪 D1–D10：一票一行，10 天全摊 ———
-    inner += _sec('逐日跟踪', 'D1 = 入账当日收盘，D2 之后逐日收盘对 9:25 竞价价（%）')
+    inner += _sec('逐日跟踪', '每天收盘涨跌幅（D1 对竞价价，D2 起对前收 %）')
     _live = [x for x in evals if int(x.get('held') or 0) < _AT_MAX]
     _mat12 = sorted([x for x in evals if int(x.get('held') or 0) >= _AT_MAX],
                     key=lambda y: (str(y.get('d') or ''), -(y.get('day') or -99)))[-12:]
@@ -14125,14 +14145,15 @@ def build_auction_track():
         if _soon:
             inner += ('<div style="font-size:10.5px;color:%s;line-height:1.8;padding:3px 0 0;">'
                       '快到期　%s</div>'
-                      % (SUB, '　'.join('%s D%d %+.1f%%'
+                      % (SUB, '　'.join('%s 持%d日累计 %+.1f%%'
                                        % (x['name'], int(x.get('held') or 0), x.get('cur') or 0)
                                        for x in _soon)))
 
     # ——— 口径 ———
     inner += ('<div style="margin-top:14px;padding-top:7px;border-top:1px solid %s;'
               'color:%s;font-size:9.5px;line-height:1.8;">'
-              '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；D_n = 第 n 个交易日收盘 / 入场 − 1（D1 = 入账当日收盘）；'
+              '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；卡面 D_n = 当日收盘涨跌幅'
+              '（D1 对 9:25 竞价价，D2 起对前一交易日收盘）；累计收益 = 最新收盘 / 入场 − 1；'
               '盈亏比 = 入场后最高浮盈 ÷ ｜入场后最大回撤｜，没跌破过入场价记 ∞；'
               '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点；'
               '入账口径 = 9:25 过闸的票按评分取前 %d 笔（底稿存全量，不止 5 只）。'
