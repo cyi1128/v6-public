@@ -615,5 +615,6 @@
  "hourly|2026-12-02|10": true,
  "break|2026-12-02|1007": true,
  "break|2026-12-02|1022": true,
- "newsfire|2026-12-02": true
+ "newsfire|2026-12-02": true,
+ "risk|2026-12-02|1035": true
 }
