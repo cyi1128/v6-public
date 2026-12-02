@@ -8876,14 +8876,16 @@ def build_auction(title='竞价观察'):
     _t_dig = time.time()
     _n_skipped = 0
     _n_deep = 0
+    _over_logged = False
     for _i8, _s5 in enumerate((tops or []), 1):
-        if AUCTION_DIG_BUDGET and (time.time() - _t_dig) > AUCTION_DIG_BUDGET:
-            _n_skipped = len(tops) - _i8 + 1
-            print('[auction] 逐只展开超预算 %.0fs，剩 %d 只未展开'
-                  % (time.time() - _t_dig, _n_skipped))
-            break
+        _over = bool(AUCTION_DIG_BUDGET and (time.time() - _t_dig) > AUCTION_DIG_BUDGET)
+        if _over and not _over_logged:
+            _over_logged = True
+            print('[auction] 逐只展开超预算 %.0fs，剩余改用本地大白话叙述，一只不省略'
+                  % (time.time() - _t_dig))
         try:
-            _lg_blocks.append(_au_block(_s5, _i8, (ds_map or {}).get(_s5.get('name')), heat))
+            _lg_blocks.append(_au_block(_s5, _i8, (ds_map or {}).get(_s5.get('name')), heat,
+                                        no_llm=_over))
             if (ds_map or {}).get(_s5.get('name')):
                 _n_deep += 1
         except Exception as _le:
@@ -24887,27 +24889,207 @@ def _clean_ann(t):
     return t or str(t)
 
 
+_AU_DIG_SYS = (
+    '你是操盘20年的私募机构调研操盘手，给自家客户写盘中个股解读。只输出一段大白话，90到160字，'
+    '不分点、不换行、不用任何标签词（禁止出现：异动题材、暗线关联、证据、最新披露、题材、板块、明面、同源、风险锚、读法），'
+    '不设问、不写值得关注/建议关注/仅供参考这类模板句。'
+    '内容顺序：先说它今天为什么动，把它放进今日涨停梯队里讲，点出题材名字和涨停家数；'
+    '再说它跟这个题材之间非主营的那条隐线，参股了谁、子公司做什么、给谁供货、拿了谁订单、产能投到哪，'
+    '对标道恩股份那种本行之外的产业延伸，禁止把主营构成当隐线；'
+    '然后短引一句公司披露原话作凭据；最后给可执行做法，用给定的昨收、60日低点、现价推算低吸参考价和止损价，写明数字。'
+    '禁止编造给定数据之外的数字、订单、客户；给定隐线句为空时，用你的产业知识指出它最可能的非主营延伸，并明说披露还没写死。'
+    '本票是否涨停以给定pct为准：pct小于9.8（创业板小于19.8）时禁止说本票涨停，只能说它大涨/高开/放量。')
+
+
+def _ollama_dig(sys_txt, user_txt):
+    """本机兜底通道：ollama 本地模型（用户 RTX 5060 已部署），云端无此服务自动跳过。"""
+    try:
+        import urllib.request
+        mdl = os.environ.get('OLLAMA_DIG_MODEL', '') or 'deepseek-r1:7b'
+        body = json.dumps({'model': mdl, 'stream': False,
+                           'messages': [{'role': 'system', 'content': sys_txt},
+                                        {'role': 'user', 'content': user_txt}],
+                           'options': {'temperature': 0.5, 'num_predict': 1000}}).encode('utf-8')
+        rq = urllib.request.Request('http://localhost:11434/api/chat', data=body,
+                                    headers={'Content-Type': 'application/json'})
+        raw = urllib.request.urlopen(rq, timeout=200).read()
+        d = json.loads(raw.decode('utf-8', 'ignore'))
+        return str((d.get('message') or {}).get('content') or '')
+    except Exception as e:
+        print('[au_dig] ollama 不可用: %s' % repr(e)[:60])
+        return ''
+
+
+def _au_dig_clean(t):
+    t = re.sub(r'', '', str(t or ''), flags=re.S)
+    t = re.sub(r'^[\s　]*', '', t)
+    t = re.sub(r'[\n\r]+', '', t)
+    t = re.sub(r'^[^一-龥A-Za-z0-9]{0,12}', '', t)
+    for w in ('异动题材：', '暗线关联：', '证据：', '最新披露：', '题材：', '板块：', '解读：', '答：'):
+        t = t.replace(w, '')
+    t = t.replace('？', '。').replace('?', '。')
+    t = re.sub(r'\s+', '', t)
+    if len(t) > 220:
+        c = t.find('。', 120)
+        t = t[:c + 1] if 120 < c <= 220 else t[:220].rstrip('，、；') + '…'
+    return t
+
+
+def _au_dig_ok(t, pack):
+    """模型稿事实闸：禁英文泄漏、禁把未涨停说成涨停、必须带低吸/止损做法，否则宁可不印。"""
+    if len(t) < 60:
+        return False
+    if re.search(r'[A-Za-z]{3,}', t):
+        return False
+    if not pack.get('is_zt') and re.search(r'今日涨停|已经涨停|封板在', t):
+        return False
+    if '止损' not in t or ('低吸' not in t and '回踩' not in t):
+        return False
+    if re.search(r'参股|子公司|控股|供货|订单|中标|收购|合资|曾披露', t) and not pack.get('link') and not pack.get('fresh'):
+        return False
+    if re.search(r'建议关注|让我们|题材方面|我们可以参考|竞争力|值得关注|综上|首先|其次|建议参考|主要是由于|市场对其|新闻稿中提到|根据昨收|结合市场环境|止损价设为|低吸参考价|参考价', t):
+        return False
+    if '*' in t or '≈' in t:
+        return False
+    return True
+
+
+def _au_dig_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
+                        'audig_v1_%s.json' % _bj_now().strftime('%Y%m%d'))
+
+
+def _au_dig_llm(code, name, pack):
+    """每只一段操盘手大白话：云端走 ModelScope，本机走 ollama，按日落盘复用。"""
+    c6 = _pure_code(code)
+    cc = {}
+    try:
+        p = _au_dig_path()
+        if os.path.exists(p):
+            _c = json.load(io.open(p, encoding='utf-8'))
+            if isinstance(_c, dict):
+                cc = _c
+                if c6 in cc:
+                    return cc[c6]
+    except Exception:
+        cc = {}
+    user_txt = json.dumps(pack, ensure_ascii=False)
+    txt = ''
+    if MODELSCOPE_KEY:
+        txt = ask_deepseek({'task': 'au_dig', 'stock': pack, 'format': _AU_DIG_SYS},
+                           purpose='board', system_text=_AU_DIG_SYS)
+    if not txt and MODELSCOPE_KEY:
+        # 2026-12-02 v23：本机 7b 稿实测幻觉/模板句多，不再调用；无 key 直接走核实库+大白话兜底
+        txt = _ollama_dig(_AU_DIG_SYS, user_txt)
+    txt = _au_dig_clean(txt)
+    if txt and not _au_dig_ok(txt, pack):
+        print('[au_dig] 模型稿校验不过，弃用 code=%s' % c6)
+        txt = ''
+    if txt:
+        cc[c6] = txt
+        try:
+            json.dump(cc, io.open(_au_dig_path(), 'w', encoding='utf-8'), ensure_ascii=False)
+        except Exception:
+            pass
+    return txt
+
+
+def _au_prose(s_, f, hot, link):
+    """模型/核实库都空时的兜底：仍用操盘手口吻的连贯大白话，按它自己的位置/量/题材换句式，
+    不印标签行、不每只同一句话。数字全部来自当日真实快照。"""
+    name = s_.get('name') or ''
+    pct = float(s_.get('pct') or 0)
+    pos = f.get('pos60')
+    vq = f.get('vq')
+    band = 'low' if (pos is not None and pos <= 35) else ('high' if (pos is not None and pos >= 80) else 'mid')
+    if hot:
+        eg = (hot[1].get('eg') or [])
+        egt = ('、'.join(eg[:2]) + '已经封板，') if eg else ''
+        head = '%s今天挂在%s这条线上，%s它涨%.1f%%跟涨，是梯队里的补涨身位。' % (name, hot[0], egt, pct)
+    else:
+        head = '%s今天没挂涨停梯队，靠自己放量往上走，涨%.1f%%。' % (name, pct)
+    if pos is not None:
+        if band == 'low':
+            mid = '股价还在60日区间%.0f%%的低位，前面跌得透、现在资金回补，' % pos
+        elif band == 'high':
+            mid = '位置已经%.0f%%贴着60日高点，今天再买就是接最后一棒的候选，' % pos
+        else:
+            mid = '位置在60日区间%.0f%%的中位，不算追高，' % pos
+    else:
+        mid = ''
+    if vq is not None:
+        if vq >= 150:
+            vol = '量放到昨日的%.0f%%，资金是真金白银在买；' % vq
+        elif vq >= 80:
+            vol = '量是昨日的%.0f%%，温和放量；' % vq
+        else:
+            vol = '量只有昨日的%.0f%%，缩量上推抛压不重；' % vq
+    else:
+        vol = ''
+    if link:
+        dark = '隐线在公司披露里写过：%s。' % _clean_body(link, 60)
+    else:
+        dark = '隐线披露还没写死，今天就是资金按它挂的题材身份在扫%s补涨。' % ('低位' if band == 'low' else '中位')
+    if band == 'high':
+        tail = '这种票不低吸只观察，真要参与等回踩现价下6%以外，止损买入价下5%，高位票纪律比逻辑重要。'
+    else:
+        buy = '昨收上方1%到2%' if (vq or 0) >= 100 else '现价下2%到3%'
+        exitw = '梯队龙头炸板它先跑' if hot else '放量滞涨就先撤'
+        tail = '做法上回踩%s再接，止损设买入价下5%%，%s。' % (buy, exitw)
+    return head + mid + vol + dark + tail
+
+
+def _au_pack(s_, f, hot, link, cat):
+    pct = float(s_.get('pct') or 0)
+    px = f.get('px')
+    pack = {'name': s_.get('name'), 'code': _pure_code(s_.get('code')), 'pct': round(pct, 2),
+            'industry': str(s_.get('industry') or '')}
+    if px:
+        pack['px'] = round(px, 2)
+        if pct > -99:
+            pack['prev_close'] = round(px / (1 + pct / 100.0), 2)
+    for k in ('vq', 'pos60', 'chg5', 'turn', 'lo60', 'hi60'):
+        if f.get(k) is not None:
+            pack[k] = f[k]
+    if hot:
+        pack['hot'] = {'board': hot[0], 'n': hot[1].get('n'), 'eg': hot[1].get('eg'),
+                       'day': hot[1].get('day')}
+    if link:
+        pack['link'] = link
+    if cat:
+        pack['fresh'] = cat
+    pack['is_zt'] = bool(pct >= (19.8 if str(s_.get('code') or '').startswith('3') else 9.8))
+    pack['boards'] = (_concept_of(s_.get('code')) or {}).get('boards') or []
+    return pack
+
+
 def _open_brief(s_, i, mine=None, heat=None):
-    """速览：标题+真实量价(含现价)+异动题材/暗线关联+近3日披露+标签。板块明面行不印。"""
+    """速览：标题+真实量价(含现价)+一段操盘手大白话解读+标签。模型不可用才退回数据行。"""
     code = str(s_.get('code') or '')
     name = s_.get('name') or code
     pct = float(s_.get('pct') or 0)
     f = _open_real(code, name, s_)
     _lab, _fact, _hot = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
     _hb = _hot[0] if _hot else None
+    _cat = _au_fresh_cat(code, name)
+    _dig = _au_dig_llm(code, name, _au_pack(s_, f, _hot, _fact if _hot else '', _cat))
+    if not _dig:
+        _dig = _au_prose(s_, f, _hot, _fact if _hot else '')
     _tg = _au_tags(f, (None if _hot else _au_tag_src(_lab, (_concept_of(code) or {}).get('boards'))), _hb)
     _tags_html = ''.join('<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 6px;margin-right:5px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
-    _body = _au_hot_html(_hot) + _au_dark_html(_fact if _hot else '')
-    if not _hot and _lab and _fact:
-        _body += ('<div style="font-size:13.5px;color:#dfe4ee;margin-top:5px;line-height:1.68;">'
-                  '题材 <b style="color:#e9d18a;">%s</b>｜%s</div>'
-                  % (_lab.replace('业务', ''), _clean_body(_fact, 96)))
-    _cat = _au_fresh_cat(code, name)
-    if _cat:
-        _body += ('<div style="font-size:12.5px;color:#66d9e8;margin-top:4px;line-height:1.6;">'
-                  '最新披露 %s</div>' % _cat)
+    if _dig:
+        _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
+    else:
+        _body = _au_hot_html(_hot) + _au_dark_html(_fact if _hot else '')
+        if not _hot and _lab and _fact:
+            _body += ('<div style="font-size:13.5px;color:#dfe4ee;margin-top:5px;line-height:1.68;">'
+                      '题材 <b style="color:#e9d18a;">%s</b>｜%s</div>'
+                      % (_lab.replace('业务', ''), _clean_body(_fact, 96)))
+        if _cat:
+            _body += ('<div style="font-size:12.5px;color:#66d9e8;margin-top:4px;line-height:1.6;">'
+                      '最新披露 %s</div>' % _cat)
     return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:10px 12px;margin:7px 0;">'
             '<div style="font-size:15.5px;color:#e9ecef;line-height:1.5;"><b style="color:%s;">%d. %s</b>'
             '<span style="color:%s;font-size:12px;"> %s</span>'
@@ -24919,28 +25101,33 @@ def _open_brief(s_, i, mine=None, heat=None):
                GREY, _meta, _body, _tags_html))
 
 
-def _au_block(s_, i, mine=None, heat=None):
-    """逐只一个整合块：标题+量价(含现价)+异动题材/暗线关联+近3日披露+标签。
-    不印行业板块明面行，不印旧闻催化。"""
+def _au_block(s_, i, mine=None, heat=None, no_llm=False):
+    """逐只一个整合块：标题+量价(含现价)+一段操盘手大白话解读+标签。"""
     code = str(s_.get('code') or '')
     name = s_.get('name') or code
     pct = float(s_.get('pct') or 0)
     f = _open_real(code, name, s_)
     _lab, _fact, _hot = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
     _hb = _hot[0] if _hot else None
+    _cat = _au_fresh_cat(code, name)
+    _dig = '' if no_llm else _au_dig_llm(code, name, _au_pack(s_, f, _hot, _fact if _hot else '', _cat))
+    if not _dig:
+        _dig = _au_prose(s_, f, _hot, _fact if _hot else '')
     _tg = _au_tags(f, (None if _hot else _au_tag_src(_lab, (_concept_of(code) or {}).get('boards'))), _hb)
     _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
-    _body = _au_hot_html(_hot) + _au_dark_html(_fact if _hot else '')
-    if not _hot and _lab and _fact:
-        _body += ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.72;margin-top:6px;">'
-                  '题材<b style="color:#e9d18a;">%s</b>：%s</div>'
-                  % (_lab.replace('业务', ''), _clean_body(_fact, 108)))
-    _cat = _au_fresh_cat(code, name)
-    if _cat:
-        _body += ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
-                  '最新披露 %s</div>' % _cat)
+    if _dig:
+        _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
+    else:
+        _body = _au_hot_html(_hot) + _au_dark_html(_fact if _hot else '')
+        if not _hot and _lab and _fact:
+            _body += ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.72;margin-top:6px;">'
+                      '题材<b style="color:#e9d18a;">%s</b>：%s</div>'
+                      % (_lab.replace('业务', ''), _clean_body(_fact, 108)))
+        if _cat:
+            _body += ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
+                      '最新披露 %s</div>' % _cat)
     return ('<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:10px 12px;margin:8px 0;">'
             '<div style="font-size:14.5px;font-weight:800;color:#e9ecef;line-height:1.5;">'
             '<span style="color:%s;font-weight:400;font-size:12px;display:inline-block;width:24px;">%d</span>'
