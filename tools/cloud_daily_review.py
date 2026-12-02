@@ -25238,6 +25238,59 @@ _AU_ZT_SYN2 = {
 }
 
 
+_ZT_REASON_CACHE = {}
+
+
+def _au_concept_reason(code):
+    """东财F10 概念入选理由：{概念名: (日期, 公告原文首两句)}。失败返回 {}，不猜。"""
+    c = str(code or '').strip()
+    if not c:
+        return {}
+    if c in _ZT_REASON_CACHE:
+        return _ZT_REASON_CACHE[c]
+    out = {}
+    try:
+        u = ('https://datacenter.eastmoney.com/securities/api/data/v1/get'
+             '?reportName=RPT_F10_CORETHEME_BOARDTYPE&columns=ALL'
+             '&filter=(SECURITY_CODE%%3D%%22%s%%22)&pageNumber=1&pageSize=50'
+             '&source=HSF10&client=PC') % c
+        req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0',
+                                                 'Referer': 'https://emweb.securities.eastmoney.com/'})
+        d = json.loads(urllib.request.urlopen(req, timeout=10).read().decode('utf-8', 'ignore'))
+        for r in ((d.get('result') or {}).get('data') or []):
+            nm = str(r.get('BOARD_NAME') or '').strip()
+            rs = str(r.get('SELECTED_BOARD_REASON') or '')
+            if not nm or len(rs) < 20:
+                continue
+            mm = re.search(r'(\d{4})年(\d{1,2})月(\d{1,2})日', rs)
+            _dt = '%s-%02d-%02d' % (mm.group(1), int(mm.group(2)), int(mm.group(3))) if mm else ''
+            _body = rs[mm.end():] if mm else rs
+            _body = re.sub(r'[（(]以下简称[^）)]*[）)]', '', _body)
+            _body = _body.replace('公告披露，', '').replace('公告显示，', '').replace('公告披露', '')
+            _sent = [x.strip() for x in re.split(r'[。；]', _body) if len(x.strip()) >= 8]
+            _pick = ''
+            for _kw in ('控股|收购|参股|持股|中标|供货|设立|投产', '签署|合作|联合'):
+                for _x in _sent:
+                    if re.search(_kw, _x):
+                        _pick = _x
+                        break
+                if _pick:
+                    break
+            _txt = _pick or (_sent[0] if _sent else _body[:60])
+            _txt = _txt.replace('有限公司', '\u0001').replace('公司', '')
+            _txt = _txt.replace('\u0001', '有限公司')
+            _txt = _txt.replace('将其', '').replace('交易完成后，', '').replace('公司将', '')
+            _txt = re.sub(r'^，+', '', _txt.strip())
+            if len(_txt) > 44:
+                _cut = _txt.rfind('，', 0, 44)
+                _txt = (_txt[:_cut] if _cut > 22 else _txt[:44]) + '…'
+            out[nm] = (_dt, _txt)
+    except Exception as e:
+        print('[auction] 概念理由取不到 %s: %s' % (c, str(e)[:40]))
+    _ZT_REASON_CACHE[c] = out
+    return out
+
+
 def _zt_kws(tag):
     core = str(tag or '').replace('概念', '')
     kws = {core}
@@ -25249,39 +25302,41 @@ def _zt_kws(tag):
     return [k for k in kws if len(k) >= 2]
 
 
-def _au_zt_dig(tags, biz_items, heat, dsc=''):
-    """按三条题材写挖掘：概念侧给板块涨幅和涨停家数，主营侧给收入占比，点到真受益还是蹭。"""
+def _au_zt_dig(tags, biz_items, heat, dsc='', reasons=None):
+    """暗线版挖掘：每条概念给公告落点，主营给占比，末尾判它有没有变成收入。"""
     if not tags:
         return ''
     _h = heat or {}
     if isinstance(_h, dict) and 'heat' in _h:
         _h = _h.get('heat') or {}
-    parts = []
+    _rs = reasons or {}
     c_t = [t for t in tags if t['kind'] == 'c']
     m_t = [t for t in tags if t['kind'] == 'm']
-    if c_t:
-        seg = []
-        for t in c_t:
-            txt = '%s +%.2f%%' % (t['n'], t['p'] or 0)
-            n = None
-            eg = ''
-            for k, v in (_h.items() if isinstance(_h, dict) else []):
-                core = re.sub(r'[（(].*?[）)]', '', str(k))
-                if t['n'][:2] and (t['n'][:2] in core or core[:2] in t['n']):
-                    n = (v or {}).get('n')
-                    eg = ((v or {}).get('eg') or [''])[0]
-                    break
-            if n:
-                txt += '（涨停%d家%s）' % (n, '，带头' + eg if eg else '')
-            seg.append(txt)
-        parts.append('今天扫它的是' + '、'.join(seg))
+    parts = []
+    for t in c_t:
+        nm = t['n']
+        pct = t['p'] or 0
+        n = None
+        for k, v in (_h.items() if isinstance(_h, dict) else []):
+            core = re.sub(r'[（(].*?[）)]', '', str(k))
+            if nm[:2] and (nm[:2] in core or core[:2] in nm):
+                n = (v or {}).get('n')
+                break
+        head = '%s +%.2f%%' % (nm, pct)
+        if n:
+            head += '（涨停%d家）' % n
+        r = _rs.get(nm)
+        if r and r[1]:
+            parts.append('%s ← %s公告：%s' % (head, r[0] or '', r[1]))
+        else:
+            parts.append('%s只有概念归属，公告没写落点' % head)
     if m_t:
         t = m_t[0]
         if t.get('share'):
-            parts.append('%s是它自己的本行，收入里占%.1f%%' % (t['n'], float(t['share'])))
+            parts.append('明面还是%s，收入里占%.1f%%' % (t['n'], float(t['share'])))
         else:
-            parts.append('%s是它的主营方向' % t['n'])
-    # 概念与主营真对上没有：命中主营项就给占比，小身位和真收入分开说
+            parts.append('明面还是%s' % t['n'])
+    # 收尾：概念到底有没有落成收入
     if c_t and biz_items:
         _hit = None
         for t in c_t:
@@ -25295,23 +25350,12 @@ def _au_zt_dig(tags, biz_items, heat, dsc=''):
         if _hit:
             _t, _pn2, _sh2 = _hit
             if (_sh2 or 0) >= 15:
-                parts.append('收入里%s占%.1f%%，这条是真业务，不只是概念' % (_pn2, float(_sh2)))
+                parts.append('%s占%.1f%%，这条已落成业务' % (_pn2, float(_sh2)))
             else:
-                parts.append('沾边的只有%s，收入里占%.1f%%，是小身位，撑不起题材的想象' % (_pn2, float(_sh2 or 0)))
+                parts.append('兑现的只有%s那%.1f%%，小身位' % (_pn2, float(_sh2 or 0)))
         else:
-            _dd = str(dsc or '')
-            _kwh = None
-            for t in c_t:
-                if any(k in _dd for k in _zt_kws(t['n'])):
-                    _kwh = t['n'].replace('概念', '')
-                    break
-            if _kwh:
-                parts.append('披露里写了跟%s的合作，收入还没体现，先当预期' % _kwh)
-            else:
-                parts.append('主营里找不到这两条对应的收入，钱还没落地，炒的是预期不是业绩')
+            parts.append('这两条还没变成收入，动的全是预期')
     return '；'.join(parts) + '。'
-
-
 def _au_tags(f, tags_theme=None, hot_board=None):
     """每只票都带标签：涨停异动题材挂第一个，其余按它自己的量与位置分。"""
     t = []
@@ -25604,7 +25648,8 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
                 _dsct = ' '.join(str(t.get('t') or '') for t in ((_concept_of(code) or {}).get('themes') or []))
             except Exception:
                 _dsct = ''
-            _zt_dig = _au_zt_dig(_zt, _au_biz_items(_biz_txt), heat, _dsct)
+            _rsn = _au_concept_reason(code) if not no_llm else {}
+            _zt_dig = _au_zt_dig(_zt, _au_biz_items(_biz_txt), heat, _dsct, _rsn)
         except Exception as _dre:
             print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
     _zt_body = ''
