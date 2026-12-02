@@ -14111,9 +14111,9 @@ def build_auction_track():
               'color:%s;font-size:9.5px;line-height:1.8;">'
               '入场价 = 当日 9:25 集合竞价成交价（前复权，取开盘价）；D_n = 第 n 个交易日收盘 / 入场 − 1；'
               '窗口最高 = 入场后 %d 日内最高 / 入场 − 1；未计佣金滑点；'
-              '入账口径 = 9:25 过闸的全部票（不是只取前 5 只）。'
+              '入账口径 = 9:25 过闸的票按评分取前 %d 笔（底稿存全量，不止 5 只）。'
               '账本 %s 起重记，之前的批次已清空。</div>'
-              % (LINE, DIM, _AT_MAX, _AT_START))
+              % (LINE, DIM, _AT_MAX, _AT_PER_DAY, _AT_START))
     return _wrap(inner, '📒', '竞价账本')
 
 
