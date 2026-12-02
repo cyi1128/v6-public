@@ -25361,9 +25361,168 @@ def _au_focus(s, n=54):
 def _au_cut(s, n=54):
     s = re.sub(r'\s+', '', str(s or ''))
     if len(s) <= n:
+        if s.count('（') > s.count('）'):
+            s = s[:s.rfind('（')]
         return s
     _c = max(s.rfind('，', 0, n), s.rfind(',', 0, n), s.rfind('、', 0, n))
-    return s[:_c] if _c > 18 else s[:n]
+    s = s[:_c] if _c > 18 else s[:n]
+    if s.count('（') > s.count('）'):
+        s = s[:s.rfind('（')]
+    return s
+
+
+_AU_STAGE_WORDS = (('__CERT__', '已过认证，能力是真的，还没有订单'),
+                    ('中标', '已有中标订单在手'),
+                    ('框架协议', '只有框架协议，钱没出、股权没拿'),
+                    ('框架', '只有框架协议，钱没出、股权没拿'),
+                    ('中标', '已有订单在手'),
+                    ('合同', '已有订单在手'),
+                    ('收购', '已并表，这块收入进报表'),
+                    ('控股', '已并表，这块收入进报表'),
+                    ('参股', '只是参股，不并表'),
+                    ('设立', '子公司已设，还在投入期'),
+                    ('回复', '公司自己在互动易认了这条能力'))
+
+
+def _au_base_tech(code):
+    """本行底子：制造业看原材料/工艺原话，服务业看主营简介里的产品线。"""
+    t = _au_biz_review(code)
+    _indt = _au_biz_desc(code)[2]
+    if '制造' not in _indt:
+        _segs = [x.strip() for x in re.split(r'[;；]', _au_biz_desc(code)[0]) if x.strip()]
+        if _segs:
+            _b0 = '、'.join([re.sub(r'^\d+[、.]', '', x).replace(',', '、')
+                            for x in _segs if len(x) <= 14][:4]) or _segs[0].replace(',', '、')
+            if len(_b0) >= 4:
+                return _au_cut(_b0, 40)
+    if not t:
+        return ''
+    _bad = ('行业', '趋势', '展望', '竞争格局', '市场规模', '政策', '报告指出', '亿元', '同比')
+    _hits = []
+    for _s in re.split(r'[。；\n]', t):
+        _s = re.sub(r'^[一二三四五六七八九十]+、', '', _s.strip())
+        if not (10 <= len(_s) <= 170):
+            continue
+        if any(b in _s for b in _bad):
+            continue
+        _w = 0
+        if '原材料' in _s:
+            _w += 3
+        if '自产' in _s or '自制' in _s:
+            _w += 3
+        if '工艺' in _s:
+            _w += 2
+        if '产能' in _s or '产线' in _s:
+            _w += 1
+        if re.search(r'^公司|本公司|公司主要', _s):
+            _w += 1
+        if _w >= 3:
+            _hits.append((_w, _s))
+    if not _hits:
+        _fb = []
+        for _s in re.split(r'[。；\n]', t):
+            _s = re.sub(r'^[一二三四五六七八九十]+、', '', _s.strip())
+            if not (12 <= len(_s) <= 120) or any(b in _s for b in _bad):
+                continue
+            _w = 0
+            if '自主研发' in _s or '自研' in _s:
+                _w += 3
+            if '核心产品' in _s:
+                _w += 2
+            if '产品体系' in _s:
+                _w += 1
+            if _w >= 2:
+                _fb.append((_w, _s))
+        if _fb:
+            _fb.sort(key=lambda x: -x[0])
+            _b2 = _fb[0][1]
+            for _kw2 in ('自主研发', '自研', '核心产品'):
+                _j = _b2.find(_kw2)
+                if _j >= 0:
+                    _st = max(_b2.rfind('，', 0, _j), _b2.rfind(',', 0, _j),
+                              _b2.rfind('公司', 0, _j), _b2.rfind('；', 0, _j))
+                    _b2 = _b2[_st + 1:] if _st >= 0 else _b2[_j:]
+                    break
+            return _au_cut(_b2, 42)
+        return ''
+    _hits.sort(key=lambda x: -x[0])
+    _best = _hits[0][1]
+    _ci = _best.find('公司')
+    if 0 <= _ci < 40:
+        _best = _best[_ci:]
+    return _au_cut(_best, 42)
+
+
+def _au_stage(rz):
+    rz = str(rz or '')
+    if re.search(r'通过[^，。、]{0,16}认证', rz):
+        return '已过认证，能力是真的，还没有订单'
+    for kw, txt in _AU_STAGE_WORDS:
+        if kw.startswith('__'):
+            continue
+        if kw in rz:
+            return txt
+    return '目前只有概念归属，没看到实质落地'
+
+
+def _au_dark_chain(tags, code, items, reasons=None):
+    """暗线挖掘：本行底子 → 往哪条线外溢（公告事实/日期） → 现在走到哪一步、收入有没有进来。"""
+    if not tags or not code:
+        return []
+    base = _au_base_tech(code)
+    items = items or []
+    if reasons is None:
+        try:
+            reasons = _au_concept_reason(code) or {}
+        except Exception:
+            reasons = {}
+    _main_nm = next((str(t.get('n') or '') for t in tags if t.get('kind') == 'm'), '')
+    _other = ['%s %.0f%%' % (str(it)[:10], float(sh)) for it, sh in items
+              if str(it) != _main_nm and float(sh or 0) >= 5]
+    out = []
+    for t in tags:
+        nm = str(t.get('n') or '')
+        if t.get('kind') == 'm':
+            _sh = float(t.get('share') or 0)
+            _s = '主业，占营收%.1f%%' % _sh
+            if _sh >= 30:
+                _s += '，现在吃饭靠这一摊，其余都是外溢出来的'
+            out.append((nm, _s))
+            continue
+        _r = (reasons or {}).get(nm) or ('', '')
+        _rz = str(_r[1] or '')
+        parts = []
+        _iface, _stage = '', ''
+        try:
+            _pk = _au_ann_pick(code, nm, _rz) if _rz else None
+            if _pk:
+                _f = _au_ann_facts(_au_ann_body(_pk[2]), _pk[3])
+                _dt, _tg = _pk[1], (_f.get('tgt') or '')
+                if _f.get('ratio') and _tg:
+                    _iface = '%s公告：%s%s买下%s%s股权' % (
+                        _dt, (_f['money'] + ' ') if _f.get('money') else '', _tg, _f['ratio'])
+                    _stage = '已并表，这块收入进报表' if _f.get('merged') else '已拿股权，还在整合'
+                elif _f.get('coop'):
+                    _iface = '%s公告：跟%s签%s，%s' % (
+                        _dt, _tg or '合作方', '框架协议' if _f.get('frame') else '合作', _au_cut(_f['coop'], 32))
+                    _stage = '只有框架协议，钱没出、股权没拿' if _f.get('frame') else '合作已签，还没见订单'
+                elif _f.get('money'):
+                    _iface = '%s公告：涉及金额%s' % (_dt, _f['money'])
+                    _stage = '钱已出手，交易在推进'
+        except Exception:
+            _iface = ''
+        if not _iface and _rz:
+            _iface = '%s披露：%s' % (_r[0] or '公司', _au_cut(_rz, 44))
+        if not _iface:
+            _iface = '公司自己没讲过这条生意，只在概念名单里'
+        parts.append('接口：%s' % _iface)
+        if not _stage:
+            _stage = _au_stage(_rz)
+        if _other and re.search(r'收购|控股|并表', _rz + _iface):
+            parts.append('收入里已经能看到：%s' % '、'.join(_other[:2]))
+        parts.append('现在：%s' % _stage)
+        out.append((nm, '；'.join(parts)))
+    return out
 
 
 def _au_tag_facts(tags, code, items, reasons=None):
@@ -26194,12 +26353,21 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             _pcs.append('<span style="color:%s;">%s</span>' % (_col, _t['n']))
         _zt_html = ('<div style="font-size:12.5px;color:#8a93a3;margin-top:5px;line-height:1.7;">'
                     '异动解读 <span style="color:#39424f;">·</span> ' + '+'.join(_pcs) + '</div>')
+        _facts = []
         try:
-            _facts = _au_tag_facts(_zt, code, _biz_items or _au_biz_items(_biz_txt))
+            _facts = _au_dark_chain(_zt, code, _biz_items or _au_biz_items(_biz_txt))
         except Exception as _fe:
             print('[auction] 题材实证取不到 %s: %s' % (name, repr(_fe)[:40]))
             _facts = []
         _fcs = []
+        try:
+            _bs = _au_base_tech(code)
+        except Exception:
+            _bs = ''
+        if _bs:
+            _fcs.append('<div style="font-size:12px;color:#98a2b3;line-height:1.62;margin-top:2px;">'
+                        '<b style="color:#cdd5e2;font-weight:600;">本行底子</b>'
+                        '<span style="color:#4a5464;">｜</span>%s</div>' % _bs)
         for _fn, _ft in _facts:
             _fcs.append('<div style="font-size:12px;color:#98a2b3;line-height:1.62;">'
                         '<b style="color:#dfe4ee;font-weight:600;">%s</b>'
