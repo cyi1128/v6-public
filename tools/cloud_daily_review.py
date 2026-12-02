@@ -24414,7 +24414,43 @@ _CONC_NOISE = ('板块', '连续亏损', '摘帽', '融资融券', '重仓', '�
                '创投', '转债', 'MSCI', '标准普尔', '富时罗素', '深股通', '沪股通', '股权转让',
                '参股', '社保', 'QFII', '基金', '回购', '减持', '质押', '解禁', '限售',
                '龙虎榜', '指数', '中证', '上证', '深证', 'Ⅱ', 'Ⅲ', '债', '标的', '折算',
-               '创业板综', '创业板指', '综指', '成份', '成分', '全指', '等权', '破发')
+               '创业板综', '创业板指', '综指', '成份', '成分', '全指', '等权', '破发',
+               '小盘', '中盘', '大盘', '微盘', '市盈率', '市净率', '新高', '新低', '高换手',
+               '首板', '二板', '多板', '高振幅', '风险提示', '首亏', '定增', '深成', '内贸',
+               '流通', '热股', '题材股', '破增发', '专精特新', '昨日', '近期', '百日', '中报',
+               '年报', '季报', '业绩', '亏损', '盈利', '分红', '持股', '重仓', '新进', '独门',
+               '国家队', '养老金', '年金', '北向', '南向', '股通', '融资融券', '转融券', '指数',
+               '样本', '标的', '折算', '破净', '低价', '高价', '绩优', '绩差', '高送', '送转',
+               '填权', '除权', '次新', '注册制', '核准制', '壳', 'ST', '退市', '警示', '问询',
+               '监管', '立案', '违规', '处罚', '质押', '冻结', '诉讼', '仲裁', '担保', '关联',
+               '回购', '减持', '增持', '解禁', '限售', '激励', '员工', '股东', '董事会', '监事会',
+               '股东大会', '选举', '聘任', '辞职', '变更', '审计', '会计', '保荐', '承销', '转债',
+               '募集', '配股', '增发', '转让', '上市', 'IPO', '大宗', '协议', '托管', '举牌')
+_CONC_IND = frozenset((
+    '计算机', '软件开发', '垂直应用软件', '横向通用软件', '计算机设备', '其他计算机设备',
+    '通信', '通信服务', '通信工程及服务', '通信设备', '通信终端及配件', '其他通信设备',
+    '建筑装饰', '基础建设', '基建市政工程', '专业工程', '其他专业工程', '房屋建设', '装修装饰',
+    '工程咨询服务', '建筑材料', '水泥', '玻璃玻纤', '装修建材', '钢铁', '普钢', '板材', '特钢',
+    '冶钢原料', '有色金属', '工业金属', '贵金属', '小金属', '能源金属', '金属新材料',
+    '基础化工', '化学制品', '化学原料', '化学纤维', '塑料', '其他塑料制品', '橡胶', '农化制品',
+    '非金属材料', '石油石化', '炼化及贸易', '油服工程', '油气开采', '煤炭', '焦炭', '煤炭开采',
+    '电力', '火力发电', '水力发电', '风力发电', '光伏发电', '核力发电', '新能源发电', '热力服务',
+    '环保', '环境治理', '环保设备', '公用事业', '燃气', '水务', '油气资源', '天然气',
+    '交通运输', '铁路公路', '航运港口', '航空机场', '物流', '房地产', '房地产开发', '房地产服务',
+    '商贸零售', '贸易', '一般零售', '专业连锁', '互联网电商', '旅游零售', '社会服务', '旅游及景区',
+    '酒店餐饮', '教育', '体育', '专业服务', '传媒', '游戏', '影视院线', '数字媒体', '广告营销',
+    '出版', '电视广播', '医药生物', '化学制药', '中药', '生物制品', '医疗器械', '医疗服务',
+    '医药商业', '农林牧渔', '种植业', '渔业', '林业', '饲料', '农产品加工', '畜禽养殖', '动物保健',
+    '农业综合', '食品饮料', '白酒', '非白酒', '饮料乳品', '休闲食品', '调味发酵品', '食品加工',
+    '预加工食品', '保健品', '纺织服饰', '纺织制造', '服装家纺', '饰品', '轻工制造', '造纸',
+    '包装印刷', '家居用品', '文娱用品', '家用电器', '白色家电', '黑色家电', '小家电', '厨卫电器',
+    '照明设备', '家电零部件', '其他家电', '机械设备', '通用设备', '专用设备', '工程机械',
+    '自动化设备', '轨交设备', '仪器仪表', '金属制品', '国防军工', '航天装备', '航空装备',
+    '地面兵装', '航海装备', '军工电子', '银行', '国有大型银行', '股份制银行', '城商行', '农商行',
+    '非银金融', '证券', '保险', '多元金融', '综合', '美容护理', '个护用品', '化妆品', '医疗美容',
+    '汽车', '汽车零部件', '车身附件及饰件', '汽车服务', '摩托车及其他', '电力设备', '光伏设备',
+    '光伏电池组件', '电网设备', '输变电设备', '风电设备', '电池', '电机', '其他电源设备',
+    '电子', '半导体', '元件', '光学光电子', '消费电子', '电子化学品', '其他电子'))
 _CONC_SKIPWORD = ('经营范围', '优势', '地位', '实力', '品牌', '协同', '客户资源', '共识', '壁垒',
                   '研发实力', '创新能力', '竞争力', '风险', '分红', '股利', '利润分配', '市值管理',
                   '投资者关系', '治理', '股权激励', '薪酬', '内部控制', '公司章程', '承诺',
@@ -24459,7 +24495,7 @@ def _concept_of(code):
     if c6 in _CONC_CACHE:
         _o = _CONC_CACHE[c6] or {}
         _o['boards'] = [x for x in (_o.get('boards') or [])
-                        if not any(k in x for k in _CONC_NOISE)]
+                        if x not in _CONC_IND and not any(k in x for k in _CONC_NOISE)]
         return _o
     out = {'boards': [], 'themes': []}
     try:
@@ -24482,7 +24518,7 @@ def _concept_of(code):
             _bd = []
             for x in (d.get('ssbk') or []):
                 b = str(x.get('BOARD_NAME') or '').strip()
-                if b and not any(k in b for k in _CONC_NOISE):
+                if b and b not in _CONC_IND and not any(k in b for k in _CONC_NOISE):
                     _bd.append(b)
             out['boards'] = _bd[:8]
             for x in (d.get('hxtc') or []):
@@ -24500,7 +24536,7 @@ def _concept_of(code):
     return out
 
 
-def _au_theme(code, name, ind='', heat=None, boards=None):
+def _au_theme_fallback(code, name, ind='', heat=None, boards=None):
     """挑一条最能代表今天这波钱的题材线：优先命中当日热点词/行业，其次叫「××业务」的那段，
     只用公司披露里的原话，不套模板。返回 (题材名, 公司自己的那句事实)。"""
     c = _concept_of(code) or {}
@@ -24622,9 +24658,203 @@ def _au_tag_src(lab, bds=None):
     return None
 
 
-def _au_tags(f, tags_theme=None):
-    """每只票都带标签：按它自己的量与位置分，不是全池一句话。"""
+def _zt_heat():
+    """今日涨停池→概念板块热度。竞价时段今日池为空时回退上一交易日涨停池
+    （早盘高开的题材驱动本来就是昨日涨停梯队的延续）。按日落盘。"""
+    global _ZT_HEAT
+    import datetime as _dt
+    now = _bj_now()
+    today = now.strftime('%Y%m%d')
+    if _ZT_HEAT is not None:
+        if _ZT_HEAT.get('date') == today or now.hour < 9 or (now.hour == 9 and now.minute < 35):
+            return _ZT_HEAT
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data',
+                     'ztheat_v1_%s.json' % today)
+    try:
+        if os.path.exists(p):
+            _c = json.load(io.open(p, encoding='utf-8'))
+            if _c.get('date') == today or now.hour < 9 or (now.hour == 9 and now.minute < 35):
+                _ZT_HEAT = _c
+                return _ZT_HEAT
+    except Exception:
+        pass
+    import urllib.request
+    import gzip as _gz
+    pool, used = [], ''
+    for back in range(0, 6):
+        d = (now - _dt.timedelta(days=back)).strftime('%Y%m%d')
+        try:
+            u = ('https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989'
+                 '&dpt=wz.ztzt&Pageindex=0&pagesize=300&sort=fbt%%3Aasc&date=%s' % d)
+            rq = urllib.request.Request(u, headers={
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                'Referer': 'https://quote.eastmoney.com/', 'Accept-Encoding': 'gzip'})
+            raw = urllib.request.urlopen(rq, timeout=6).read()
+            if raw[:2] == b'\x1f\x8b':
+                raw = _gz.decompress(raw)
+            dd = json.loads(raw.decode('utf-8', 'ignore'))
+            pl = (dd.get('data') or {}).get('pool') or []
+            if pl:
+                pool, used = pl, d
+                break
+        except Exception:
+            continue
+    label = '今日' if used == today else '上一交易日'
+    heat = {}
+    for x in pool[:30]:
+        c6 = str(x.get('c') or '').zfill(6)
+        nm = str(x.get('n') or '')
+        try:
+            bds = (_concept_of(c6) or {}).get('boards') or []
+        except Exception:
+            bds = []
+        for b in bds:
+            e = heat.setdefault(b, {'n': 0, 'eg': []})
+            e['n'] += 1
+            if nm and nm not in e['eg'] and len(e['eg']) < 3:
+                e['eg'].append(nm)
+    for e in heat.values():
+        e['day'] = label
+    out = {'heat': heat, 'date': used, 'day': label}
+    _ZT_HEAT = out
+    try:
+        json.dump(out, io.open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+    except Exception:
+        pass
+    return out
+
+
+_ZT_HEAT = None
+_AU_SYN = {'算力': ('智算', '液冷', 'AIDC', '服务器', '算力'),
+           '华为鲲鹏': ('鲲鹏', '昇腾', '华为'),
+           '商业航天': ('卫星', '火箭', '航天'),
+           '数字经济': ('数据要素', '数字化'),
+           '液冷服务器': ('液冷', '服务器', '算力')}
+
+
+def _au_theme(code, name, ind='', heat=None, boards=None):
+    """先挖异动暗线：个股概念板块 ∩ 涨停池热度 → 命中题材；
+    再从公司自己披露的段落里找它跟这个题材的关联句（参股/子公司/合作/供货…），
+    这才是涨停后资金炒的那条暗线，不是主营明面。没命中才退回硬事实兜底。"""
+    c = _concept_of(code) or {}
+    _bd = c.get('boards') or (boards or [])
+    zt = (_zt_heat() or {}).get('heat') or {}
+    hot = None
+    for b in _bd:
+        core = re.sub(r'[（(].*?[）)]', '', b).replace('概念', '').strip()
+        for k, info in zt.items():
+            kc = re.sub(r'[（(].*?[）)]', '', k).replace('概念', '').strip()
+            ok = (k == b) or (len(core) >= 2 and len(kc) >= 2 and (core in kc or kc in core))
+            if ok and (hot is None or info['n'] > hot[1]['n']):
+                hot = (k, info)
+    link = ''
+    if hot:
+        hb = hot[0]
+        core = re.sub(r'[（(].*?[）)]', '', hb).replace('概念', '').strip()
+        toks = {core, core[:2]}
+        syn = set()
+        for _t in toks:
+            syn.update(_AU_SYN.get(_t, ()))
+        syn.update(w for w in ('鲲鹏', '昇腾', '智算', '液冷', '卫星') if any(w2 in core for w2 in ('华为', '算力', '航天')))
+        for t in (c.get('themes') or []):
+            k = str(t.get('k') or '')
+            tx = re.sub(r'\s+', '', str(t.get('t') or ''))
+            if hb in k or hb in tx or any(t in tx for t in toks if len(t) >= 2) or any(w in tx for w in syn):
+                sents = re.split(r'[。；]', tx)
+                pick = ''
+                for x in sents:
+                    if len(x) >= 16 and re.search(
+                            r'参股|子公司|控股|合资|合作|收购|增资|设立|切入|布局|供货|中标|代工|持股|投资', x):
+                        pick = x
+                        break
+                if not pick:
+                    for x in sents:
+                        if len(x) >= 16:
+                            pick = x
+                            break
+                if pick:
+                    link = _clean_body(pick, 96)
+                    break
+        return (hot[0], link, hot)
+    lab, fact = _au_theme_fallback(code, name, ind, heat, _bd)
+    if fact and not re.search(r'参股|子公司|控股|合资|合作|收购|增资|设立|切入|布局|供货|中标|代工|持股|投资|签约|订单', fact):
+        lab, fact = '', ''
+    return (lab, fact, None)
+
+
+def _au_meta(f):
+    """量价行重排：现价 + 今量/昨量 + 60日区间位置(带高低 wording) + 近5日 + 换手，口径写明白。"""
+    bits = []
+    if f.get('px'):
+        bits.append('现价 %.2f' % f['px'])
+    if f.get('vq') is not None:
+        bits.append('%s/昨量 %.0f%%' % ('竞价量' if f.get('is_bid') else '今量', f['vq']))
+    if f.get('pos60') is not None:
+        p = f['pos60']
+        band = '低位' if p <= 30 else ('中位' if p <= 60 else ('中高' if p <= 80 else '高位'))
+        bits.append('60日区间 %.0f%%·%s' % (p, band))
+    if f.get('chg5') is not None:
+        bits.append('近5日 %+.1f%%' % f['chg5'])
+    if f.get('turn'):
+        bits.append('换手 %.2f%%' % f['turn'])
+    return '　'.join(bits) or '行情未取到'
+
+
+def _au_fresh_cat(code, name):
+    """公司最新披露只认近3个自然日，旧闻一律不上卡；否定答复与治理类照旧闸掉。"""
+    try:
+        import datetime as _dt
+        d = _open_dig(code, name) or {}
+        ds = str(d.get('date') or '')
+        m = re.match(r'(\d{4})-(\d{2})-(\d{2})', ds)
+        if not m:
+            return ''
+        dd = _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        age = (_bj_now().date() - dd).days
+        if age < 0 or age > 3:
+            return ''
+        dk = str(d.get('dark') or '')
+        ev = _clean_body(d.get('evid') or '', 120)
+        if any(w in ev for w in ('尚未', '不涉及', '没有开展', '不存在', '暂不', '未开展')):
+            return ''
+        if any(w in ev[:24] for w in ('随着', '行业', '市场', '根据', '宏观', '政策', '我们认为')):
+            return ''
+        if re.search(r'回购|注销|减持|增持|股权激励|限售|解禁|董事会|监事会|股东大会|选举|聘任|转债|核查意见|保荐|募集|审计|诉讼|仲裁|担保|质押|托管', dk + ev):
+            return ''
+        title = dk.split('——')[-1] if dk else ''
+        if re.search(r'投资者关系|调研|管理信息|记录表', title):
+            title = ev
+        title = _clean_body(title, 60)
+        if not title:
+            return ''
+        return '%s《%s》' % (ds[5:], title)
+    except Exception:
+        return ''
+
+
+def _au_hot_html(hot):
+    if not hot:
+        return ''
+    b, info = hot
+    eg = '、'.join(info.get('eg') or [])
+    return ('<div style="font-size:13px;color:#ffd43b;line-height:1.7;margin-top:6px;">'
+            '异动题材 <b>%s</b>｜%s涨停 %d 家%s</div>'
+            % (b, info.get('day') or '今日', info.get('n') or 0,
+               ('（' + eg + '）') if eg else ''))
+
+
+def _au_dark_html(link):
+    if not link:
+        return ''
+    return ('<div style="font-size:13px;color:#dfe4ee;line-height:1.72;margin-top:4px;">'
+            '暗线关联：%s</div>' % link)
+
+
+def _au_tags(f, tags_theme=None, hot_board=None):
+    """每只票都带标签：涨停异动题材挂第一个，其余按它自己的量与位置分。"""
     t = []
+    if hot_board:
+        t.append(('涨停题材·' + re.sub(r'[（(].*?[）)]', '', hot_board)[:6], '#e8590c'))
     pos, vq, chg5, turn = f.get('pos60'), f.get('vq'), f.get('chg5'), f.get('turn')
     if vq is not None and vq >= 300:
         t.append(('天量竞价', '#d9480f'))
@@ -24638,7 +24868,7 @@ def _au_tags(f, tags_theme=None):
         t.append(('换手活跃', '#9c36b5'))
     elif vq is not None and 0 < vq < 50:
         t.append(('缩量高开', '#6b7280'))
-    if tags_theme:
+    if tags_theme and not hot_board:
         t.append((tags_theme, '#2f8fa1'))
     if not t:
         t.append(('温和放量', '#5c7cfa'))
@@ -24658,136 +24888,69 @@ def _clean_ann(t):
 
 
 def _open_brief(s_, i, mine=None, heat=None):
-    """速览：一只三行——标题（名字/代码/标签/涨幅），一行真实量价，一行题材与催化。
-    字号放大到能看清，正文不拿公告碎片硬塞。"""
+    """速览：标题+真实量价(含现价)+异动题材/暗线关联+近3日披露+标签。板块明面行不印。"""
     code = str(s_.get('code') or '')
     name = s_.get('name') or code
     pct = float(s_.get('pct') or 0)
     f = _open_real(code, name, s_)
-    _lab, _fact = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
-    _c = _concept_of(code) or {}
-    _bds = _c.get('boards') or []
-    _tg = _au_tags(f, _au_tag_src(_lab, _bds))
+    _lab, _fact, _hot = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
+    _hb = _hot[0] if _hot else None
+    _tg = _au_tags(f, (None if _hot else _au_tag_src(_lab, (_concept_of(code) or {}).get('boards'))), _hb)
     _tags_html = ''.join('<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 6px;margin-right:5px;">%s</span>' % (c, c, n) for n, c in _tg)
-    _vq = f.get('vq')
-    _pos = f.get('pos60')
-    _bits = []
-    if _vq is not None:
-        _bits.append('%s量 昨量%.0f%%' % ('竞价' if f.get('is_bid') else '当日', _vq))
-    elif f.get('turn'):
-        _bits.append('换手 %.2f%%' % f['turn'])
-    if _pos is not None:
-        _bits.append('60日位 %.0f%%' % _pos)
-    if f.get('chg5') is not None:
-        _bits.append('近5日 %+.1f%%' % f['chg5'])
-    if f.get('turn') and _vq is not None:
-        _bits.append('换手 %.2f%%' % f['turn'])
-    _meta = '　'.join(_bits) or '数据未取到'
-    _line = ''
-    if _lab and _fact:
-        _line = '题材 <b style="color:#e9d18a;">%s</b>｜%s' % (_lab.replace('业务', ''), _clean_body(_fact, 96))
-    elif _bds:
-        _line = '板块 <b style="color:#e9d18a;">%s</b>' % '·'.join(_bds[:3])
-    _cat = ''
-    try:
-        _d = _open_dig(code, name) or {}
-        _dk = str(_d.get('dark') or '')
-        _evd = _clean_body(_d.get('evid') or '', 70)
-        _neg = any(w in _evd for w in ('尚未', '不涉及', '没有开展', '不存在', '暂不', '未开展'))
-        if any(w in _evd[:24] for w in ('随着', '行业', '市场', '根据', '宏观', '政策', '我们认为')):
-            _neg = True
-        _gov = re.search(r'回购|注销|减持|增持|股权激励|限售|解禁|董事会|监事会|股东大会|选举|聘任|转债|核查意见|保荐|募集|审计|诉讼|仲裁|担保|质押|托管', _dk + _evd)
-        if _dk and _d.get('from') != 'dig_act' and not _neg and not _gov:
-            _fl, _tt = (_dk.split('——', 1) + [''])[:2]
-            if re.search(r'投资者关系|调研|管理信息|记录表', _tt):
-                _tt = _evd
-            if _tt:
-                _cat = '催化《%s》%s' % (_clean_body(_tt, 46), _d.get('date') or '')
-        elif _dk and '治理与人事' not in _dk and not _neg and not _gov:
-            _cat = '最近一条《%s》%s' % (_clean_body(_dk.split('——')[-1], 40), _d.get('date') or '')
-    except Exception:
-        _cat = ''
+    _meta = _au_meta(f)
+    _body = _au_hot_html(_hot) + _au_dark_html(_fact if _hot else '')
+    if not _hot and _lab and _fact:
+        _body += ('<div style="font-size:13.5px;color:#dfe4ee;margin-top:5px;line-height:1.68;">'
+                  '题材 <b style="color:#e9d18a;">%s</b>｜%s</div>'
+                  % (_lab.replace('业务', ''), _clean_body(_fact, 96)))
+    _cat = _au_fresh_cat(code, name)
+    if _cat:
+        _body += ('<div style="font-size:12.5px;color:#66d9e8;margin-top:4px;line-height:1.6;">'
+                  '最新披露 %s</div>' % _cat)
     return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:10px 12px;margin:7px 0;">'
             '<div style="font-size:15.5px;color:#e9ecef;line-height:1.5;"><b style="color:%s;">%d. %s</b>'
             '<span style="color:%s;font-size:12px;"> %s</span>'
             '<b style="color:%s;float:right;">%+.2f%%</b></div>'
             '<div style="font-size:12.5px;color:%s;margin-top:4px;">%s</div>'
-            '<div style="font-size:13.5px;color:#dfe4ee;margin-top:5px;line-height:1.68;">%s%s</div>'
+            '%s'
             '<div style="margin-top:5px;">%s</div></div>'
             % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _line, ('' if not _cat else '<br>' + _cat), _tags_html))
+               GREY, _meta, _body, _tags_html))
+
 
 def _au_block(s_, i, mine=None, heat=None):
-    """逐只：一个整合的详细信息，不再拆 ①②③④ 规则层。
-    结构＝标题（名字/代码/标签/涨幅）+ 真实量价一行 + 题材（概念板块 + 公司自己的说法）+ 今日催化。"""
+    """逐只一个整合块：标题+量价(含现价)+异动题材/暗线关联+近3日披露+标签。
+    不印行业板块明面行，不印旧闻催化。"""
     code = str(s_.get('code') or '')
     name = s_.get('name') or code
     pct = float(s_.get('pct') or 0)
-    bid = float(s_.get('_bidpct') or pct)
     f = _open_real(code, name, s_)
-    conc = _concept_of(code) or {}
-    _lab, _fact = _au_theme(code, name, str(s_.get('industry') or ''), heat, conc.get('boards'))
-    _bd = conc.get('boards') or []
-    _tg = _au_tags(f, _au_tag_src(_lab, _bd))
+    _lab, _fact, _hot = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
+    _hb = _hot[0] if _hot else None
+    _tg = _au_tags(f, (None if _hot else _au_tag_src(_lab, (_concept_of(code) or {}).get('boards'))), _hb)
     _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
-    _bt = []
-    if f.get('vq') is not None:
-        _bt.append('%s量 昨量%.0f%%' % ('竞价' if f.get('is_bid') else '当日', f['vq']))
-    if f.get('pos60') is not None:
-        _bt.append('60日位 %.0f%%' % f['pos60'])
-    if f.get('turn'):
-        _bt.append('换手 %.2f%%' % f['turn'])
-    if f.get('chg5') is not None:
-        _bt.append('近5日 %+.1f%%' % f['chg5'])
-    _meta = '　'.join(_bt) or '量价没取到'
-    _bd_txt = ''
-    if _bd:
-        _bd_txt = '　' + '·'.join(_bd[:4])
-    _theme_html = ''
-    if _lab and _fact:
-        _theme_html = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.72;margin-top:6px;">'
-                       '题材<b style="color:#e9d18a;">%s</b>：%s</div>'
-                       % (_lab.replace('业务', ''), _clean_body(_fact, 108)))
-    elif _bd:
-        _theme_html = ('<div style="font-size:13px;color:#9aa4b2;line-height:1.7;margin-top:6px;">'
-                       '板块 <b style="color:#e9d18a;">%s</b></div>' % '·'.join(_bd[:3]))
-    _cat = ''
-    try:
-        _d = _open_dig(code, name) or {}
-        _dk = str(_d.get('dark') or '')
-        _evd2 = _clean_body(_d.get('evid') or '', 120)
-        _neg2 = any(w in _evd2 for w in ('尚未', '不涉及', '没有开展', '不存在', '暂不', '未开展'))
-        if any(w in _evd2[:24] for w in ('随着', '行业', '市场', '根据', '宏观', '政策', '我们认为')):
-            _neg2 = True
-        _gov2 = re.search(r'回购|注销|减持|增持|股权激励|限售|解禁|董事会|监事会|股东大会|选举|聘任|转债|核查意见|保荐|募集|审计|诉讼|仲裁|担保|质押|托管', _dk + _evd2)
-        if _dk and _d.get('from') != 'dig_act' and not _neg2 and not _gov2:
-            _fl2, _tt2 = (_dk.split('——', 1) + [''])[:2]
-            if re.search(r'投资者关系|调研|管理信息|记录表', _tt2):
-                _tt2 = _evd2
-            else:
-                _tt2 = _clean_body(_tt2, 58)
-            if _tt2:
-                _cat = ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
-                        '今日催化：%s（%s·%s）</div>'
-                        % (_clean_body(_tt2, 88), _d.get('date') or '', _d.get('src') or '公司公告'))
-        elif _dk and '治理与人事' not in _dk and not _neg2 and not _gov2:
-            _cat = ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
-                    '今日催化：%s（%s）</div>'
-                    % (_clean_body(_dk.split('——')[-1], 60), _d.get('date') or '公告'))
-    except Exception:
-        _cat = ''
+    _meta = _au_meta(f)
+    _body = _au_hot_html(_hot) + _au_dark_html(_fact if _hot else '')
+    if not _hot and _lab and _fact:
+        _body += ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.72;margin-top:6px;">'
+                  '题材<b style="color:#e9d18a;">%s</b>：%s</div>'
+                  % (_lab.replace('业务', ''), _clean_body(_fact, 108)))
+    _cat = _au_fresh_cat(code, name)
+    if _cat:
+        _body += ('<div style="font-size:13px;color:#66d9e8;line-height:1.7;margin-top:4px;">'
+                  '最新披露 %s</div>' % _cat)
     return ('<div style="background:#161c28;border:1px solid #243044;border-radius:10px;padding:10px 12px;margin:8px 0;">'
             '<div style="font-size:14.5px;font-weight:800;color:#e9ecef;line-height:1.5;">'
             '<span style="color:%s;font-weight:400;font-size:12px;display:inline-block;width:24px;">%d</span>'
             '<b style="color:#e9ecef;">%s</b><span style="color:%s;font-size:11.5px;"> %s</span>'
             '<b style="color:%s;float:right;font-size:14.5px;">%+.2f%%</b></div>'
-            '<div style="font-size:12.5px;color:%s;margin-top:4px;">%s%s</div>'
-            '%s%s'
+            '<div style="font-size:12.5px;color:%s;margin-top:4px;">%s</div>'
+            '%s'
             '<div style="margin-top:6px;">%s</div></div>'
             % (GREY, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _bd_txt, _theme_html, _cat, _tags_html))
+               GREY, _meta, _body, _tags_html))
 
 
 def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None,
