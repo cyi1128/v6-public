@@ -4922,3 +4922,13 @@
 03:23:52 [反模板放行:break] 管住手
 03:23:53 [llm] OK purpose=break len=577
 03:24:13 [llm] OK purpose=break len=2
+03:31:38 [llm] OK purpose=noon_extra_dark len=1178
+03:32:49 [llm] OK purpose=mf_dark len=632
+03:34:02 [llm] OK purpose=noon_v4 len=270
+03:35:00 [llm] OK purpose=noon_dark len=601
+03:35:02 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-122B-A10B tag=http_429
+03:40:01 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.8-27B tag=timeout
+03:40:01 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-35B-A3B tag=timeout
+03:40:03 [llm] 未返回 purpose=event_dark model=ZhipuAI/GLM-4.7-Flash tag=http_429
+03:42:46 [llm] OK purpose=event_dark len=443
+03:43:55 [llm] OK purpose=health_dark len=224
