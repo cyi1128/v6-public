@@ -25189,8 +25189,9 @@ def _au_biz_items(biz_txt):
     return out
 
 
-def _au_zt_tags(code, industry='', biz=None):
+def _au_zt_tags(code, industry='', biz=None, items=None):
     """异动解读三条：概念里今天最强的两条 + 主营产品一条（真实归属，不猜）。
+    items 可直接传东财主营构成明细 [(项目,占比)]；不传则从 biz 文本里拆。
     返回 [{'n':名,'p':板块涨幅或None,'kind':'c'/'m','share':主营占比}]"""
     cons = _concepts_of(code) or []
     ind = str(industry or '').strip()
@@ -25208,7 +25209,7 @@ def _au_zt_tags(code, industry='', biz=None):
         tags.append({'n': nm, 'p': pc, 'kind': 'c', 'share': None})
         if len(tags) >= 2:
             break
-    items = _au_biz_items(biz)
+    items = list(items) if items else _au_biz_items(biz)
     main = None
     for nm, sh in (items or []):
         nm2 = nm.strip()
@@ -25223,6 +25224,124 @@ def _au_zt_tags(code, industry='', biz=None):
     elif ind and ind not in [t['n'] for t in tags]:
         tags.append({'n': ind, 'p': None, 'kind': 'm', 'share': None})
     return tags
+
+
+_AU_BIZ_CACHE = {}
+
+
+def _au_biz_desc(code):
+    """东财F10公司概况：MAIN_BUSINESS(主营简介) + BUSINESS_SCOPE(经营范围里的技术/产品)。
+    返回 (主营简介串, [技术关键词])。取不到返回 ('', [])，不猜。"""
+    c = str(code or '').strip()
+    if not c:
+        return ('', [], '')
+    if c in _AU_BIZ_CACHE:
+        return _AU_BIZ_CACHE[c]
+    mb, kws, indt = '', [], ''
+    try:
+        _sfx = 'SH' if c.startswith('6') else ('BJ' if c[:1] in ('4', '8') else 'SZ')
+        u = ('https://datacenter.eastmoney.com/securities/api/data/v1/get'
+             '?reportName=RPT_F10_BASIC_ORGINFO&columns=ALL'
+             '&filter=(SECUCODE%%3D%%22%s.%s%%22)&pageNumber=1&pageSize=10'
+             '&source=HSF10&client=PC') % (c, _sfx)
+        req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0',
+                                                 'Referer': 'https://emweb.securities.eastmoney.com/'})
+        d = json.loads(urllib.request.urlopen(req, timeout=10).read().decode('utf-8', 'ignore'))
+        rows = (d.get('result') or {}).get('data') or []
+        if rows:
+            mb = str(rows[0].get('MAIN_BUSINESS') or '')
+            indt = str(rows[0].get('INDUSTRYCSRC1') or '') + str(rows[0].get('EM2016') or '')
+            scp = str(rows[0].get('BUSINESS_SCOPE') or '')
+            for seg in re.split(r'[;；]', scp):
+                seg = re.sub(r'^(一般项目|许可项目)[：:]?', '', seg.strip())
+                if len(seg) > 16 or '销售' in seg:
+                    continue
+                if ('制造' in seg or '研发' in seg or '生产' in seg) and seg not in kws:
+                    kws.append(seg)
+                if len(kws) >= 3:
+                    break
+    except Exception as e:
+        print('[auction] 主营简介取不到 %s: %s' % (c, str(e)[:40]))
+    _AU_BIZ_CACHE[c] = (mb, kws, indt)
+    return _AU_BIZ_CACHE[c]
+
+
+def _au_biz_segs(code):
+    """主营简介按业务线切开：['反光材料','反光功能面料','人工智能业务板块:1、AI产品...']"""
+    mb = _au_biz_desc(code)[0]
+    return [x.strip() for x in re.split(r'[;；]', mb) if len(x.strip()) >= 2]
+
+
+def _au_tag_facts(tags, code, items, reasons=None):
+    """每个题材标签落到这家公司自己的产品/技术/收入结构。返回 [(名, 说明)]，不写规则句。"""
+    if not tags or not code:
+        return []
+    segs = _au_biz_segs(code)
+    tkws = _au_biz_desc(code)[1]
+    items = items or []
+    out = []
+    for t in tags:
+        nm = str(t.get('n') or '')
+        base = re.sub(r'(概念|板块|题材)$', '', nm)
+        kws = [k for k in _zt_kws(nm) if len(k) >= 3] + [base]
+        kws = [k for k in kws if len(k) >= 3]
+        if t.get('kind') == 'm':
+            _sh = float(t.get('share') or 0)
+            s = ('本行主业' if _sh >= 30 else '这块占营收') + ('，占营收%.1f%%' % _sh if _sh >= 30 else '%.1f%%' % _sh)
+            _sib = [x for x in segs if len(x) <= 12 and x != base and not any(
+                k in x for k in (base,)) and x not in nm]
+            _same = [x for x in segs if len(x) <= 12 and (x == base or base in x or x in base)]
+            _others = [x for x in segs if len(x) <= 12 and x not in _same]
+            if _others:
+                s += '；同条线还做%s' % '、'.join(_others[:2])
+            elif len(segs) == 1:
+                _sp = [x.strip() for x in re.split(r'[,，/]', segs[0]) if 3 <= len(x.strip()) <= 12]
+                _sp = [x for x in _sp if x not in nm]
+                if _sp:
+                    s += '；产品线还有%s' % '、'.join(_sp[:2])
+            if _sh >= 25 and tkws and '制造' in _au_biz_desc(code)[2]:
+                s += '；技术上做%s' % '、'.join([x for x in tkws[:2]])
+            _peer = ['%s %.0f%%' % (str(it)[:10], float(sh)) for it, sh in items
+                     if str(it) != nm and float(sh or 0) >= 5]
+            if _peer and _sh < 30:
+                s += '；收入里还有%s' % '、'.join(_peer[:2])
+            out.append((nm, s))
+            continue
+        hit = ''
+        for seg in segs:
+            if any(k in seg for k in kws):
+                hit = seg
+                break
+        if hit:
+            if len(hit) > 24 and not any(x in hit for x in (':', '：')):
+                _frag = [x.strip() for x in re.split(r'[，,、；;]|[（(][一二三四五六七八九十\d]+[）)]', hit)]
+                _pick = [x for x in _frag if len(x) >= 4 and any(k in x for k in kws)]
+                hit = '、'.join(_pick[:2]) if _pick else hit
+            _k, _v = (re.split(r'[:：]', hit, 1) + [''])[:2] if ':' in hit or '：' in hit else (hit, '')
+            if _v and len(_v) >= 6:
+                _sub = [re.sub(r'^\d+[、.）)]', '', x).strip() for x in re.split(r'[,，;；]', _v)]
+                _sub = [x for x in _sub if len(x) >= 3]
+                out.append((nm, '主业里有这一块（%s）：%s' % (
+                    re.sub(r'(业务)?板块$', '', _k), '、'.join(_sub[:3]))))
+            else:
+                out.append((nm, '主业里有这一块：%s' % hit))
+            continue
+        if reasons is None:
+            try:
+                reasons = _au_concept_reason(code) or {}
+            except Exception:
+                reasons = {}
+        r = (reasons or {}).get(nm)
+        if r and r[1]:
+            _t2 = re.sub(r'^回复称[，,]?', '', str(r[1])).strip()
+            if len(_t2) > 40:
+                _cut = max(_t2.rfind('，', 0, 40), _t2.rfind(',', 0, 40), _t2.rfind('、', 0, 40))
+                _t2 = _t2[:_cut] if _cut > 20 else _t2[:40]
+            _t2 = re.sub(r'[，,、]?(并联合开展|并联合|并共同|同时|以及|并|及)$', '', _t2)
+            out.append((nm, ('%s公告：%s' % (r[0], _t2)) if r[0] else ('公司自己回复：%s' % _t2)))
+            continue
+        out.append((nm, '主营里没单列这块，公告也没落到具体产品，只有概念归属'))
+    return out
 
 
 _AU_ZT_SYN2 = {
@@ -25954,14 +26073,15 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
     _meta = _au_meta(f)
     # —— 异动解读：概念题材两条 + 主营一条，真实归属 ——
     _biz_txt = ''
+    _biz_items = []
     if not no_llm:            # 超预算的票不再额外打 F10，省时间，只给概念标签
         try:
-            _biz_txt = _stock_income(code) or ''
+            _biz_items = list((_mainop_of(code) or ('', []))[1] or [])
         except Exception:
-            _biz_txt = ''
+            _biz_items = []
     _zt = []
     try:
-        _zt = _au_zt_tags(code, str(s_.get('industry') or ''), _biz_txt)
+        _zt = _au_zt_tags(code, str(s_.get('industry') or ''), None, _biz_items)
     except Exception as _ze:
         print('[auction] 异动解读取不到 %s: %s' % (name, repr(_ze)[:40]))
     _zt_html = ''
@@ -25973,6 +26093,18 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             _pcs.append('<span style="color:%s;">%s</span>' % (_col, _t['n']))
         _zt_html = ('<div style="font-size:12.5px;color:#8a93a3;margin-top:5px;line-height:1.7;">'
                     '异动解读 <span style="color:#39424f;">·</span> ' + '+'.join(_pcs) + '</div>')
+        try:
+            _facts = _au_tag_facts(_zt, code, _biz_items or _au_biz_items(_biz_txt))
+        except Exception as _fe:
+            print('[auction] 题材实证取不到 %s: %s' % (name, repr(_fe)[:40]))
+            _facts = []
+        _fcs = []
+        for _fn, _ft in _facts:
+            _fcs.append('<div style="font-size:12px;color:#98a2b3;line-height:1.62;">'
+                        '<b style="color:#dfe4ee;font-weight:600;">%s</b>'
+                        '<span style="color:#4a5464;">｜</span>%s</div>' % (_fn, _ft))
+        if _fcs:
+            _zt_html += '<div style="margin-top:3px;">' + ''.join(_fcs) + '</div>'
         try:
             _dsct = ''
             try:
