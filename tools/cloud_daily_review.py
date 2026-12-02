@@ -25239,6 +25239,108 @@ _AU_ZT_SYN2 = {
 }
 
 
+_AU_NEWS_CACHE = []
+
+
+def _au_news_once(n=60):
+    """整卡只拉一次全市场快讯，后面每只票共用。"""
+    global _AU_NEWS_CACHE
+    if _AU_NEWS_CACHE:
+        return _AU_NEWS_CACHE
+    try:
+        _AU_NEWS_CACHE = get_news(n) or []
+    except Exception as _ne:
+        print('[auction] 快讯取不到: %s' % repr(_ne)[:40])
+        _AU_NEWS_CACHE = []
+    return _AU_NEWS_CACHE
+
+
+def _au_heat_top(heat, k=3):
+    """今日涨停池里最密的几条线：[(板块, 家数, 代表股)]"""
+    hh = {}
+    if isinstance(heat, dict):
+        hh = heat.get('heat') if 'heat' in heat else heat
+    items = [(b, int((v or {}).get('n') or 0), (v or {}).get('eg') or [])
+             for b, v in (hh or {}).items() if (v or {}).get('n')]
+    items.sort(key=lambda x: -x[1])
+    return items[:k]
+
+
+_AU_GENERIC_KW = ('智能', '人工', '数据', '信息', '科技', '计算', '电子', '材料',
+                   '服务', '软件', '通信', '电力', '能源', '行业', '板块')
+
+
+def _au_heat_find(heat, cname):
+    """按概念名（含同义词）去涨停池里找同一条线，取封板家数最多的那条。"""
+    hh = {}
+    if isinstance(heat, dict):
+        hh = heat.get('heat') if 'heat' in heat else heat
+    core = str(cname or '').replace('概念', '').strip()
+    if not hh or not core:
+        return None
+    if str(cname) in hh:
+        return (str(cname), hh[str(cname)])
+    kws = [core] + [k for k in _zt_kws(cname)
+                    if len(k) >= 2 and k not in _AU_GENERIC_KW and re.match(r'[\u4e00-\u9fa5]', k)]
+    best = None
+    for b, v in hh.items():
+        bb = str(b)
+        n = int((v or {}).get('n') or 0)
+        if not n:
+            continue
+        if any(k and k in bb for k in kws):
+            if best is None or n > best[2]:
+                best = (bb, v, n)
+    return (best[0], best[1]) if best else None
+
+
+def _au_zt_resonance(tags, heat, news, name=''):
+    """涨停共振：今天涨停最密的线、本票挂在哪条线上、有没有直接相关的消息。"""
+    if not tags:
+        return ''
+    top = _au_heat_top(heat, 3)
+    parts = []
+    if top:
+        parts.append('今天涨停最密的是' + '、'.join('%s %d家' % (b, n) for b, n, _ in top))
+    c_t = [t['n'] for t in tags if t['kind'] == 'c']
+    _hit = []
+    for nm in c_t:
+        f = _au_heat_find(heat, nm)
+        if f:
+            _hit.append((nm, f[0], int((f[1] or {}).get('n') or 0), (f[1] or {}).get('eg') or []))
+    if _hit:
+        nm, b, n, eg = _hit[0]
+        _eg = '、'.join(eg[:2])
+        seg = '它挂在%s上，这条线今天%d家封板' % (nm, n)
+        if _eg:
+            seg += '，代表是' + _eg
+        seg += ('，它自己就在这批封板票里' if name and name in eg else '，它没挂进这批名单')
+        parts.append(seg)
+    elif c_t:
+        parts.append('它挂的%s今天都没进涨停榜，是自己在走' % '、'.join(c_t[:2]))
+    # 消息面：只认直接点到这条线的标题，不做行业传导
+    _msg = ''
+    _keys = []
+    for nm, b, n, eg in (_hit or []):
+        _keys.append(str(b).replace('概念', ''))
+        _keys.extend([x for x in eg[:2] if x])
+    for nw in (news or []):
+        _t = str(nw.get('title') or '')
+        if not _t:
+            continue
+        for k in _keys:
+            if k and len(k) >= 3 and k in _t:
+                _msg = _t[:34]
+                break
+        if _msg:
+            break
+    if _msg:
+        parts.append('消息面「%s」直接点的就是这条线' % _msg.rstrip('。'))
+    else:
+        parts.append('今天没有直接点这条线的报道，纯板块联动')
+    return '；'.join(parts) + '。'
+
+
 _ZT_ANN_CACHE = {}
 _ZT_ANN_BODY = {}
 _ZT_REASON_TOKEN = {}
@@ -25837,14 +25939,13 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
                 _dsct = ' '.join(str(t.get('t') or '') for t in ((_concept_of(code) or {}).get('themes') or []))
             except Exception:
                 _dsct = ''
-            _rsn = _au_concept_reason(code) if not no_llm else {}
-            _zt_dig = _au_zt_dig(_zt, _au_biz_items(_biz_txt), heat, _dsct, _rsn, code=code)
+            _zt_dig = _au_zt_resonance(_zt, heat, _au_news_once(), name=name)
         except Exception as _dre:
             print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
     _zt_body = ''
     if _zt_dig:
         _zt_body = ('<div style="font-size:12.5px;color:#c7cedb;line-height:1.75;margin-top:4px;">'
-                    '<span style="color:#e8c468;">题材挖掘</span> ' + _zt_dig + '</div>')
+                    '<span style="color:#e8c468;">涨停共振</span> ' + _zt_dig + '</div>')
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
