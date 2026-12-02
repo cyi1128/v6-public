@@ -634,5 +634,6 @@
  "hourly|2026-12-02|14": true,
  "preclose|2026-12-02": true,
  "break|2026-12-02|1452": true,
- "news|2026-12-02|1510": true
+ "news|2026-12-02|1510": true,
+ "cycle|2026-12-02": true
 }
