@@ -26485,7 +26485,7 @@ def _au_industry_reason(tags, heat, news, limit=2):
         if strong_ti == 0 and best < 2:
             continue
         if any(w in ti for w in ('异动', '风险提示', '澄清', '不足', '较小', '翻倍', '涨停分析',
-                                 '成立', '企查查', 'ST')):
+                                 '成立', '企查查', 'ST', '探索', '培育', '尚未', '不涉及')):
             continue
         ev = sum(1 for k in _event if k in txt)
         if any(k in txt for k in _noise) and ev == 0:
@@ -26528,7 +26528,10 @@ def _au_ann_cands(code, name=''):
             continue
         if any(b in tt2 for b in _AU_ANN_SKIP):
             continue
-        f = _au_ann_facts(_au_ann_body(ac) or tt2, tt2)
+        _body = _au_ann_body(ac)
+        f = _au_ann_facts(_body or tt2, tt2)
+        if not _body:
+            f['coop'] = ''   # 正文不可得时标题里的"合作句"不可靠，只认标题里的钱/股权/标的
         if f['coop'] and any(b in f['coop'] for b in _AU_COOP_BAD):
             f['coop'] = ''
         if f['tgt'] and (f['tgt'] in _AU_TGT_EXACT or any(b in f['tgt'] for b in _AU_TGT_SUB)
