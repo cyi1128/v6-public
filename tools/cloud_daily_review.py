@@ -8505,6 +8505,14 @@ def build_auction(title='竞价观察'):
             _pt = ('　位置 %s' % _d['ptag']) if _d.get('ptag') else ''
             _md = (omap or {}).get(_d['name']) or {}
             _dn = str(_md.get('dark') or '').strip()
+            if not _dn:
+                # 持仓段也要暗线：模型没给就按公告事实自己拉一条，不留空
+                try:
+                    _hc = _pure_code(_d['code'])
+                    _ht = _au_zt_tags(_hc, '', None, None)
+                    _dn = _au_chain_line(_hc, _ht, [])
+                except Exception:
+                    _dn = ''
             _rd = str(_md.get('read') or '').strip()
             _ac = str(_md.get('act') or '').strip()
             _rs2.append('<div style="background:#1f2635;border-left:3px solid ' + TEAL
@@ -25363,12 +25371,12 @@ def _au_cut(s, n=54):
     if len(s) <= n:
         if s.count('（') > s.count('）'):
             s = s[:s.rfind('（')]
-        return s
-    _c = max(s.rfind('，', 0, n), s.rfind(',', 0, n), s.rfind('、', 0, n))
+        return s.rstrip('，,、；;：:的和与及')
+    _c = max(s.rfind('。', 0, n), s.rfind('；', 0, n), s.rfind('，', 0, n), s.rfind(',', 0, n))
     s = s[:_c] if _c > 18 else s[:n]
     if s.count('（') > s.count('）'):
         s = s[:s.rfind('（')]
-    return s
+    return s.rstrip('，,、；;：:的和与及')
 
 
 _AU_STAGE_WORDS = (('__CERT__', '已过认证，能力是真的，还没有订单'),
@@ -25384,84 +25392,77 @@ _AU_STAGE_WORDS = (('__CERT__', '已过认证，能力是真的，还没有订�
                     ('回复', '公司自己在互动易认了这条能力'))
 
 
+def _au_prod_line(code):
+    """主营产品线：取主营构成前三项（真金白银的生意），没有再退公司概况里的业务段。（v46 底子兜底）"""
+    _items = []
+    try:
+        _items = list((_mainop_of(code) or ('', []))[1] or [])
+    except Exception:
+        _items = []
+    _nm = [str(a).strip() for a, b in _items
+           if 2 <= len(str(a).strip()) <= 12 and '其他' not in str(a)]
+    if len(_nm) >= 2:
+        return _au_cut('、'.join(_nm[:3]), 40)
+    try:
+        _segs = [re.sub(r'^\d+[、.]|^[（(][一二三四五六七八九十\d]+[）)]', '', x.strip()).replace(',', '、')
+                 for x in re.split(r'[;；]', _au_biz_desc(code)[0]) if x.strip()]
+    except Exception:
+        return ''
+    _segs = [x for x in _segs if 2 <= len(x) <= 14]
+    if not _segs:
+        return ''
+    return _au_cut('、'.join(_segs[:3]), 40)
+
+
 def _au_base_tech(code):
-    """本行底子：制造业看原材料/工艺原话，服务业看主营简介里的产品线。"""
+    """本行底子：优先公司自己写的原材料/自产/配方原话（一句讲清），退一步用主营产品线。
+    宁可用产品清单，也不把「排产计划/以销定产/仓储验收」这种流程句当底子。"""
     t = _au_biz_review(code)
     _indt = _au_biz_desc(code)[2]
-    if '制造' not in _indt:
-        _segs = [x.strip() for x in re.split(r'[;；]', _au_biz_desc(code)[0]) if x.strip()]
-        if _segs:
-            _b0 = '、'.join([re.sub(r'^\d+[、.]', '', x).replace(',', '、')
-                            for x in _segs if len(x) <= 14][:4]) or _segs[0].replace(',', '、')
-            if len(_b0) >= 4:
-                return _au_cut(_b0, 40)
-    if not t:
-        return ''
-    _bad = ('行业', '趋势', '展望', '竞争格局', '市场规模', '政策', '报告指出', '亿元', '同比')
-    _hits = []
-    for _s in re.split(r'[。；\n]', t):
+    _pl = _au_prod_line(code)
+    _bad = ('行业', '趋势', '展望', '竞争格局', '市场规模', '政策', '报告指出', '亿元', '同比',
+            '上述', '采购模式', '销售模式', '生产模式', '供应商', '考核', '外协', '注1', '注2', '注:', '注：',
+            '仓储', '到货', '请检', '质量部门', '入库', '验收', '委托', '如下', '以销定产', '排产', '运营维护', '维护服务')
+    _prod = re.compile(r'反光|阀|泵|电机|机床|铸件|布料|面料|膜|胶|粉|丝|板材|管|件|设备|仪器|产品|材料')
+    _sents = []
+    for _s in re.split(r'[。；\n]', t or ''):
         _s = re.sub(r'^[一二三四五六七八九十]+、', '', _s.strip())
-        if not (10 <= len(_s) <= 170):
+        if 10 <= len(_s) <= 120 and not any(b in _s for b in _bad):
+            _sents.append(_s)
+    # 一档：原材料 + 自产/自制/配方/核心工序，同句里有产品名，才算「底子」
+    for _s in _sents:
+        if len(_s) > 46 or re.search(r'价格|成本|涨价|波动|毛利率|下降|上升', _s):
             continue
-        if any(b in _s for b in _bad):
+        if not re.search(r'^(公司|本公司|主要|目前)', _s):
             continue
-        _w = 0
-        if '原材料' in _s:
-            _w += 3
-        if '自产' in _s or '自制' in _s:
-            _w += 3
-        if '工艺' in _s:
-            _w += 2
-        if '产能' in _s or '产线' in _s:
-            _w += 1
-        if re.search(r'^公司|本公司|公司主要', _s):
-            _w += 1
-        if _w >= 3:
-            _hits.append((_w, _s))
-    if not _hits:
-        _fb = []
-        for _s in re.split(r'[。；\n]', t):
-            _s = re.sub(r'^[一二三四五六七八九十]+、', '', _s.strip())
-            if not (12 <= len(_s) <= 120) or any(b in _s for b in _bad):
-                continue
-            _w = 0
-            if '自主研发' in _s or '自研' in _s:
-                _w += 3
-            if '核心产品' in _s:
-                _w += 2
-            if '产品体系' in _s:
-                _w += 1
-            if _w >= 2:
-                _fb.append((_w, _s))
-        if _fb:
-            _fb.sort(key=lambda x: -x[0])
-            _b2 = _fb[0][1]
-            for _kw2 in ('自主研发', '自研', '核心产品'):
-                _j = _b2.find(_kw2)
-                if _j >= 0:
-                    _st = max(_b2.rfind('，', 0, _j), _b2.rfind(',', 0, _j),
-                              _b2.rfind('公司', 0, _j), _b2.rfind('；', 0, _j))
-                    _b2 = _b2[_st + 1:] if _st >= 0 else _b2[_j:]
-                    break
-            return _au_cut(_b2, 42)
-        return ''
-    _hits.sort(key=lambda x: -x[0])
-    _best = _hits[0][1]
-    _ci = _best.find('公司')
-    if 0 <= _ci < 40:
-        _best = _best[_ci:]
-    return _au_cut(_best, 42)
+        if re.search(r'原材料|自产|自制|配方|自主生产|核心工序', _s) and _prod.search(_s):
+            return _au_cut(_s, 46)
+    if len(_pl) >= 4:
+        return _pl
+    return ''
 
 
 def _au_stage(rz):
+    """走没走到收入：先认股权/并表，再认订单，再认协议与参股，最后才认「互动易认过一句」。"""
     rz = str(rz or '')
     if re.search(r'通过[^，。、]{0,16}认证', rz):
         return '已过认证，能力是真的，还没有订单'
-    for kw, txt in _AU_STAGE_WORDS:
-        if kw.startswith('__'):
-            continue
-        if kw in rz:
-            return txt
+    if re.search(r'收购|受让|并购|并表|股权转让|增资控股|成为[^。，]{0,10}控股股东', rz):
+        return '已并表，这块收入进报表'
+    if re.search(r'中标|订单|签[^。，]{0,8}合同|合同金额', rz):
+        return '已有订单在手'
+    if re.search(r'框架协议|战略合作|合作框架', rz):
+        return '只有框架协议，钱没出、股权没拿'
+    if re.search(r'参股|持有[^。，]{0,6}股权|出资设立', rz):
+        return '只是参股，不并表'
+    if re.search(r'设立|注册成立|新设子公司', rz):
+        return '子公司已设，还在投入期'
+    if re.search(r'回复|答投资者|互动易|调研', rz):
+        return '公司自己在互动易认了这条能力'
+    if re.search(r'协议', rz):
+        return '协议签了，还没见收入进来'
+    if re.search(r'落地|投运|量产|批量供货|已供货', rz):
+        return '业务已经落地，收入还没单独披露'
     return '目前只有概念归属，没看到实质落地'
 
 
@@ -25482,10 +25483,21 @@ def _au_dark_chain(tags, code, items, reasons=None):
     out = []
     for t in tags:
         nm = str(t.get('n') or '')
-        if t.get('kind') == 'm':
-            _sh = float(t.get('share') or 0)
-            _s = '主业，占营收%.1f%%' % _sh
-            if _sh >= 30:
+        _shm = 0.0
+        for _it, _sh in (items or []):
+            if str(_it).strip() == nm:
+                try:
+                    _shm = float(_sh or 0)
+                except Exception:
+                    _shm = 0.0
+                break
+        if t.get('kind') == 'm' or _shm >= 25:
+            if t.get('kind') == 'm':
+                _sh = float(t.get('share') or 0) or _shm
+                _s = '主业，占营收%.1f%%' % _sh
+            else:
+                _s = '主业里的%s，占营收%.1f%%' % (nm, _shm)
+            if (_sh if t.get('kind') == 'm' else _shm) >= 30:
                 _s += '，现在吃饭靠这一摊，其余都是外溢出来的'
             out.append((nm, _s))
             continue
@@ -25518,11 +25530,63 @@ def _au_dark_chain(tags, code, items, reasons=None):
         parts.append('接口：%s' % _iface)
         if not _stage:
             _stage = _au_stage(_rz)
-        if _other and re.search(r'收购|控股|并表', _rz + _iface):
+        # 只有真的把这块收进来并了表，才拿收入构成说话；「控股子公司签协议」「纳入生态」
+        # 这类只是挂靠，拿医疗服务占比去证算力收入就是错位。
+        if _other and '已并表' in _stage and '纳入' not in _rz:
             parts.append('收入里已经能看到：%s' % '、'.join(_other[:2]))
         parts.append('现在：%s' % _stage)
         out.append((nm, '；'.join(parts)))
     return out
+
+
+def _au_chain_line(code, tags, items=None):
+    """整卡速览/持仓用的紧凑暗线一句：底子是什么 → 外溢到哪条线（谁、哪天） → 现在卡在哪一步。
+    只挑一条最硬的外溢（并表>订单>协议>参股>认证），不把标签全铺一遍。"""
+    if not code or not tags:
+        return ''
+    _cand = [t for t in tags if t.get('kind') != 'm']
+    if not _cand:
+        return ''
+    try:
+        _reasons = _au_concept_reason(code) or {}
+    except Exception:
+        _reasons = {}
+    _best, _sc = None, 0
+    for _t in _cand:
+        _rz = str((_reasons.get(str(_t.get('n') or '')) or ('', ''))[1] or '')
+        if re.search(r'收购|受让|并购|并表|股权转让', _rz):
+            _k = 4
+        elif re.search(r'中标|订单|合同金额', _rz):
+            _k = 3
+        elif re.search(r'框架协议|战略合作|参股|出资设立|设立|控股', _rz):
+            _k = 2
+        elif re.search(r'认证|回复|互动易', _rz):
+            _k = 1
+        elif _rz:
+            _k = 1
+        else:
+            _k = 0
+        if _k > _sc:
+            _best, _sc = _t, _k
+    if _best is None:
+        return ''
+    try:
+        _row = _au_dark_chain([_best], code, items or [], _reasons)
+    except Exception:
+        _row = []
+    if not _row:
+        return ''
+    _nm, _txt = _row[0]
+    _txt = _txt.replace('接口：', '').replace('；现在：', '；现在')
+    _txt = re.sub(r'(\d{4}-\d{2}-\d{2})(公告|披露)[：:]', r'\1 ', _txt)
+    _txt = _txt.replace('；现在目前', '；现在还').replace('现在：目前', '现在还').replace(',', '，')
+    _base = ''
+    try:
+        _base = _au_base_tech(code)
+    except Exception:
+        _base = ''
+    _head = ('%s，' % _base) if _base else ''
+    return '%s外溢到%s：%s' % (_head, _nm, _txt)
 
 
 def _au_tag_facts(tags, code, items, reasons=None):
@@ -26304,6 +26368,16 @@ def _open_brief(s_, i, mine=None, heat=None):
         if _cat:
             _body += ('<div style="font-size:12.5px;color:#66d9e8;margin-top:4px;line-height:1.6;">'
                       '最新披露 %s</div>' % _cat)
+    # 速览也挂暗线：底子 → 外溢线（谁、哪天） → 现在卡在哪一步，一行说完，不再展开
+    _chain = ''
+    try:
+        _it2 = list((_mainop_of(code) or ('', []))[1] or [])
+        _zt2 = _au_zt_tags(code, str(s_.get('industry') or ''), None, _it2)
+        _chain = _au_chain_line(code, _zt2, _it2)
+    except Exception:
+        _chain = ''
+    _chain_html = ('<div style="font-size:12px;color:#a78bfa;line-height:1.62;margin-top:5px;">'
+                   '🧭 暗线｜%s</div>' % _chain) if _chain else ''
     return ('<div style="background:#1b2230;border-left:3px solid %s;border-radius:8px;padding:10px 12px;margin:7px 0;">'
             '<div style="font-size:15.5px;color:#e9ecef;line-height:1.5;"><b style="color:%s;">%d. %s</b>'
             '<span style="color:%s;font-size:12px;"> %s</span>'
@@ -26312,7 +26386,7 @@ def _open_brief(s_, i, mine=None, heat=None):
             '%s'
             '<div style="margin-top:5px;">%s</div></div>'
             % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _body, _tags_html))
+               GREY, _meta, _body + _chain_html, _tags_html))
 
 
 def _au_block(s_, i, mine=None, heat=None, no_llm=False):
