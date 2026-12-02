@@ -4891,3 +4891,5 @@
 01:41:07 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
 01:41:09 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 01:42:37 [llm] OK purpose=break len=2
+01:47:43 [llm] 未返回 purpose=link_confirm model=Qwen/Qwen3.5-122B-A10B tag=http_429
+01:48:04 [llm] OK purpose=link_confirm len=119
