@@ -25162,7 +25162,8 @@ def _au_dark_html(link):
             '暗线关联：%s</div>' % link)
 
 
-_ZT_TAG_SKIP = ('深股通', '沪股通', '融资融券', '转债标的', '富时罗素', 'MSCI', '标准普尔',
+_ZT_TAG_SKIP = ('打板', '连板', '首板', '二板', '三板', '昨日', '涨停', '跌停',
+                '深股通', '沪股通', '融资融券', '转债标的', '富时罗素', 'MSCI', '标准普尔',
                 '基金重仓', '社保', 'QFII', '机构重仓', '创业板综', '深成500', '中证500', '上证380',
                 '上证50', '沪深300', '专精特新', '预盈预增', '业绩预增', '高送转', '破净股',
                 '股权转让', '参股银行', '参股券商', 'AB股', 'AH股', '注册制次新股',
@@ -25238,6 +25239,154 @@ _AU_ZT_SYN2 = {
 }
 
 
+_ZT_ANN_CACHE = {}
+_ZT_ANN_BODY = {}
+_ZT_REASON_TOKEN = {}
+
+
+def _au_ann_list(code):
+    """东财公告列表（近100条）：[(日期, art_code, 标题)]，带缓存。"""
+    c = str(code or '').strip()
+    if not c:
+        return []
+    if c in _ZT_ANN_CACHE:
+        return _ZT_ANN_CACHE[c]
+    out = []
+    for pg in (1, 2, 3):
+        try:
+            u = ('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=50'
+                 '&page_index=%d&ann_type=A&client_source=web&stock_list=%s') % (pg, c)
+            rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                                                   'Referer': 'https://data.eastmoney.com/'})
+            d = json.loads(urllib.request.urlopen(rq, timeout=10).read().decode('utf-8', 'ignore'))
+            for it in ((d.get('data') or {}).get('list') or []):
+                ac = str(it.get('art_code') or '')
+                tt = str(it.get('title') or '')
+                dt = str(it.get('notice_date') or '')[:10]
+                if ac and tt:
+                    out.append((dt, ac, tt))
+        except Exception as e:
+            print('[auction] 公告列表取不到 %s p%d: %s' % (c, pg, str(e)[:40]))
+    _ZT_ANN_CACHE[c] = out
+    return out
+
+
+def _au_ann_body(art):
+    """公告正文（前2600字够用），带缓存。"""
+    a = str(art or '').strip()
+    if not a:
+        return ''
+    if a in _ZT_ANN_BODY:
+        return _ZT_ANN_BODY[a]
+    txt = ''
+    try:
+        u = ('https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code=%s'
+             '&client_source=web&page_index=1') % a
+        rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                                               'Referer': 'https://data.eastmoney.com/'})
+        d = json.loads(urllib.request.urlopen(rq, timeout=10).read().decode('utf-8', 'ignore'))
+        txt = str(((d.get('data') or {}).get('notice_content') or ''))[:2600]
+    except Exception as e:
+        print('[auction] 公告正文取不到 %s: %s' % (a, str(e)[:40]))
+    txt = re.sub(r'[\s\u3000]+', '', txt)
+    _ZT_ANN_BODY[a] = txt
+    return txt
+
+
+def _au_bigram(t):
+    t = re.sub(r'[^\u4e00-\u9fa5]', '', str(t or ''))
+    return set(t[k:k + 2] for k in range(len(t) - 1))
+
+
+def _au_ann_pick(code, cname, reason=''):
+    """按概念词 + 概念入选理由的共同词找最相关的一份公告，排掉担保/质押/异动/核查类。"""
+    kws = [k for k in _zt_kws(cname)
+           if k not in ('智能', '人工', '数据', '信息', '科技', '计算', '电子', '材料',
+                        '服务', '软件', '通信', '电力', '能源', '医疗', '汽车', '军工')]
+    bad = ('担保', '质押', '询价转让', '核查意见', '决议', '说明会', '投资者关系', '异常波动', '年度报告', '半年度报告', '季度报告',
+           '风险提示', '澄清', '停牌', '复牌', '股东大会')
+    good = ('购买', '收购', '受让', '参股', '签署', '合作协议', '中标', '投资', '设立', '增资', '进展')
+    rb = _au_bigram(reason)
+    _ent = ''
+    m = re.search(r'(?:受让|购买|收购|参股|持有|成为|与|和|对)([\u4e00-\u9fa5]{2,12})', reason or '')
+    if m:
+        _ent = m.group(1)[:2]
+    best = None
+    for dt, ac, tt in _au_ann_list(code):
+        if ':' in tt:
+            tt = tt.split(':', 1)[1]
+        if any(b in tt for b in bad):
+            continue
+        h = sum(1 for k in kws if k in tt)
+        ov = len(rb & _au_bigram(tt))
+        eh = 1 if (_ent and _ent in tt) else 0
+        if not h and not eh:
+            continue
+        if not any(g in tt for g in good):
+            continue
+        sc = h * 3 + ov * 2 + eh * 9 + (5 if any(g in tt for g in ('购买', '收购', '受让', '持股')) else 0)
+        if best is None or sc > best[0]:
+            best = (sc, dt, ac, tt)
+    return best
+
+
+def _au_ann_facts(body, title):
+    """从公告正文抽硬要素：钱、股权比例、标的简称、标的主营、合作内容、对方体量、是否并表、是否框架协议。"""
+    f = {'money': '', 'ratio': '', 'tgt': '', 'biz': '', 'coop': '', 'regcap': '',
+         'merged': False, 'frame': False}
+    if not body:
+        return f
+    m = re.search(r'([\d,]+(?:\.\d+)?)(亿元|万元)', body)
+    if m:
+        v = float(m.group(1).replace(',', ''))
+        if m.group(2) == '万元':
+            if v < 10000:
+                f['money'] = ('%.0f万元' % v) if v >= 100 else ('%.1f万元' % v)
+            else:
+                v = v / 10000.0
+                f['money'] = ('%.2f' % v).rstrip('0').rstrip('.') + '亿'
+        else:
+            f['money'] = ('%.2f' % v).rstrip('0').rstrip('.') + '亿'
+    m = re.search(r'(\d+(?:\.\d+)?)%\s*(?:的)?股权', body)
+    if m:
+        f['ratio'] = m.group(1) + '%'
+    # 标的名：排除发行人自称「公司」，优先选标题里出现过的简称
+    names = re.findall(r'（以下简称“([^”]{2,16})”）', body)
+    cand = [x for x in names if x not in ('公司', '本公司', '发行人')]
+    tgt = ''
+    for x in cand:
+        if x in title:
+            tgt = x
+            break
+    if not tgt and cand:
+        tgt = cand[0]
+    if not tgt:
+        m = re.search(r'(?:购买|受让|收购|与)([\u4e00-\u9fa5A-Za-z0-9（）()]{4,26}(?:有限公司|股份有限公司))', title)
+        if m:
+            tgt = m.group(1)
+    f['tgt'] = tgt
+    m = re.search(r'(?:主营|主要从事|主营业务为|专注于|致力于|经营范围包括)([^。；]{4,60})', body)
+    if m:
+        _b = m.group(1)
+        _b = re.split(r'，|；|目前|公司业务', _b)[0].strip('，、。 ')
+        if 4 <= len(_b) <= 26:
+            f['biz'] = _b
+    _segs = [x for x in re.split(r'[。；]', body) if 8 <= len(x) <= 60]
+    _skip = ('为响应', '根据国家', '随着', '近年来', '为进一步', '根据《')
+    for _x in _segs:
+        if any(k in _x[:12] for k in _skip):
+            continue
+        if re.search(r'租赁|签约|部署|订单|客户|项目|中标|供货|建设|投产|算力|联合|共同|开展|探索|研发|布局', _x):
+            f['coop'] = _x.strip()
+            break
+    m = re.search(r'注册资本[：:]([\d.,]+)万元', body)
+    if m:
+        f['regcap'] = m.group(1).rstrip('0').rstrip('.') + '万元'
+    f['merged'] = ('合并报表' in body) or ('并表' in body)
+    f['frame'] = ('框架性协议' in body) or ('框架协议' in body)
+    return f
+
+
 _ZT_REASON_CACHE = {}
 
 
@@ -25281,9 +25430,9 @@ def _au_concept_reason(code):
             _txt = _txt.replace('\u0001', '有限公司')
             _txt = _txt.replace('将其', '').replace('交易完成后，', '').replace('公司将', '')
             _txt = re.sub(r'^，+', '', _txt.strip())
-            if len(_txt) > 44:
-                _cut = _txt.rfind('，', 0, 44)
-                _txt = (_txt[:_cut] if _cut > 22 else _txt[:44]) + '…'
+            if len(_txt) > 80:
+                _cut = _txt.rfind('，', 0, 80)
+                _txt = _txt[:_cut] if _cut > 30 else _txt[:80]
             out[nm] = (_dt, _txt)
     except Exception as e:
         print('[auction] 概念理由取不到 %s: %s' % (c, str(e)[:40]))
@@ -25302,41 +25451,81 @@ def _zt_kws(tag):
     return [k for k in kws if len(k) >= 2]
 
 
-def _au_zt_dig(tags, biz_items, heat, dsc='', reasons=None):
-    """暗线版挖掘：每条概念给公告落点，主营给占比，末尾判它有没有变成收入。"""
+def _au_zt_dig(tags, biz_items, heat, dsc='', reasons=None, code=''):
+    """暗线版挖掘：每条概念落到公告事实链（谁、多少钱、多少股权、干什么），末尾给主营占比和兑现情况。"""
     if not tags:
         return ''
-    _h = heat or {}
-    if isinstance(_h, dict) and 'heat' in _h:
-        _h = _h.get('heat') or {}
     _rs = reasons or {}
     c_t = [t for t in tags if t['kind'] == 'c']
     m_t = [t for t in tags if t['kind'] == 'm']
     parts = []
+    _used_ann = set()
     for t in c_t:
         nm = t['n']
-        pct = t['p'] or 0
-        n = None
-        for k, v in (_h.items() if isinstance(_h, dict) else []):
-            core = re.sub(r'[（(].*?[）)]', '', str(k))
-            if nm[:2] and (nm[:2] in core or core[:2] in nm):
-                n = (v or {}).get('n')
-                break
-        head = '%s +%.2f%%' % (nm, pct)
-        if n:
-            head += '（涨停%d家）' % n
-        r = _rs.get(nm)
-        if r and r[1]:
-            parts.append('%s ← %s公告：%s' % (head, r[0] or '', r[1]))
+        _rz = (_rs.get(nm) or ('', ''))[1]
+        pk = _au_ann_pick(code, nm, _rz) if code else None
+        if not pk:
+            r = _rs.get(nm)
+            if r and r[1]:
+                _tx = re.sub(r'^回复称[，,]?', '公司回复说，', r[1]).replace('…', '')
+                _tx = re.sub(r'^[，,]+', '', _tx)
+                _cs = [x for x in re.split(r'[，,]', _tx) if x.strip()]
+                _core = re.sub(r'概念$', '', nm)
+                _best = ''
+                for _c2 in _cs:
+                    if _core and _core in _c2 and 8 <= len(_c2) <= 36:
+                        _best = _c2
+                        break
+                _tx = _best or '，'.join(_cs[:2])
+                if len(_tx) > 26:
+                    _tx = _tx[:26]
+                    for _sep in ('和', '及', '、', '，', '的'):
+                        _k = _tx.rfind(_sep)
+                        if _k >= 8:
+                            _tx = _tx[:_k]
+                            break
+                parts.append('%s：%s %s' % (nm, r[0] or '', _tx))
+            else:
+                parts.append('%s：只有概念归属，公告没落到具体生意' % nm)
+            continue
+        sc, dt, ac, tt = pk
+        if ac in _used_ann:
+            parts.append('%s：同一条公告（%s）' % (nm, dt))
+            continue
+        _used_ann.add(ac)
+        body = _au_ann_body(ac)
+        f = _au_ann_facts(body, tt)
+        tgt = f['tgt'] or ''
+        if f['ratio'] and tgt:
+            if f['money']:
+                seg = '%s：%s 掏%s买下%s%s股权' % (nm, dt, f['money'], tgt, f['ratio'])
+            else:
+                seg = '%s：%s 拿下%s%s股权' % (nm, dt, tgt, f['ratio'])
+            if f['merged']:
+                seg += '，并进合并报表'
+            if f['biz']:
+                seg += '，主营' + f['biz'][:24]
+        elif f['coop']:
+            seg = '%s：%s 跟%s' % (nm, dt, tgt or '合作方')
+            seg += ('签的是框架协议，' if f['frame'] else '签署合作，')
+            seg += f['coop'][:34]
+            if f['regcap']:
+                seg += '，对方注册资本才' + f['regcap']
+            seg += '，没出资没拿股权'
         else:
-            parts.append('%s只有概念归属，公告没写落点' % head)
+            seg = '%s：%s 公告%s' % (nm, dt, _clean_ann(tt)[:30])
+            if f['money'] and ('亿' in f['money']):
+                seg += '，涉资' + f['money']
+            if f['frame']:
+                seg += '，只是框架协议'
+        parts.append(seg)
     if m_t:
         t = m_t[0]
         if t.get('share'):
-            parts.append('明面还是%s，收入里占%.1f%%' % (t['n'], float(t['share'])))
+            parts.append('本行还是%s，占%.1f%%' % (t['n'], float(t['share'])))
         else:
-            parts.append('明面还是%s' % t['n'])
-    # 收尾：概念到底有没有落成收入
+            parts.append('本行还是%s' % t['n'])
+    _has_ann = bool([x for x in parts if '：' in x and ('掏' in x or '拿下' in x or '签的是' in x or '公告' in x)])
     if c_t and biz_items:
         _hit = None
         for t in c_t:
@@ -25350,11 +25539,11 @@ def _au_zt_dig(tags, biz_items, heat, dsc='', reasons=None):
         if _hit:
             _t, _pn2, _sh2 = _hit
             if (_sh2 or 0) >= 15:
-                parts.append('%s占%.1f%%，这条已落成业务' % (_pn2, float(_sh2)))
+                parts.append('%s已占%.1f%%，落成业务' % (_pn2, float(_sh2)))
             else:
-                parts.append('兑现的只有%s那%.1f%%，小身位' % (_pn2, float(_sh2 or 0)))
+                parts.append('账上只兑现%s那%.1f%%，还在爬坡' % (_pn2, float(_sh2 or 0)))
         else:
-            parts.append('这两条还没变成收入，动的全是预期')
+            parts.append('收入里还没这一项' if _has_ann else '只有概念归属，公告和报表里都没这条线的收入')
     return '；'.join(parts) + '。'
 def _au_tags(f, tags_theme=None, hot_board=None):
     """每只票都带标签：涨停异动题材挂第一个，其余按它自己的量与位置分。"""
@@ -25649,7 +25838,7 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             except Exception:
                 _dsct = ''
             _rsn = _au_concept_reason(code) if not no_llm else {}
-            _zt_dig = _au_zt_dig(_zt, _au_biz_items(_biz_txt), heat, _dsct, _rsn)
+            _zt_dig = _au_zt_dig(_zt, _au_biz_items(_biz_txt), heat, _dsct, _rsn, code=code)
         except Exception as _dre:
             print('[auction] 题材挖掘失败 %s: %s' % (name, repr(_dre)[:40]))
     _zt_body = ''
