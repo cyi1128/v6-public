@@ -669,5 +669,6 @@
  "pulse|2026-12-03|1350": true,
  "hourly|2026-12-03|14": true,
  "break|2026-12-03|1407": true,
- "break|2026-12-03|1422": true
+ "break|2026-12-03|1422": true,
+ "preclose|2026-12-03": true
 }
