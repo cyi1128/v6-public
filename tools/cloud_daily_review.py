@@ -502,10 +502,7 @@ def _news_dark(txt, hot=None):
     return ''
 
 
-HOLDINGS = [
-    {'code': 'sz002838', 'name': '道恩股份', 'cost': 25.823, 'qty': 8500, 'sector': '塑料'},
-    {'code': 'sz000811', 'name': '冰轮环境', 'cost': 37.571, 'qty': 4300, 'sector': '通用设备'},
-]
+HOLDINGS = []
 INDICES = [('sh000001', '上证'), ('sz399001', '深成'), ('sz399006', '创业'), ('sh000688', '科创50')]
 GLOBAL = [('usDJI', '道指'), ('usIXIC', '纳指'), ('usINX', '标普')]
 UA = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://quote.eastmoney.com/'}
@@ -27621,7 +27618,7 @@ def build_pm_relay():
 
 def build_preclose():
     """14:30 尾盘前决策·过不过夜（2026-11-23 重做）：
-    先管持仓（道恩 002838 / 冰轮 000811）能不能过夜，再给未涨停的隔夜备选，
+    先管持仓能不能过夜，再给未涨停的隔夜备选，
     最后是带数字的隔夜纪律。不再拿涨幅榜前几只涨停票糊弄，也不依赖模型回包。"""
     sn = _live_snap()
     if not sn['ok']:
