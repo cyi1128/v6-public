@@ -5044,3 +5044,5 @@
 02:25:08 [llm] 截止已过停产 purpose=radar_ds
 02:25:08 [ask_deepseek] 首轮无返回即止损 purpose=radar_ds
 02:25:08 [ask_deepseek] ModelScope 两次尝试均失败，purpose=radar_ds
+02:25:51 [llm] OK purpose=break len=2
+02:26:08 [llm] OK purpose=break len=2
