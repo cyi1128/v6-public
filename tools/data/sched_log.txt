@@ -1168,3 +1168,14 @@
 12-03 10:37:04 >>> 计划槽时刻 1037（去重键按此生成，防补跑重复推）
 12-03 10:37:04 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-03 10:40:04     break| SLOT break: 最近30分钟无新突发/政策，静默不推
+12-03 10:40:06 持久化(break)：已推送
+12-03 10:40:06 <<< 完成槽位 break，用时 182.0s
+12-03 10:41:08 心跳已刷新至 2026-12-03T10:41:06+08:00
+12-03 10:45:08 >>> 执行槽位 watch @ 10:45:08
+12-03 10:45:08 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-03 10:46:24     watch| [stock_f10] survey 失败: 600610 Expecting value: line 1 column 1 (char 0)
+12-03 10:46:24     watch| [stock_f10] conception 失败: 600610 Expecting value: line 1 column 1 (char 0)
+12-03 10:46:24     watch| [stock_f10] survey 失败: 002165 Expecting value: line 1 column 1 (char 0)
+12-03 10:46:24     watch| [stock_f10] conception 失败: 002165 Expecting value: line 1 column 1 (char 0)
+12-03 10:46:24     watch| SLOT watch PUSH True 执行成功; 执行成功
+12-03 10:46:24     watch| [radar] 今日雷达扫描已推过，跳过
