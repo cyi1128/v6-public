@@ -29425,7 +29425,8 @@ def _ix_stock_quote(code):
         return {'name': f[1], 'last': float(f[3]), 'pct': float(f[32]),
                 'lb': float(f[49] or 0), 'hs': float(f[38] or 0),
                 'lt': float(f[44] or 0), 'hi': float(f[33] or 0),
-                'lo': float(f[34] or 0)}
+                'lo': float(f[34] or 0), 'avg': float(f[51] or 0),
+                'lim': float(f[47] or 0)}
     except Exception:
         return None
 
@@ -29556,6 +29557,151 @@ def _ix_reason1(bname, news, cache):
     return r
 
 
+def _ix_tplan(pu, pc, pdm, hy, gn):
+    """做T点位分档：指数三道线、板块三段位、两只可T个股。全真实数据。
+    前提写死在卡里：手里得有底仓，T仓不超底仓三分之一，做错当天平掉。"""
+    H = ('<div style="font-size:12px;color:#74c0fc;font-weight:700;'
+         'margin:11px 0 3px;">今天能不能做 T · 分档看一眼</div>'
+         '<div style="font-size:10.5px;color:#868e96;line-height:1.6;">'
+         '做T是拿底仓做日内价差，没底仓现价买进去那叫追涨，不算T。</div>')
+    P = [H]
+
+    # —— 指数三道线 ——
+    idx = []
+    if pu:
+        if pu['last'] >= pu['vah']:
+            s = ('现价 %.2f 已经站到价值区上沿 %.2f 之上，可以正常做，'
+                 '摸 %.2f 抛、破 %.2f 全停' % (pu['last'], pu['vah'], pu['vah'], pu['lo']))
+        elif pu['last'] >= pu['val']:
+            s = ('现价 %.2f 在价值区里晃，只能低吸做，摸 %.2f 抛、破 %.2f 全停'
+                 % (pu['last'], pu['vah'], pu['lo']))
+        else:
+            s = ('现价 %.2f 压在价值区下沿 %.2f 之下，没站回去之前不做多方向T，'
+                 '破 %.2f 全停' % (pu['last'], pu['val'], pu['lo']))
+        idx.append('<div style="font-size:11px;color:#ced4da;line-height:1.8;">'
+                   '<b style="color:#fff;">上证</b> %s</div>' % s)
+    if pc:
+        if pc['last'] >= pc['poc']:
+            s = ('<b style="color:#fff;">创业板</b> %.2f 站在 POC %.2f 上面，可以正常做，'
+                 '跌破 %.2f 撤，破 %.2f 全走' % (pc['last'], pc['poc'], pc['val'], pc['lo']))
+        elif pc['last'] >= pc['val']:
+            s = ('<b style="color:#fff;">创业板</b> %.2f 还在价值区里但没摸到 POC %.2f，'
+                 '只能低吸做，摸 %.2f 抛，破 %.2f 撤' % (pc['last'], pc['poc'], pc['poc'], pc['val']))
+        else:
+            s = ('<b style="color:#fff;">创业板</b> %.2f 已经跌破价值区下沿 %.2f，'
+                 '这档T不做，等站回 %.2f 再说，破 %.2f 全走'
+                 % (pc['last'], pc['val'], pc['poc'], pc['lo']))
+        idx.append('<div style="font-size:11px;color:#ced4da;line-height:1.8;">%s</div>' % s)
+    if pdm:
+        s = ('<b style="color:#fff;">深成</b> 就在 %.2f ~ %.2f 这个区间里做，破 %.2f 停手'
+             % (pdm['val'], pdm['vah'], pdm['lo']))
+        idx.append('<div style="font-size:11px;color:#ced4da;line-height:1.8;">%s</div>' % s)
+    P.append(''.join(idx))
+
+    # —— 板块三段位 ——
+    seen = set()
+    hot, warm, low = [], [], []
+    for b in list(hy or []) + list(gn or []):
+        nm = str(b.get('name') or '').strip()
+        if not nm or nm in seen:
+            continue
+        seen.add(nm)
+        pct = float(b.get('pct') or 0)
+        if pct >= 5:
+            hot.append((pct, nm))
+        elif pct >= 1:
+            warm.append((pct, nm))
+        elif pct > 0:
+            low.append((pct, nm))
+    hot.sort(key=lambda x: -x[0])
+    warm.sort(key=lambda x: -x[0])
+    low.sort(key=lambda x: -x[0])
+    seg = []
+    if hot:
+        seg.append('涨到 <b style="color:#ff6b6b;">%s</b> 这种五个点以上，是今天情绪已经打满的地方，'
+                   '这个位置只做减法不做加法，追进去就是接最后一棒'
+                   % '、'.join('%s %+.1f%%' % (n, p) for p, n in hot[:3]))
+    if warm:
+        seg.append('<b style="color:#ffd43b;">%s</b> 这一段是有热度没烧透，'
+                   '个股回踩分时均价可以接，别在冲高的时候买'
+                   % '、'.join('%s %+.1f%%' % (n, p) for p, n in warm[:3]))
+    if low:
+        seg.append('<b style="color:#69db7c;">%s</b> 这段还在低位，位置最安全，'
+                   '有量进来再跟，没量就当没看见'
+                   % '、'.join('%s %+.1f%%' % (n, p) for p, n in low[:3]))
+    if seg:
+        P.append('<div style="font-size:11px;color:#adb5bd;line-height:1.9;margin-top:3px;">'
+                 + '。'.join(seg) + '。</div>')
+
+    # —— 两只可T个股（真实量价，回踩均价接） ——
+    rows = []
+    try:
+        rows = _clist_gainers_alt() or []
+    except Exception:
+        rows = []
+    cand = []
+    for r in rows:
+        try:
+            nm = str(r.get('name') or '')
+            if 'ST' in nm or '退' in nm:
+                continue
+            pct = float(r.get('pct') or 0)
+            turn = float(r.get('turn') or 0)
+            amt = float(r.get('amount') or 0)
+            if not (2.5 <= pct <= 8.5 and turn >= 2.5 and amt >= 3e8):
+                continue
+            cand.append((amt, r))
+        except Exception:
+            continue
+    cand.sort(key=lambda x: -x[0])
+    picked = []
+    for amt, r in cand[:12]:
+        qq = _ix_stock_quote(r.get('code'))
+        if not qq:
+            continue
+        if qq['lb'] < 2.0 or qq['lb'] > 8.0 or not (30 <= qq['lt'] <= 800):
+            continue
+        if qq['avg'] <= 0:
+            continue
+        picked.append((r, qq))
+        if len(picked) >= 2:
+            break
+    if picked:
+        P.append('<div style="font-size:11px;color:#74c0fc;margin:6px 0 2px;">'
+                 '手里有底仓，这几只可以盯着做</div>')
+        for r, q in picked:
+            if q['lim'] and q['last'] >= q['lim'] * 0.999:
+                body = ('现价 %.2f 已经封在涨停 %.2f 上，封板的不做T，等开板再说' % (q['last'], q['lim']))
+            elif q['last'] < q['avg']:
+                body = ('现价 %.2f 已经掉到均价 %.2f 下面，这种位置不接，'
+                        '等它重新站回均价再看，跌破 %.2f 直接砍'
+                        % (q['last'], q['avg'], round(q['avg'] * 0.985, 2)))
+            else:
+                body = ('现价 %.2f，回踩到 %.2f（今天分时均价）才接，冲到 %.2f 抛，'
+                        '跌破 %.2f 砍'
+                        % (q['last'], q['avg'], q['hi'], round(q['avg'] * 0.985, 2)))
+            ind = str(r.get('industry') or '').strip()
+            ind_t = ('行业 %s，' % ind) if ind and ind != '其他' else ''
+            thin = ('%s流通 %.0f 亿盘子轻，拉得动也砸得快，止损必须真挂上' % (ind_t, q['lt'])) \
+                if q['lt'] <= 100 else \
+                   ('%s流通 %.0f 亿盘子沉，来回磨的幅度小，别指望它一天走出大空间' % (ind_t, q['lt']))
+            P.append('<div style="margin:4px 0;font-size:11px;color:#ced4da;line-height:1.8;">'
+                     '<b style="color:#fff;">%s %s</b> <b style="color:%s;">%+.2f%%</b> %s。'
+                     '量比 %.2f、换手 %.2f%%，%s。'
+                     '</div>'
+                     % (q['name'], r.get('code'), RED, q['pct'], body,
+                        q['lb'], q['hs'], thin))
+    else:
+        P.append('<div style="font-size:11px;color:#868e96;line-height:1.8;margin-top:3px;">'
+                 '这会儿没有同时满足涨幅、量比、换手的票，个股这档空着，不硬凑，'
+                 '等下一档再看有没有新票顶上来。</div>')
+
+    P.append('<div style="font-size:10.5px;color:#868e96;line-height:1.7;margin-top:4px;">'
+             '纪律四条，缺一条就别动手：日内振幅不到3%不做，来回一趟手续费加滑点把利润吃光；'
+             '量比不到1.5不做；板块当天单边下跌不做；T仓不超过底仓三分之一，做错当天平。</div>')
+    return ''.join(P)
+
+
 def build_index_profile():
     """指数四度空间 · 半小时档：四个指数分时成交分布成图，讲清钱堆在哪个价位、
     哪些板块题材在涨、领涨那只凭什么涨。全真实数据，无模型、无模板句。"""
@@ -29635,10 +29781,13 @@ def build_index_profile():
 
     # —— 深成指 / 科创50 关键位读数（不占大图，文字给点位） ——
     rows2 = []
+    pdm = None
     for c, nm in (('sz399001', '深证成指'), ('sh000688', '科创50')):
         pp = _ix_profile(c, 18)
         if not pp:
             continue
+        if c == 'sz399001':
+            pdm = pp
         rows2.append(
             '<div style="font-size:11px;color:#adb5bd;line-height:1.8;">'
             '%s：POC <b style="color:#ff922b;">%.2f</b>，价值区 %.2f ~ %.2f，'
@@ -29651,8 +29800,8 @@ def build_index_profile():
 
     # —— 钱在哪：行业与题材 ——
     br = _ix_breadth()
-    hy = _ix_boards('hy', 5, 0.2)
-    gn = _ix_boards('gn', 4, 0.5)
+    hy = _ix_boards('hy', 8, 0.2)
+    gn = _ix_boards('gn', 6, 0.5)
     if br['n']:
         tone = ('行业 %d 个里 %d 红 %d 绿，主力合计净流入 %.0f 亿，钱是往里进的'
                 % (br['n'], br['up'], br['dn'], br['zl'] / 10000.0)) \
@@ -29710,6 +29859,9 @@ def build_index_profile():
     if not got:
         P.append('<div style="font-size:11.5px;color:#868e96;">'
                  '这会儿没有明确领涨股，板块还没打出主线，等下一档再看。</div>')
+
+    # —— 做T点位分档（指数三道线 + 板块三段位 + 可T个股） ——
+    P.append(_ix_tplan(pu, pc, pdm, hy, gn))
 
     # —— 操盘手一句话（绑数据，不是套话） ——
     if pu and pu['pos'] == '站上价值区':
