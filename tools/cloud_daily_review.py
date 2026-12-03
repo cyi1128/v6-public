@@ -33464,9 +33464,14 @@ def build_stage():
         _when = ('竞价那一下（09:20 到 09:30）就封了 %d 家' % _first[1]) \
             if _first[0] <= 9 * 60 + 30 else ('%02d:%02d 一开盘就封 %d 家' % (_first[0] // 60, _first[0] % 60, _first[1]))
         if _peak[0] != _first[0]:
-            _when += ('，%02d:%02d—%02d:%02d 这半个钟头一口气封 %d 家'
-                      % (_peak[0] // 60, _peak[0] % 60, (_peak[0] + 30) // 60, (_peak[0] + 30) % 60,
-                         _peak[1]))
+            if _peak[0] + 30 > nowm:
+                # 9:45 跑的时候这一档还没走完，不能把「09:30—10:00」当已发生的事写
+                _when += ('，从 %02d:%02d 到现在已经封了 %d 家'
+                          % (_peak[0] // 60, _peak[0] % 60, _peak[1]))
+            else:
+                _when += ('，%02d:%02d—%02d:%02d 这半个钟头一口气封 %d 家'
+                          % (_peak[0] // 60, _peak[0] % 60, (_peak[0] + 30) // 60, (_peak[0] + 30) % 60,
+                             _peak[1]))
         inner += ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:8px;">'
                   '<span style="color:#66d9e8;font-weight:700;">钱是几点砸进来的：</span>%s。'
                   '封板越挤在同一段时间，越说明是消息驱动、有人统一动手；散在全天就是各玩各的。</div>'
