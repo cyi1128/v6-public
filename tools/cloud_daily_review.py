@@ -12915,6 +12915,13 @@ def build_eod():
     _rz = '；'.join(risk) if risk else ('今天炸板率 %.0f%%，接力资金不坚决' % (zbr * 100))
     _b_one += ('<div style="font-size:10.5px;color:#ff9f43;margin-top:4px;line-height:1.55;">注意：%s</div>' % _rz)
 
+    try:
+        _sig_add('eod', '收盘复盘',
+                 [{'code': _c0, 'name': _n0, 'price': _p0, 'stop': round(float(_p0) * 0.97, 2),
+                  'note': '回踩 %.2f 接' % (float(_p0) * 0.99)}
+                  for _c0, _n0, _p0 in (_EOD_PICK_LAST or [])])
+    except Exception as _se:
+        print('[slg] eod 入账异常:', _se)
     _parts = [('temp', _eod_sec_card('① 收盘温度', '', _EOD_COL['temp'], _b_temp)),
               ('cause', _eod_sec_card('② 今天涨的线·钱为什么进去', '', _EOD_COL['cause'], _b_cause)),
               ('chain', _eod_sec_card('③ 这条线怎么传下来的', '', _EOD_COL['chain'], _b_chain)),
@@ -17207,6 +17214,14 @@ def build_darkline():
     mains_line = '；'.join('%s(%.0f分)' % (m[0], m[1] or 0) for m in mains[:5]) or '主线未取得'
     inner = ('<div style="font-size:11.5px;color:%s;margin-top:2px;">今日新增 %d 条　留下 %d 只</div>'
              % (GREY, len(cands), len(rows)))
+    try:
+        _sig_add('dl', '暗线',
+                 [{'code': r['code'], 'name': r['name'],
+                   'price': (r.get('q') or {}).get('price') or (r.get('tape') or {}).get('price'),
+                   'note': (str(r['dp'][1])[:40] if isinstance(r.get('dp'), (list, tuple)) and len(r['dp']) > 1 else '')}
+                  for r in rows])
+    except Exception as _de:
+        print('[slg] 暗线入账异常:', _de)
     for r in rows:
         inner += _dl_card_html(r)
     if not rows:
@@ -32460,7 +32475,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'health': '推送巡检', 'stage': '主线档位'}
 
 
 BUILDERS['warn'] = build_warn
@@ -32796,6 +32811,529 @@ def push(html, title):
         if _i < _n:
             time.sleep(1.2)   # 分页连发留间隔，避免微信端并发把后一页吞成纯文本
     return ok_all, (msgs[0] if len(msgs) == 1 else '; '.join(msgs))
+
+
+# ============ 统一信号账本（2026-12-03 新增）：每张卡点的票统一入账，T+5 结算，算模块成色 ============
+_SLG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'signal_ledger.json')
+_SLG_MAX = 45          # 保留天数
+_SLG_SETTLE = 5        # 结算口径：信号次日买入，T+5 收盘结算
+_SLG_PASS = 5          # 样本少于该笔数，不拿它下结论
+_KL_CACHE = {}
+
+
+def _slg_load():
+    try:
+        d = json.load(open(_SLG_PATH, encoding='utf-8'))
+        if isinstance(d, dict) and isinstance(d.get('items'), list):
+            return d
+    except Exception:
+        pass
+    return {'items': [], 'updated': ''}
+
+
+def _slg_save(d):
+    try:
+        d['updated'] = _bj_now().strftime('%Y-%m-%d %H:%M')
+        cut = (_bj_now() - timedelta(days=_SLG_MAX)).strftime('%Y-%m-%d')
+        d['items'] = [x for x in (d.get('items') or []) if str(x.get('d') or '') >= cut]
+        os.makedirs(os.path.dirname(_SLG_PATH), exist_ok=True)
+        with open(_SLG_PATH, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print('[slg] 落盘失败:', e)
+
+
+def _sig_add(card, card_name, items, day=None):
+    """一张卡点的票统一入账。幂等：同卡同日同票只留一条，后到的补全入场/止损。"""
+    d0 = day or _bj_now().strftime('%Y-%m-%d')
+    d = _slg_load()
+    have = {str(x.get('id') or ''): x for x in (d.get('items') or [])}
+    add = 0
+    for it in (items or []):
+        code = str(it.get('code') or '').strip()
+        if len(code) != 6 or not code.isdigit():
+            continue
+        _id = '%s-%s-%s' % (card, d0.replace('-', ''), code)
+        def _f(v):
+            try:
+                v = float(v)
+                return v if v > 0 else None
+            except Exception:
+                return None
+        _e = _f(it.get('entry')) or _f(it.get('price'))
+        _s = _f(it.get('stop'))
+        if _id in have:
+            x = have[_id]
+            if _e and not x.get('entry'):
+                x['entry'] = _e
+            if _s and not x.get('stop'):
+                x['stop'] = _s
+            continue
+        d['items'].append({'id': _id, 'card': card, 'cd': card_name, 'd': d0,
+                           'code': code, 'name': str(it.get('name') or code),
+                           'entry': _e, 'stop': _s,
+                           'note': str(it.get('note') or '')[:60],
+                           'ts': _bj_now().strftime('%H:%M')})
+        add += 1
+    if add:
+        _slg_save(d)
+        print('[slg] %s 入账 %d 笔（%s）' % (card_name, add, d0))
+    return add
+
+
+def _slg_eval(it):
+    """单笔结算。成本＝信号次日开盘价（收盘后才看到，次日才买得到），
+    往后数 T+1..T+10 收盘；同时看窗口内有没有击穿卡里给的止损。"""
+    sym = _at_sym(it.get('code'))
+    if sym not in _KL_CACHE:
+        try:
+            _KL_CACHE[sym] = get_klines(sym, 60) or []
+        except Exception:
+            _KL_CACHE[sym] = []
+    arr = _KL_CACHE[sym] or []
+    if not arr:
+        return None
+    d8 = str(it.get('d') or '').replace('-', '')
+    idx = None
+    for i, r in enumerate(arr):
+        if str(r[0]).replace('-', '') == d8:
+            idx = i
+            break
+    if idx is None:
+        return None
+    if idx + 1 >= len(arr):
+        return {'st': 0, 'cost': None, 'nb': 0, 'done': 0}
+    try:
+        cost = float(arr[idx + 1][1])
+    except Exception:
+        return None
+    if cost <= 0:
+        return None
+    fw = arr[idx + 1: idx + 1 + _AT_MAX]
+    out = {'st': 1, 'cost': cost, 'nb': len(fw), 'stop_hit': 0, 'stopped_at': 0}
+    for h in range(1, _AT_MAX + 1):
+        if len(fw) >= h:
+            try:
+                out['r%d' % h] = (float(fw[h - 1][2]) / cost - 1.0) * 100.0
+            except Exception:
+                pass
+    if fw:
+        try:
+            out['cur'] = (float(fw[-1][2]) / cost - 1.0) * 100.0
+            out['hi'] = (max(float(x[3]) for x in fw) / cost - 1.0) * 100.0
+            out['lo'] = (min(float(x[4]) for x in fw) / cost - 1.0) * 100.0
+            out['last_d'] = str(fw[-1][0])[:10]
+        except Exception:
+            pass
+        s = it.get('stop')
+        if s:
+            for h in range(1, min(len(fw), _SLG_SETTLE) + 1):
+                try:
+                    if float(fw[h - 1][4]) <= float(s):
+                        out['stop_hit'] = 1
+                        out['stopped_at'] = h
+                        out['stop_px'] = float(s)
+                        out['stop_low'] = float(fw[h - 1][4])
+                        break
+                except Exception:
+                    pass
+    out['done'] = 1 if len(fw) >= _SLG_SETTLE else 0
+    out['rs'] = out.get('r%d' % _SLG_SETTLE)
+    if out.get('stop_hit') and out.get('stop_px'):
+        # 止损打穿就是出场了：按止损价结算，不拿后面的反弹算账
+        try:
+            out['done'] = 1
+            _px = min(float(out['stop_px']), cost)   # 跳空低开时按开盘价走，不给幻想成交
+            out['exit_px'] = _px
+            out['rs'] = (_px / cost - 1.0) * 100.0
+            out['exit'] = 'stop'
+        except Exception:
+            pass
+    return out
+
+
+def build_sigbook():
+    """🔎 信号账本·模块成色：每张卡点的票都在这里结算，回答「哪张卡值钱、哪张在反指」。"""
+    bj = _bj_now()
+    d = _slg_load()
+    items = list(d.get('items') or [])
+    if not items:
+        return _wrap('<div style="font-size:12px;color:#8b96a8;line-height:1.75;margin-top:4px;">'
+                     '账本从今天开始记。每张卡只要点了票就自动进这里：成本＝信号次日开盘价，'
+                     '满 5 个交易日按收盘结算，跌破卡里给的止损算打脸。头几天样本少，先攒着看。</div>',
+                     '🔎', '信号账本')
+    for it in items:
+        try:
+            it['_e'] = _slg_eval(it)
+        except Exception as _ee:
+            it['_e'] = None
+            print('[slg] 结算异常 %s %s' % (it.get('code'), _ee))
+
+    agg = {}
+    for it in items:
+        e = it.get('_e') or {}
+        c = it.get('card') or '?'
+        a = agg.setdefault(c, {'cd': it.get('cd') or c, 'n': 0, 'done': 0, 'win': 0,
+                               'r1': [], 'rs': [], 'worst': 0.0, 'stop': 0, 'stop_n': 0})
+        a['n'] += 1
+        if e.get('st'):
+            if e.get('r1') is not None:
+                a['r1'].append(e['r1'])
+            if e.get('done') and e.get('rs') is not None:
+                a['done'] += 1
+                a['rs'].append(e['rs'])
+                if e['rs'] > 0:
+                    a['win'] += 1
+            if e.get('lo') is not None:
+                a['worst'] = min(a['worst'], float(e['lo']))
+            a['stop_n'] += 1
+            if e.get('stop_hit'):
+                a['stop'] += 1
+
+    def _avg(v):
+        return (sum(v) / len(v)) if v else 0.0
+
+    def _pct(v, den):
+        return (v / den * 100.0) if den else 0.0
+
+    rows = []
+    for k, a in sorted(agg.items(), key=lambda kv: -kv[1]['n'])[:6]:
+        _win = _pct(a['win'], a['done'])
+        _rs = _avg(a['rs'])
+        _r1 = _avg(a['r1'])
+        if a['done']:
+            _rs_txt = '均 %+.1f%%' % _rs
+            _col = RED if _rs >= 0 else GREEN
+        else:
+            _rs_txt = '均 —'
+            _col = '#5c6675'
+        _note = '' if a['n'] >= _SLG_PASS else '　样本少'
+        rows.append(
+            '<div style="display:flex;align-items:baseline;justify-content:space-between;'
+            'padding:5px 0;border-bottom:1px solid #1b222d;">'
+            '<span style="font-size:11.5px;color:#e6eaf0;font-weight:700;">%s</span>'
+            '<span style="font-size:10.5px;color:#8b96a8;">%d 笔 · 结算 %d · 胜 %d（%.0f%%）%s</span>'
+            '<span style="font-size:11.5px;color:%s;font-weight:700;">%s</span></div>'
+            % (a['cd'], a['n'], a['done'], a['win'], _win, _note, _col, _rs_txt))
+        if a['n'] >= _SLG_PASS:
+            rows.append('<div style="font-size:9.5px;color:#5c6675;padding:1px 0 4px;">'
+                        'T+1 均 %+.1f%%　窗口最差 %+.1f%%　止损触发 %d/%d</div>'
+                        % (_r1, a['worst'], a['stop'], max(a['stop_n'], 1)))
+
+    det = []
+    for it in sorted(items, key=lambda x: (str(x.get('d') or ''), str(x.get('ts') or '')), reverse=True)[:8]:
+        e = it.get('_e') or {}
+        _cost = e.get('cost')
+        _cur = e.get('cur')
+        _r = e.get('r%d' % _SLG_SETTLE)
+        if e.get('exit') == 'stop' and _cost:
+            _col = GREEN if (e.get('rs') or 0) <= 0 else RED
+            _tail = '止损出场 %+.1f%%（%.2f）' % (e.get('rs') or 0, float(e.get('exit_px') or 0))
+        elif _cost and _cur is not None:
+            _col = RED if _cur >= 0 else GREEN
+            _tail = ('现 %+.1f%%' % _cur) + ('　T+5 %+.1f%%' % _r if _r is not None else '')
+        else:
+            _col = '#8b96a8'
+            _tail = '等次日开盘价'
+        _st = ''
+        if e.get('stop_hit') and e.get('exit') != 'stop':
+            _st = '<span style="color:#ff9f43;">　曾破止损 D%s</span>' % e.get('stopped_at')
+        det.append('<div style="font-size:10.5px;color:#c9d1e0;line-height:1.6;padding:2px 0;">'
+                   '%s %s <span style="color:#6f7787;">%s</span>　'
+                   '<span style="color:%s;">%s</span>%s</div>'
+                   % (str(it.get('d') or '')[5:], it.get('name'), it.get('code'), _col, _tail, _st))
+
+    # 一句话：谁最靠谱 / 谁在反指
+    _good = None
+    _bad = None
+    for k, a in agg.items():
+        if a['n'] < _SLG_PASS or not a['rs']:
+            continue
+        if _good is None or _avg(a['rs']) > _avg(agg[_good]['rs']):
+            _good = k
+        if _bad is None or _avg(a['rs']) < _avg(agg[_bad]['rs']):
+            _bad = k
+    if _good is None:
+        _one = '样本都还没到 5 笔，先别下结论，攒够一周再看谁在赚钱。'
+        _one_col = '#8b96a8'
+    else:
+        _one = '%s 目前最能打，结算 %d 笔均 %+.1f%%' % (
+            agg[_good]['cd'], agg[_good]['done'], _avg(agg[_good]['rs']))
+        if _bad and _bad != _good and _avg(agg[_bad]['rs']) < -1.0:
+            _one += '；%s 在反指（均 %+.1f%%），再攒两周还这样就停掉。' % (
+                agg[_bad]['cd'], _avg(agg[_bad]['rs']))
+        else:
+            _one += '；其余先观察，别一天就下结论。'
+        _one_col = '#8ce99a'
+
+    inner = ('<div style="font-size:10.5px;color:#5c6675;margin-top:2px;">'
+             '成本＝信号次日开盘价　满 5 个交易日按收盘结算　共 %d 笔</div>'
+             % len(items))
+    inner += ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin:9px 0 3px;">'
+              '■ 各模块成色</div>' + ''.join(rows))
+    inner += ('<div style="font-size:13px;font-weight:800;color:#66d9e8;margin:9px 0 3px;">'
+              '■ 最近 8 笔</div>' + ''.join(det))
+    inner += ('<div style="font-size:11.5px;color:%s;line-height:1.65;margin-top:7px;">%s</div>'
+              % (_one_col, _one))
+    return _wrap(inner, '🔎', '信号账本')
+
+
+BUILDERS['sigbook'] = build_sigbook   # 17:20 信号账本·模块成色（2026-12-03 新增；定义在下方，注册紧随其后）
+# ============ 推送巡检（2026-12-03 新增）：今天的槽位齐不齐、有没有重推、有没有取数失败 ============
+_HS_DIR = os.path.dirname(os.path.abspath(__file__))
+_HS_LOG = os.path.join(_HS_DIR, 'data', 'sched_log.txt')
+_HS_DONE = os.path.join(_HS_DIR, 'data', 'slot_done.json')
+_HS_SCHED = os.path.join(_HS_DIR, 'cloud_slot_scheduler.py')
+# 核心卡（要出给人看的）与高频扫描（break/idx30/ext 只报次数）分开算，混在一起数字没法读
+_HS_CORE = {'warn', 'pre', 'auction', 'w2s', 'open', 'hourly', 'pulse', 'newsfire', 'risk',
+            'noon', 'news', 'pmopen', 'preclose', 'tail3', 'eod', 'pool', 'cycle', 'darkline',
+            'atrack', 'sigbook', 'health'}
+
+
+def _hs_schedule():
+    """读调度器的 FIXED_SLOTS（ast 解析源码，不 import，零副作用）。"""
+    try:
+        import ast as _ast
+        for _n in _ast.parse(open(_HS_SCHED, encoding='utf-8').read()).body:
+            if isinstance(_n, _ast.Assign) and getattr(_n.targets[0], 'id', '') == 'FIXED_SLOTS':
+                return _ast.literal_eval(_n.value) or []
+    except Exception as e:
+        print('[health] 时刻表读取失败:', e)
+    return []
+
+
+def build_health():
+    """收盘后一条短的：今天该跑的槽跑没跑、跑重没跑重、卡在哪取数失败。"""
+    bj = _bj_now()
+    d = bj.strftime('%Y-%m-%d')
+    md = bj.strftime('%m-%d')
+    nowm = bj.hour * 60 + bj.minute
+
+    if not is_trading_day(d):
+        inner = ('<div style="font-size:12px;color:#8b96a8;line-height:1.7;margin-top:4px;">'
+                 '今天休市，槽位本来就不跑，只看晚间新闻那一条。明早开盘前再核对。</div>')
+        return _wrap(inner, '🩺', '推送巡检')
+
+    exp = {}
+    for t in _hs_schedule():
+        try:
+            h, mi, slot = int(t[0]), int(t[1]), str(t[2])
+        except Exception:
+            continue
+        if 8 * 60 <= h * 60 + mi <= nowm:
+            exp[slot] = exp.get(slot, 0) + 1
+
+    lines, ran, last, total = [], {}, '', 0
+    try:
+        raw = open(_HS_LOG, encoding='utf-8', errors='ignore').read().splitlines()
+        total = len(raw)
+        lines = [x for x in raw if x.startswith(md)]
+    except Exception:
+        pass
+    for ln in lines:
+        m2 = re.search(r'执行槽位\s+(\w+)\s+@\s+(\d{2}:\d{2})', ln)
+        if m2:
+            ran[m2.group(1)] = ran.get(m2.group(1), 0) + 1
+            last = ln[:14]
+
+    fail = [x for x in lines if ('Traceback' in x or '[push] FAIL' in x or '取数失败' in x
+                                 or '超时' in x or 'timeout' in x.lower())]
+    miss = {k: exp[k] - ran.get(k, 0) for k in exp
+            if k in _HS_CORE and ran.get(k, 0) < exp[k]}
+    dup = {k: ran[k] for k in ran
+           if k in _HS_CORE and exp.get(k) and ran[k] > exp[k]}
+
+    today_keys = 0
+    try:
+        _dn = json.load(open(_HS_DONE, encoding='utf-8'))
+        today_keys = sum(1 for k in _dn if ('|%s' % d) in str(k) or str(k).endswith('|' + d))
+    except Exception:
+        pass
+
+    _n_exp = sum(exp.values())
+    _n_ran = sum(ran.values())
+    _core_exp = sum(v for k, v in exp.items() if k in _HS_CORE)
+    _core_ran = sum(v for k, v in ran.items() if k in _HS_CORE)
+    _hi = [k for k in exp if k not in _HS_CORE]
+    _acc = ('账上落 %d 条' % today_keys) if today_keys else '账上没读到今日记录'
+    inner = ('<div style="font-size:10.5px;color:#5c6675;margin-top:2px;">'
+             '截至 %s　要出的卡 %d 张，日志记到 %d 张，%s　高频扫描 %d 次</div>'
+             % (bj.strftime('%H:%M'), _core_exp, _core_ran, _acc, sum(ran.get(k, 0) for k in _hi)))
+
+    if total >= 400 and lines and not lines[0].startswith(md):
+        inner += ('<div style="font-size:10.5px;color:#ffa94d;margin-top:6px;">'
+                  '日志已写到 400 行上限，早盘那段被顶掉了，下面只认后半场。</div>')
+
+    if miss:
+        _m = '、'.join('%s %d 次' % (TITLES.get(k, k), v) for k, v in sorted(miss.items())[:5])
+        inner += ('<div style="font-size:11.5px;color:#ffa94d;line-height:1.6;margin-top:7px;">'
+                  '■ 没跑：%s</div>' % _m)
+    else:
+        inner += ('<div style="font-size:11.5px;color:#8ce99a;line-height:1.6;margin-top:7px;">'
+                  '■ 该跑的槽位一个没落。</div>')
+
+    if dup:
+        _d2 = '、'.join('%s 跑了 %d 次（该 %d 次）' % (TITLES.get(k, k), v, exp.get(k, 0))
+                       for k, v in sorted(dup.items())[:3])
+        inner += ('<div style="font-size:11.5px;color:#ffa94d;line-height:1.6;margin-top:4px;">'
+                  '■ 重跑：%s</div>' % _d2)
+
+    if fail:
+        _f = re.sub(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*', '', fail[0].strip())
+        if len(_f) > 68:
+            _f = _f[:68] + '…'
+        inner += ('<div style="font-size:11.5px;color:#ff8787;line-height:1.6;margin-top:4px;">'
+                  '■ 报错 %d 处，头一条：%s</div>' % (len(fail), _f))
+
+    inner += ('<div style="font-size:10.5px;color:#6f7787;margin-top:7px;">最后一条 %s</div>'
+              % (last or '暂无'))
+
+    if not miss and not dup and not fail:
+        _one, _col = '今天该出的都出了，没有漏也没有重，数据源也没闹脾气。', '#8ce99a'
+    elif miss:
+        _one, _col = ('缺口集中在这儿，明天开盘前先看一眼对应那段是不是又让位给别的槽了，'
+                      '连续两天缺同一个就得改窗口。'), '#ffa94d'
+    elif dup:
+        _one, _col = '有重跑，多推的那条明天核对下是不是补跑撞了正点，撞了就收窄宽容窗。', '#ffa94d'
+    else:
+        _one, _col = '槽位齐，报错是取数侧的，看看是不是同一路接口在闹，换源就行。', '#ffa94d'
+    inner += ('<div style="font-size:11.5px;color:%s;line-height:1.65;margin-top:7px;">%s</div>'
+              % (_col, _one))
+    return _wrap(inner, '🩺', '推送巡检')
+
+
+BUILDERS['health'] = build_health   # 15:36 推送巡检（2026-12-03 新增）
+# ============ 主线生命周期档位（2026-12-03 新增）：09:45 一句话定今天出不出手 ============
+_ST_MOOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'tail_mood.json')
+
+
+def _st_scale(nowm):
+    """早盘涨停数要放到全天口径看：9:45 只走完 1/3 的封板节奏。"""
+    for _t, _s in ((10 * 60, 3.2), (10 * 60 + 30, 2.6), (11 * 60, 2.0),
+                   (11 * 60 + 30, 1.6), (14 * 60, 1.15), (14 * 60 + 30, 1.0)):
+        if nowm < _t:
+            return _s
+    return 1.0
+
+
+def _st_yday_lu():
+    """昨天全市场涨停家数（尾盘情绪账，隔日被覆盖）。"""
+    try:
+        m = json.load(open(_ST_MOOD, encoding='utf-8'))
+        if str(m.get('d') or '') == _bj_now().strftime('%Y%m%d'):
+            return 0            # 今天自己的账，不能当昨日用
+        return int(m.get('lu') or 0)
+    except Exception:
+        return 0
+
+
+def build_stage():
+    """今天这条主线走到哪一步：启动（刚点火）/加速（主升）/分歧（见顶）/退潮（下杀）。"""
+    bj = _bj_now()
+    nowm = bj.hour * 60 + bj.minute
+    d = get_pools()
+    _ok = (d.get('pool_ok') or {}).get('zt')
+    lu, zb, dt, mx = int(d.get('lu') or 0), int(d.get('zb') or 0), int(d.get('dt') or 0), int(d.get('max_lbc') or 0)
+    if not _ok and not lu and not zb:
+        inner = ('<div style="font-size:12px;color:#8b96a8;line-height:1.7;">'
+                 '涨停池没取到，今天这档先按震荡走：只做手上有的，不新开。等数据接口恢复再看。</div>')
+        return _wrap(inner, '🧭', '主线档位')
+
+    q = {}
+    try:
+        q = _ix_quote() or {}
+    except Exception:
+        q = {}
+    _pcts = [float(x.get('pct') or 0) for x in q.values()] if q else []
+    avg = (sum(_pcts) / len(_pcts)) if _pcts else 0.0
+
+    sc = _st_scale(nowm) if nowm < 14 * 60 + 30 else 1.0
+    lu_est = int(round(lu * sc)) if sc > 1 else lu
+    zbr = (zb / (lu + zb) * 100.0) if (lu + zb) else 0.0
+    lux = _st_yday_lu()
+
+    tops = d.get('tops') or []
+    main_sec = (tops[0][0] if tops else '')
+    main_n = (len(tops[0][1]) if tops else 0)
+
+    # —— 判档 ——
+    # 指数不单独定生死：A 股题材行情常与指数脱节，微跌（>-0.8%）不算破位。
+    if zbr >= 45 or dt >= 15 or lu_est <= 30:
+        st = '退潮'
+    elif mx >= 4 and lu_est >= 55 and zbr <= 28 and avg >= -0.8:
+        st = '加速'
+    elif ((lux and lu_est >= lux * 1.25 and mx >= 2 and zbr <= 30 and lu_est >= 35)
+          or (mx <= 3 and lu_est >= 35 and zbr <= 28)):
+        st = '启动'
+    else:
+        st = '分歧'
+
+    _col = {'启动': '#69db7c', '加速': '#ff922b', '分歧': '#ffd43b', '退潮': '#ff6b6b'}[st]
+    _one = {
+        '启动': ('今天这档刚点火，可以出手，但只打第一笔——仓不超过两成，挑最先封板、量能跟得上的那只，'
+                 '跌破买点当天就走，别把试仓当重仓。'),
+        '加速': ('主升还在，敢做但要挑：只做龙头和 2 板以内的接力，第 4 板往上的跟风一律不接，'
+                 '手上的回调不破 5 日线就加回，破了一天不收回就减。'),
+        '分歧': ('分歧已经冒头，今天不加仓：手上的逢冲高先走一半，新开要等回踩站稳再说，'
+                 '别在冲高那一下追进去，追进去大概率当天就被埋。'),
+        '退潮': ('今天不新开，先保命：持仓逢反弹分批走，高位票优先出，破位的直接砍，'
+                 '别等反包——退潮期反包十次有八次是给你出货用的。'),
+    }[st]
+    _act = {
+        '启动': '试仓 2 成，止损当天有效',
+        '加速': '持仓可拿，新开只接低位',
+        '分歧': '只减不加，逢高走一半',
+        '退潮': '空仓或轻仓，反弹出',
+    }[st]
+
+    _lux_txt = ''
+    if lux:
+        _chg = (lu_est - lux) / lux * 100.0 if lux else 0
+        _lux_txt = ('　昨日 %d 家 → 今天预估 %d 家（%+.0f%%）' % (lux, lu_est, _chg)) if _chg else ''
+        if st == '启动' and _chg >= 30:
+            _lux_txt += '，这就是点火的样子'
+
+    inner = ('<div style="background:#161c26;border-left:3px solid %s;border-radius:8px;'
+             'padding:8px 10px;margin-top:2px;">'
+             '<div style="font-size:19px;font-weight:800;color:%s;line-height:1.3;">%s</div>'
+             '<div style="font-size:11px;color:#8b96a8;margin-top:2px;">%s</div></div>'
+             % (_col, _col, st, _act))
+    inner += ('<div style="font-size:12px;color:#e6eaf0;line-height:1.75;margin-top:8px;">%s</div>' % _one)
+    if st in ('启动', '加速') and avg < -0.3:
+        inner += ('<div style="font-size:11.5px;color:#ffa94d;line-height:1.7;margin-top:4px;">'
+                  '指数在拖后腿（均 %+.2f%%），这种天只认题材里最强那条线，'
+                  '别去弱板块捡补涨，捡了大概率当天就被闷。</div>' % avg)
+    inner += ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin:10px 0 3px;">■ 四个数</div>'
+              '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.85;">'
+              '涨停 %d 家（全天估 %d）　炸板 %d 家（%.0f%%）<br>'
+              '跌停 %d 家　最高 %d 板%s</div>'
+              % (lu, lu_est, zb, zbr, dt, mx, _lux_txt))
+    if q:
+        _ix = []
+        for c, nm in _IX_DEF:
+            x = q.get(c)
+            if not x:
+                continue
+            _ix.append('<span style="color:%s;">%s %+.2f%%</span>'
+                       % (RED if float(x.get('pct') or 0) >= 0 else GREEN, nm, float(x.get('pct') or 0)))
+        inner += ('<div style="font-size:11px;color:#9aa4b2;line-height:1.8;margin-top:4px;">'
+                  + '　'.join(_ix) + '</div>')
+    if main_sec:
+        _lad = d.get('ladder') or []
+        _hi = ('，最高 %d 板是 %s' % (_lad[0][0], ('、'.join(_lad[0][1][:2]) or ''))) if _lad else ''
+        inner += ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.7;margin-top:7px;">'
+                  '钱最集中的是 %s（%d 家涨停）%s</div>' % (main_sec, main_n, _hi))
+
+    _note = ''
+    if sc > 1:
+        _note = '（%s 实时，涨停数按早盘节奏折到全天口径）' % bj.strftime('%H:%M')
+    inner += ('<div style="font-size:10px;color:#5c6675;margin-top:6px;">%s</div>' % _note)
+    return _wrap(inner, '🧭', '主线档位')
+
+
+BUILDERS['stage'] = build_stage   # 09:45 主线档位（2026-12-03 新增）
+
+
 
 
 # ============ 休市日新闻汇总：去重 + 组装（2026-10-19 新增） ============
@@ -35088,7 +35626,7 @@ if __name__ == '__main__':
         print('SLOT radar PUSH', ok, msg)
         sys.exit(0)
     # —— 多点cron 当日去重（仅定时自动run；手动 --force 不受限，用于演示/验证）——
-    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30'):
+    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook'):
         _k = _slot_key(slot)
         if _slot_done(_k):
             print('SLOT %s 今日已推（slot_done.json 去重），跳过' % slot)
@@ -35103,7 +35641,7 @@ if __name__ == '__main__':
         print('SLOT', slot, '构建返回 None，不推送')
         sys.exit(0)
     ok, msg = push(html, f'{TITLES[slot]} {_bj_now().strftime("%m/%d %H:%M")}')
-    if ok and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30'):
+    if ok and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook'):
         # force 也标记（手动演示后同日定时不再重推——双推修复①）
         _mark_slot_done(_slot_key(slot))
     print('SLOT', slot, 'PUSH', ok, msg)
