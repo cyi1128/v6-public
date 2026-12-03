@@ -844,6 +844,29 @@ def _qt_batch(codes):
     return out
 
 
+def _qt_full_batch(codes):
+    """批量实时行情明细 {纯code: {price,pct,turn,lb,flowcap,cap}}（腾讯字段：3现价 32涨跌幅 38换手 44流通市值 45总市值 49量比，单位亿）"""
+    out = {}
+    cs = [c if c.startswith(('sh', 'sz')) else ('sh' if c.startswith('6') else 'sz') + c
+          for c in codes if c]
+    for i in range(0, len(cs), 60):
+        txt, ok = _getm('http://qt.gtimg.cn/q=' + ','.join(cs[i:i + 60]),
+                        'qt_full_' + datetime.now().strftime('%Y%m%d%H%M'), encoding='gbk')
+        if not ok:
+            continue
+        for line in txt.strip().split(';'):
+            f = line.split('~')
+            if len(f) < 50:
+                continue
+            try:
+                out[f[2][-6:]] = {'price': float(f[3]), 'pct': float(f[32] or 0),
+                                 'turn': float(f[38] or 0), 'lb': float(f[49] or 0),
+                                 'flowcap': float(f[44] or 0), 'cap': float(f[45] or 0)}
+            except Exception:
+                continue
+    return out
+
+
 def yesterday_premium():
     """昨日涨停股今日溢价。名单=最近有数据交易日ZTPool。"""
     from datetime import timedelta
@@ -12828,9 +12851,32 @@ def build_eod():
     if not _dset:   # ④ 每票已自带深挖，⑤ 只在龙头/持仓都没有时才兜底复用入榜票
         for _cc, _nn, _pp in (_EOD_PICK_LAST or []):
             _add_d(_cc, _nn)
-    _b_dark = ''.join(
-        '<div style="font-size:11px;color:#e5d4ff;line-height:1.7;margin-top:3px;">'
-        '<b>%s</b> %s</div>' % (n1, lk1) for n1, c1, lk1 in _dset)
+    _dq = {}
+    try:
+        _dq = _qt_full_batch([c1 for _n1, c1, _l1 in _dset])
+    except Exception:
+        _dq = {}
+
+    def _dk_row(n1, c1, lk1):
+        q = _dq.get(c1) or {}
+        _qt = ''
+        if q.get('price'):
+            _qt = ('现价 %.2f <span style="color:%s;">%+.1f%%</span>　量比 %.1f　换手 %.1f%%　总市值 %s'
+                   % (q['price'], RED if float(q.get('pct') or 0) >= 0 else GREEN,
+                      float(q.get('pct') or 0), float(q.get('lb') or 0), float(q.get('turn') or 0),
+                      ('%.0f亿' % float(q['cap'])) if q.get('cap') else '—'))
+        # 只留「主营 → 暗线方向」，砍掉竖线后的泛行业解释（与这只票本身无关）
+        _lk = re.split(r'[｜|]', str(lk1))[0].strip()
+        return ('<div style="background:#1f2635;border-left:3px solid %s;border-radius:8px;padding:5px 9px;margin:4px 0;">'
+                '<div style="font-size:11px;font-weight:700;color:#fff;">%s '
+                '<span style="color:#8d9bab;font-size:10px;font-weight:400;">%s</span></div>'
+                '%s'
+                '<div style="font-size:10.8px;color:#e5d4ff;margin-top:1px;">%s</div></div>'
+                % (_EOD_COL['dark'], n1, c1,
+                   ('<div style="font-size:10px;color:#9aa4b8;margin-top:1px;">%s</div>' % _qt) if _qt else '',
+                   _lk))
+
+    _b_dark = ''.join(_dk_row(n1, c1, lk1) for n1, c1, lk1 in _dset)
     if not _b_dark:
         _b_dark = '<div style="font-size:12px;color:#8d9bab;">今天这几只没有产品级对得上的非主营方向，不硬写</div>'
 
