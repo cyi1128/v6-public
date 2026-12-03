@@ -5088,3 +5088,6 @@
 06:09:41 [llm] OK purpose=break len=2
 06:10:17 [llm] OK purpose=break len=2
 06:17:47 [llm] OK purpose=link_confirm len=99
+06:22:55 [llm] OK purpose=break len=2
+06:22:57 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_429
+06:23:58 [llm] OK purpose=break len=425
