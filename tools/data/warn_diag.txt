@@ -5018,3 +5018,14 @@
 01:27:57 [llm] 全局预算用尽 used=169s purpose=board
 01:28:05 [llm] 全局预算用尽 used=177s purpose=board
 01:28:06 [llm] 全局预算用尽 used=178s purpose=board
+01:37:57 [llm] OK purpose=break len=316
+01:39:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:39:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+01:39:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:39:59 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:40:26 [llm] OK purpose=break len=446
+01:42:57 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:42:57 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:42:57 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+01:42:58 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:43:34 [llm] OK purpose=break len=2
