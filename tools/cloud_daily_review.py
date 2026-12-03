@@ -17043,62 +17043,63 @@ def _dl_watch(t):
 
 
 def _dl_card_html(r):
-    """单只暗线卡片 v3：产品→非主营方向放主位，进展做色块，依据直接摘原文，破位按盘面警示。"""
+    """单只暗线卡片 v4：只留这只票自己的东西——行情、主营→暗线、依据原文、证伪点、观察位。
+    淘汰规则、今日主线归属、通用行业解释一律不进卡。"""
     it = r.get('it') or {}
     t = r.get('tape') or {}
+    q = r.get('q') or {}
     dp = r.get('dp') or ('', '', '')
     pg = str(r.get('pg') or '')
-    chg = t.get('chg')
+    _p = q.get('price') if q.get('price') else t.get('cur')
+    chg = q.get('pct') if q.get('pct') is not None else t.get('chg')
     pc = '#ff6b6b' if (chg is not None and chg >= 0) else '#51cf66'
-    grade = str(it.get('grade') or '')
-    gc = _DL_GRADE_COL.get(grade, '#8b95a7')
-    hit = r.get('mh')
-    _pos = ('%s 第%d（%.0f分）' % (hit[0], hit[1], hit[2])) if hit else '不在今日主线榜'
-    _cap = ('%.0f亿' % t['cap']) if t.get('cap') else '市值待补'
-    _price = ('%.2f' % t['cur']) if t.get('cur') else '—'
+    _price = ('%.2f' % _p) if _p else '—'
     _chg = ('%+.2f%%' % chg) if chg is not None else '待补'
-    _g = ('<span style="display:inline-block;padding:0 5px;border-radius:7px;border:1px solid %s;'
-          'color:%s;font-size:10px;font-weight:800;line-height:1.5;margin-left:4px;">%s</span>'
-          % (gc, gc, grade)) if grade else ''
+    _lb_t = ('量比 %.1f' % float(q['lb'])) if q.get('lb') else '量比 —'
+    _turn_t = ('换手 %.1f%%' % float(q['turn'])) if q.get('turn') else '换手 —'
+    _tcap_t = ('总市值 %.0f亿' % float(q['cap'])) if q.get('cap') else '总市值 —'
+    _flow_t = ('流通 %.0f亿' % float(q['flowcap'])) if q.get('flowcap') else (
+        ('流通 %.0f亿' % t['cap']) if t.get('cap') else '流通 —')
     _pill = ('<span style="display:inline-block;padding:0 6px;border-radius:6px;background:#22303f;'
              'color:#8ce99a;font-size:10.5px;font-weight:700;">%s</span>' % _dl_esc(pg)) if pg else ''
     _watch_html = ''
     _wt = _dl_watch(t) if int(r.get('prk') or 0) < 2 else ''
     if _wt:
-        _watch_html = ('<div style="font-size:11.5px;color:#66d9e8;line-height:1.6;margin-top:3px;">%s</div>'
+        # 观察位只要数字和位置描述，括号里的通用启动条件不进卡
+        _wt = re.sub(r'，[^）]*）', '）', str(_wt)).strip()
+        _watch_html = ('<div style="font-size:11px;color:#66d9e8;line-height:1.55;margin-top:2px;">%s</div>'
                        % _dl_esc(_wt))
-    _extra = ''
+    _ma_html = ''
     if r.get('warn'):
-        _extra += ('<div style="font-size:11px;color:#ffa94d;line-height:1.6;margin-top:3px;">%s</div>'
-                   % _dl_esc(_dl_warn_text(t.get('desc'))))
-    if int(r.get('prk') or 0) < 2:
-        _wk = _dl_weak_text(str(r.get('src') or ''), str(t.get('desc') or ''), t.get('chg'))
-        _extra += ('<div style="font-size:11px;color:#ffa94d;line-height:1.6;margin-top:3px;">%s</div>'
-                   % _dl_esc(_wk))
-    _note = _dl_esc(str(dp[2] or ''))
-    _note_html = ('<div style="font-size:11px;color:#9aa5b8;line-height:1.6;margin-top:2px;">%s</div>'
-                  % _note) if _note else ''
-    return ('<div style="background:#1b2130;border-left:4px solid %s;border-radius:10px;padding:8px 10px;margin:7px 0;">'
+        _ma_html = ('<div style="font-size:11px;color:#ffa94d;line-height:1.55;margin-top:2px;">%s</div>'
+                    % _dl_esc(_dl_warn_text(t.get('desc'))))
+    # 依据原文：若原文是行情综述（带别的票名/板块涨跌）且没有自家标题，这条依据不成立，整行不出
+    _ev = str(r.get('ev') or '')
+    if re.search(r'震荡回落|双双跌停|均跌超|涨超|概念股|板块异动|集体走强', _ev):
+        _ev = str(r.get('title') or '').strip()
+    if re.search(r'震荡回落|双双跌停|均跌超|涨超|概念股|板块异动|集体走强', _ev):
+        _ev = ''
+    _ev_lab = '依据' if _ev.startswith('当日只有盘面') else '依据原文'
+    _src = _dl_esc(str(r.get('src') or ''))
+    _ev_html = ('<div style="font-size:10.5px;color:#8b95a7;line-height:1.55;margin-top:3px;">'
+                + ('%s「%s」　·　源头 %s' % (_ev_lab, _dl_esc(_ev), _src) if _ev
+                   else ('源头 %s' % _src))
+                + '</div>')
+    return ('<div style="background:#1b2130;border-left:4px solid %s;border-radius:10px;padding:7px 10px;margin:6px 0;">'
             '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;">'
-            '<span style="font-size:14.5px;font-weight:900;color:#fff;">%s%s</span>'
-            '<span style="font-size:14px;font-weight:800;color:%s;">%s '
-            '<span style="font-size:11.5px;font-weight:700;">%s</span></span></div>'
-            '<div style="font-size:11px;color:#8b95a7;margin-top:2px;">%s · 流通%s</div>'
-            '<div style="font-size:13px;color:#ffd43b;line-height:1.7;margin-top:6px;">'
+            '<span style="font-size:14px;font-weight:900;color:#fff;">%s</span>'
+            '<span style="font-size:13px;font-weight:800;color:%s;">%s '
+            '<span style="font-size:11px;font-weight:700;">%s</span></span></div>'
+            '<div style="font-size:10.5px;color:#8b95a7;margin-top:2px;">%s · %s　%s　%s　%s</div>'
+            '<div style="font-size:12.5px;color:#ffd43b;line-height:1.6;margin-top:5px;">'
             '%s <span style="color:#8ce99a;">→</span> %s　%s</div>'
-            '%s'
-            '<div style="font-size:11px;color:#8b95a7;line-height:1.6;margin-top:4px;">%s「%s」　·　源头 %s</div>'
-            '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.6;margin-top:3px;">%s ｜ %s</div>'
-            '<div style="font-size:11.5px;color:#8ce99a;line-height:1.6;margin-top:3px;">证伪点 %s</div>'
+            '<div style="font-size:10.5px;color:#8b95a7;line-height:1.55;margin-top:3px;">%s</div>'
             '%s'
             '%s</div>'
-            % (gc, _dl_esc(r.get('name') or ''), _g, pc, _price, _chg,
-               _dl_esc(r.get('code') or ''), _cap,
-               _dl_esc(dp[0]), _dl_esc(dp[1]), _pill, _note_html,
-               ('依据' if str(r.get('ev') or '').startswith('当日只有盘面') else '依据原文'),
-               _dl_esc(str(r.get('ev') or '')), _dl_esc(str(r.get('src') or '')),
-               _pos, _dl_esc(str(t.get('desc') or '') + '｜' + str(r.get('blast') or '')),
-               _dl_esc(str(r.get('why') or '')), _extra, _watch_html))
+            % (_EOD_COL['dark'], _dl_esc(r.get('name') or ''), pc, _price, _chg,
+               _dl_esc(r.get('code') or ''), _lb_t, _turn_t, _tcap_t, _flow_t,
+               _dl_esc(dp[0]), _dl_esc(dp[1]), _pill,
+               _ev_html, _ma_html, _watch_html))
 
 
 def _dl_html_text(rows, mains_line):
@@ -17177,6 +17178,7 @@ def build_darkline():
             print('[dl] 剔除流通市值<30亿 %s %.1f亿' % (c['name'], cap))
             continue
         rows.append({'code': code, 'name': c['name'], 'src': '%s·%s' % (c['date'], c['src_tag']),
+                     'title': str(c.get('title') or ''),
                      'it': it, 'tape': tape,                      'dp': _dp, 'pg': (_pg[0] or '只有说法，没写进展'), 'prk': _pg[1],
                      'ev': _dl_ev(c.get('text'), c.get('title')),
                      'why': _dl_why(_pg[1], _dp[2], _dp[1]),
@@ -17191,6 +17193,14 @@ def build_darkline():
         th = str(r['it'].get('theme') or '')
         r['mh'] = _dl_main_hit(th, mains)
         r['blast'] = _dl_blast_desc(r['tape'], th, r['mh'])
+    # 每股补全实时行情（现价/涨跌/量比/换手/总市值/流通），腾讯一次批量取
+    _qmap = {}
+    try:
+        _qmap = _qt_full_batch([r['code'] for r in rows])
+    except Exception:
+        _qmap = {}
+    for r in rows:
+        r['q'] = _qmap.get(r['code']) or {}
     print('[dl] 最终暗线 %d 只（候选 %d → 过质量门槛 %d）'
           % (len(rows), len(cands), len(rows)))
     print('[dl] 保留明细: ' + '｜'.join(
@@ -17198,27 +17208,13 @@ def build_darkline():
                               '%.1f' % (r['tape'].get('cap') or 0),
                               ('主线第%d' % r['mh'][1]) if r.get('mh') else '非主线') for r in rows))
     mains_line = '；'.join('%s(%.0f分)' % (m[0], m[1] or 0) for m in mains[:5]) or '主线未取得'
-    inner = ('<div style="font-size:12px;color:%s;margin-top:2px;">今日新增 %d 条（%s 发布）　留下 %d 只｜'
-             '已剔流通市值&lt;30亿、涨幅超8.5%%或已涨停、只有展品或研报预期、暗线对不上主营延伸、'
-             '公司自证否认</div>'
-             % (GREY, len(cands), today, len(rows)))
-    inner += ('<div style="color:#8b95a7;font-size:11.5px;margin-top:5px;">今日主线：%s</div>' % mains_line)
-    _live = [r for r in rows if r.get('mh') and (r['tape'].get('chg') or 0) >= 3]
-    _lat = [r for r in rows if not (r.get('mh') and (r['tape'].get('chg') or 0) >= 3)]
-    if _live:
-        inner += ('<div style="margin-top:8px;font-size:12.5px;font-weight:800;color:#ff922b;'
-                  'line-height:1.6;">已经在主线里动了 · 这批只看回踩，不追高</div>')
-        for r in _live:
-            inner += _dl_card_html(r)
-    if _lat:
-        inner += ('<div style="margin-top:8px;font-size:12.5px;font-weight:800;color:#b197fc;'
-                  'line-height:1.6;">潜伏 · 还没动 · 等信号</div>')
-        for r in _lat:
-            inner += _dl_card_html(r)
+    inner = ('<div style="font-size:11.5px;color:%s;margin-top:2px;">今日新增 %d 条　留下 %d 只</div>'
+             % (GREY, len(cands), len(rows)))
+    for r in rows:
+        inner += _dl_card_html(r)
     if not rows:
         inner += ('<div style="font-size:13px;line-height:1.8;color:#e2e8f0;margin-top:6px;">'
                   '今天没有能对上产品暗线的票，宁可不报也不硬凑。</div>')
-    inner += '<div style="margin-top:8px;color:%s;font-size:11px;">以上只做情报与变量提示，不构成投资建议</div>' % GREY
     return _wrap(inner, '🔍', '暗线情报')
 # ============ 跟涨三步走·埋伏补涨（follow） ============
 _FOLLOW_MIN_FUND = 5e7          # 龙头封单资金下限（元，约5000万）
