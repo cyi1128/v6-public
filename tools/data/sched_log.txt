@@ -1057,3 +1057,8 @@
 12-03 09:28:08     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
 12-03 09:28:08     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
 12-03 09:28:08     auction| SLOT auction PUSH True 执行成功
+12-03 09:28:10 持久化(auction)：已推送
+12-03 09:28:10 <<< 完成槽位 auction，用时 182.6s
+12-03 09:30:10 滚动段调度结束（09:30），退出
+12-03 09:30:10 退出原因：roll-end
+12-03 09:30:10 已过窗槽位全部已落地（无漏推）；还没到点的 44 个：09:32w2s、09:35open、10:00hourly、10:20pulse、10:30newsfire、10:35risk、11:00hourly、11:30noon
