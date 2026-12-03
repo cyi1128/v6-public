@@ -32623,103 +32623,107 @@ def _style_upgrade(html, theme=None):
     return html
 
 
-def _hard_split_div(s, budget):
-    """把超长段按 <div>/</div> 边界切开：段尾补齐已开容器，段首按原属性重开，保证每段标签自洽。"""
-    out, cur, stack, pos = [], '', [], 0
-    for m in re.finditer(r'<div[^>]*>|</div>', s):
-        piece = s[pos:m.start()]
-        tag = m.group(0)
-        # 纯文本段无标签：优先切在 <br> 之后（保证一条票不被腰斩），实在没有才按字符切
-        while piece:
-            _room = budget - len(cur)
-            if _room <= 0:
-                out.append(cur + '</div>' * len(stack))
-                cur = ''.join(stack)
-                _room = budget - len(cur)
-            if len(piece) <= _room:
-                cur += piece
-                break
-            # 优先切在「下一条票的名头行」之前，别把同一条的产品行和暗线行分进两条消息
-            _cut = 0
-            for _m in re.finditer(r'<br><b>\d+\.', piece[:_room + 12]):
-                _cut = _m.start() + 4
-            if _cut <= 0 or _cut < _room // 2:
-                _c1 = piece.rfind('<br>', 0, _room)
-                _cut = (_c1 + 4) if _c1 > 0 else 0
-            if _cut <= 0 or _cut < _room // 2:
-                _c2 = piece.rfind('<br/>', 0, _room)
-                _cut = (_c2 + 5) if _c2 > 0 else 0
-            if _cut <= 0:
-                _cut = _room
-            cur += piece[:_cut]
-            piece = piece[_cut:]
-            if piece:
-                out.append(cur + '</div>' * len(stack))
-                cur = ''.join(stack)
-        cur += tag
-        if tag == '</div>':
-            if stack:
-                stack.pop()
+def _div_blocks(inner):
+    """按 <div> 深度把 inner 切成「完整块」：depth 回到 0 的那个 </div> 结束一块。
+    只在标签外切，span/b 等随块整体走，绝不腰斩。纯文本尾巴单独成块。"""
+    out, depth, s0 = [], 0, 0
+    for m in re.finditer(r'<div[^>]*>|</div>', inner):
+        if m.group(0).startswith('</'):
+            if depth > 0:
+                depth -= 1
+            if depth == 0:
+                out.append(inner[s0:m.end()])
+                s0 = m.end()
         else:
-            stack.append(tag)
-        pos = m.end()
-    cur += s[pos:]
-    if cur:
-        out.append(cur)
+            depth += 1
+    tail = inner[s0:]
+    if tail.strip():
+        out.append(tail)
     return out
 
 
+def _pack_blocks(blocks, budget, root, open_extra='', depth=0, carry=None):
+    """把块贪心打包成自洽片段。两处细节：单块超预算时带父容器开标签下钻再拆；
+    页尾只剩一个孤立小标题（无子块）时把它挪到下一页，标题不跟内容分家。"""
+    segs, carry = [], list(carry or [])
+    cur = list(carry)
+    ov = len(root) + len(open_extra) + 24
+
+    def _flush():
+        nonlocal cur
+        if not cur:
+            return
+        if (len(cur) > 1 and len(cur[-1]) < 800
+                and cur[-1].lstrip().startswith('<div')
+                and cur[-1].count('<div') == 1
+                and 'font-weight:800' in cur[-1]
+                and not re.search(r'累计\s?[+\-−]\d', cur[-1])):
+            _c = [cur.pop()]
+            if cur:
+                segs.append(open_extra + ''.join(cur) + ('</div>' if open_extra else ''))
+            cur = _c
+            return
+        segs.append(open_extra + ''.join(cur) + ('</div>' if open_extra else ''))
+        cur = []
+
+    for b in blocks:
+        if cur and sum(len(x) for x in cur) + len(b) + ov > budget:
+            _flush()
+        if len(b) + ov > budget and depth < 4:
+            _flush()
+            m2 = re.match(r'\s*(<div[^>]*>)', b)
+            if m2:
+                inner_b = b[m2.end():]
+                if inner_b.rstrip().endswith('</div>'):
+                    inner_b = inner_b.rstrip()[:-6]
+                kids = _div_blocks(inner_b)
+                if len(kids) > 1:
+                    segs.extend(_pack_blocks(kids, budget, root,
+                                             open_extra + m2.group(1), depth + 1, carry=cur))
+                    cur = []
+                    continue
+            segs.append(open_extra + b + ('</div>' if open_extra else ''))
+            continue
+        cur.append(b)
+    if cur:
+        segs.append(open_extra + ''.join(cur) + ('</div>' if open_extra else ''))
+    return segs
+
+
 def _split_html(html, limit):
-    """把超长卡片按模块边界（</div>）切成若干段，每段自带根容器外壳。
-    返回 [(段i, i, n)]；html 未超限时原样返回单段。绝不切在标签中间。"""
+    """超长卡按块边界分页：每页都是完整独立卡片（根容器带底色 + 自身闭合），
+    不依赖上一页的标签状态。微信里第二页起不会再掉成白底。
+    返回 [(页i, i, n)]；未超限原样返回单页。"""
     if len(html) <= limit:
         return [(html, 1, 1)]
-    _gt = html.find('>')
-    if _gt < 0 or not html.lstrip().lower().startswith('<div'):
-        # 找不到根容器就退化为按 </div> 硬切
-        prefix, body = '', html
-    else:
-        prefix, body = html[:_gt + 1], html[_gt + 1:]
-    if body.endswith('</div>'):
-        body = body[:-len('</div>')]
-    budget = max(2000, limit - len(prefix) - 120)
-    segs, cur, pos = [], '', 0
-    while pos < len(body):
-        nxt = body.find('</div>', pos)
-        if nxt < 0:
-            cur += body[pos:]
-            break
-        piece = body[pos:nxt + len('</div>')]
-        if len(cur) + len(piece) > budget and cur:
-            segs.append(cur)
-            cur = piece
-        else:
-            cur += piece
-        pos = nxt + len('</div>')
-    if cur:
-        segs.append(cur)
-    # 单模块本身超预算（例如一次 LLM 长段）→ 再按标签起始 '<' 边界硬切，避免整段超限发不出去
-    _fixed = []
-    for s in segs:
-        if len(s) > budget:
-            _fixed.extend(_hard_split_div(s, budget))
-        else:
-            _fixed.append(s)
-    segs = _fixed
-    # 首段太短（例如只有一个卡头）就别单独发一条，并进后面的正文
-    if len(segs) > 1 and len(segs[0]) < 3000:
-        _a = segs.pop(0)
-        _b = segs[0]
-        if len(_a) + len(_b) > budget:
-            segs[0:1] = _hard_split_div(_a + _b, budget)
-        else:
-            segs[0] = _a + _b
+    m0 = re.match(r'\s*(<div[^>]*>)', html)
+    if not m0:
+        return [(html, 1, 1)]
+    root = m0.group(1)
+    bg = '#141210'
+    bm = re.search(r'background(?:-color)?:\s*([^;"\']+)', root)
+    if bm:
+        bg = bm.group(1).strip()
+    body = html[m0.end():]
+    if body.rstrip().endswith('</div>'):
+        body = body.rstrip()[:-6]
+    budget = max(1500, limit - len(root) - 260)
+    segs = _pack_blocks(_div_blocks(body), budget, root)
     n = len(segs)
     out = []
     for i, s in enumerate(segs, 1):
-        head = '' if i == 1 else ('<div style="color:#8b96a8;font-size:12px;'
+        head = '' if i == 1 else ('<div style="color:#8b96a8;font-size:12.5px;'
                                   'margin-bottom:8px;">（续 %d/%d）</div>' % (i, n))
-        out.append((prefix + head + s + '</div>', i, n))
+        page = ('<table width="100%%" cellpadding="0" cellspacing="0" border="0" '
+                'bgcolor="%s" style="background:%s;border-radius:12px;border-collapse:separate;">'
+                '<tr><td bgcolor="%s" style="background:%s;padding:0;">'
+                % (bg, bg, bg, bg))
+        # 页内标签自洽：只补齐缺口的 </div>，多出来的不硬删（避免吃掉正文块）
+        _inner = root + head + s
+        _o = len(re.findall(r'<div[ >]', _inner))
+        _c = len(re.findall(r'</div>', _inner))
+        _tail = '</div>' * max(0, _o - _c)
+        out.append((page + _inner + _tail + '</td></tr></table>', i, n))
     return out
 
 
@@ -32776,7 +32780,7 @@ def push(html, title):
         except Exception as e:
             print(f'[push] 备份通道 {ch} 失败（不阻断主通道） err={e}')
     # PushPlus 单条上限 20000 字（实测超限返回 999）。v7.7a 起：超限拆多条，不再裁内容。
-    MAX_PUSH_LEN = 19000
+    MAX_PUSH_LEN = 12000
     html = _style_upgrade(html)
     parts = _split_html(html, MAX_PUSH_LEN)
     if len(parts) > 1:
@@ -32789,6 +32793,8 @@ def push(html, title):
         msgs.append(str(_m))
         if not _ok:
             print('[push] 第 %d/%d 条失败，继续发后续段（不中断）' % (_i, _n))
+        if _i < _n:
+            time.sleep(1.2)   # 分页连发留间隔，避免微信端并发把后一页吞成纯文本
     return ok_all, (msgs[0] if len(msgs) == 1 else '; '.join(msgs))
 
 
