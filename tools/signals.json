@@ -1174,5 +1174,53 @@
   "close": 11.76,
   "pct": 13.84,
   "next_open_pct": -3.316326530612246
+ },
+ {
+  "date": "2026-12-03",
+  "code": "300579",
+  "name": "数字认证",
+  "close": 30.2,
+  "pct": 16.02,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-03",
+  "code": "300572",
+  "name": "安车检测",
+  "close": 24.75,
+  "pct": 13.43,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-03",
+  "code": "300343",
+  "name": "联创股份",
+  "close": 5.11,
+  "pct": 19.11,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-03",
+  "code": "300546",
+  "name": "雄帝科技",
+  "close": 16.6,
+  "pct": 11.56,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-03",
+  "code": "300261",
+  "name": "雅本化学",
+  "close": 4.44,
+  "pct": 11.28,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-03",
+  "code": "300768",
+  "name": "迪普科技",
+  "close": 15.56,
+  "pct": 10.2,
+  "next_open_pct": null
  }
 ]
