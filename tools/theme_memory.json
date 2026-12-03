@@ -1,4 +1,102 @@
 {
+ "2026-12-03": {
+  "化学制品": {
+   "leaders": [
+    "保利联合",
+    "江南化工",
+    "北化股份"
+   ],
+   "reason": "22只涨停·龙头保利联合",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "格尔软件",
+    "直真科技",
+    "山石网科"
+   ],
+   "reason": "8只涨停·龙头格尔软件",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93050,
+   "divergence": false
+  },
+  "化学原料": {
+   "leaders": [
+    "迪尔化工",
+    "中盐化工",
+    "金牛化工"
+   ],
+   "reason": "8只涨停·龙头迪尔化工",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 94556,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "常山北明",
+    "东华软件",
+    "荣联科技"
+   ],
+   "reason": "6只涨停·龙头常山北明",
+   "strength": 10,
+   "max_lbc": 6,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "大唐电信",
+    "恒宝股份",
+    "楚天龙"
+   ],
+   "reason": "5只涨停·龙头大唐电信",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 141940,
+   "divergence": false
+  },
+  "专用设备": {
+   "leaders": [
+    "中化装备",
+    "兰石重装",
+    "金自天正"
+   ],
+   "reason": "4只涨停·龙头中化装备",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 93037,
+   "divergence": false
+  },
+  "通用设备": {
+   "leaders": [
+    "先锋电子",
+    "利欧股份",
+    "国机精工"
+   ],
+   "reason": "4只涨停·龙头先锋电子",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93151,
+   "divergence": false
+  },
+  "农化制品": {
+   "leaders": [
+    "红太阳",
+    "六国化工",
+    "中农联合"
+   ],
+   "reason": "3只涨停·龙头红太阳",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 95721,
+   "divergence": false
+  }
+ },
  "2026-12-02": {
   "IT服务Ⅱ": {
    "leaders": [
@@ -827,53 +925,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 104412,
-   "divergence": false
-  }
- },
- "2026-11-19": {
-  "半导体": {
-   "leaders": [
-    "大港股份",
-    "三佳科技",
-    "蓝箭电子"
-   ],
-   "reason": "3只涨停·龙头大港股份",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 94015,
-   "divergence": false
-  },
-  "电子化学": {
-   "leaders": [
-    "格林达",
-    "江化微"
-   ],
-   "reason": "2只涨停·龙头格林达",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93117,
-   "divergence": false
-  },
-  "化学制品": {
-   "leaders": [
-    "红 宝 丽",
-    "兴欣新材"
-   ],
-   "reason": "2只涨停·龙头红 宝 丽",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93215,
-   "divergence": false
-  },
-  "家电零部": {
-   "leaders": [
-    "康盛股份",
-    "海立股份"
-   ],
-   "reason": "2只涨停·龙头康盛股份",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93518,
    "divergence": false
   }
  }
