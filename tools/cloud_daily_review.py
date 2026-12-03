@@ -3341,7 +3341,7 @@ def _dk_html_fmt(html):
     except Exception:  # noqa: BLE001
         return html
 
-def _wrap(inner, emoji, title, show_reson=False, disclaimer=False):
+def _wrap(inner, emoji, title, show_reson=False, disclaimer=False, head_px=20):
     """通用卡片壳。共振只作内部因子参与判定/打分，一律不上卡片（2026-11-07 用户指令）。
     参数 show_reson 仅为兼容历史调用保留，默认 False 即不渲染头部共振档位行。
     disclaimer=True 时在卡尾追加免责句（2026-11-16 盘中机会槽用户规格要求，其它槽位保持不出现口径）。
@@ -3357,7 +3357,7 @@ def _wrap(inner, emoji, title, show_reson=False, disclaimer=False):
         _body += ('<div style="margin-top:6px;color:#6b7280;font-size:11px;">'
                   '风险提醒：盘中追涨风险高，以上为盘面数据推演，不构成投资建议。</div>')
     return f"""<div style="background:#161b26;color:#e9ecef;font-family:-apple-system,'Microsoft YaHei',sans-serif;padding:14px;border-radius:12px;">
-<div style="font-size:20px;font-weight:800;color:{GOLD};">{emoji} {title} · {_bj_now().strftime('%m/%d %H:%M')}</div>
+<div style="font-size:{head_px}px;font-weight:800;color:{GOLD};">{emoji} {title} · {_bj_now().strftime('%m/%d %H:%M')}</div>
 {_reson_head() if show_reson else ''}{_body}</div>"""
 
 
@@ -11998,10 +11998,6 @@ def _eod_elite_pick(scored, tpool):
     for _cn, s, _g, _p, _pos, _sok in _hard:
         _EOD_PICK_LAST.append((str(s.get('code') or ''), str(s.get('name') or ''), _p))
         _bad = [n for n, _, ok, _ in _g if not ok]
-        _gts = []
-        for n, v, ok, th in _g:
-            _gts.append('<span style="color:%s;">%s %s(%s)%s</span>'
-                        % (TEAL if ok else '#ff6b6b', n, v, th, '✓' if ok else '✗'))
         _ind = str(s.get('industry') or '其他')
         if _ind in ('', '其他') or re.fullmatch(r'[-+]?[0-9.]+', _ind):
             _ind = '其他'
@@ -12012,18 +12008,58 @@ def _eod_elite_pick(scored, tpool):
                     _ind = _q
             except Exception:
                 pass
-        _head = ('<div style="font-weight:700;color:#fff;">%s %s <span style="color:%s;font-size:12px;">｜%s ｜%s</span></div>'
-                 % (s.get('name') or '', s.get('code') or '', GREY, _cn and ('五闸全过' if _cn == 5 else '四闸入榜'),
-                    _ind))
+        _head = ('<div style="font-weight:700;color:#fff;font-size:11.5px;">%s %s '
+                 '<span style="color:%s;font-size:10px;">｜%s</span></div>'
+                 % (s.get('name') or '', s.get('code') or '', GREY, _ind))
         _warn = ''
         if _bad:
-            _warn = ('<div style="color:%s;font-size:12px;margin-top:2px;">⚠ 放宽入榜：%s</div>'
-                     % ('#ff9f43', '、'.join(_bad)))
-        _dz_line = ''  # v2：主营构成移到⑤暗线块，个股行不再复述「主业占比」
-        _rows.append('<div style="background:#1f2635;border-left:3px solid %s;border-radius:8px;padding:8px 11px;margin:5px 0;">'
-                     '%s<div style="color:#e9ecef;font-size:12px;margin-top:2px;line-height:1.8;">%s</div>%s%s'
-                     '<div style="color:%s;font-size:12px;margin-top:2px;">买点 %.2f~%.2f ｜ 止损 %.2f（-3%%）｜ 仓位 1 成</div></div>'
-                     % (TEAL if not _bad else '#ff9f43', _head, ' ｜ '.join(_gts), _warn, _dz_line, GOLD,
+            _warn = ('<div style="color:#ff9f43;font-size:10.5px;margin-top:1px;">'
+                     '差 %s 这一条，仓位砍半</div>' % '、'.join(_bad))
+        # v50：不再亮五闸打勾，改成一句人话量价 + 主营/暗线深挖
+        _lb2 = float(s.get('lb') or 0)
+        _tn2 = float(s.get('turn') or 0)
+        _li = '今天量比 %.1f、换手 %.1f%%、涨 %+.2f%%' % (_lb2, _tn2, _pc)
+        if _pos is not None:
+            _li += '，收在当日区间的 %.0f%% 位置' % _pos
+        _mo = []
+        try:
+            _mo = (_mainop_of(s.get('code') or '')[1] or [])
+        except Exception:
+            _mo = []
+        _dk = ''
+        try:
+            _dk = _eod_dark_of(s.get('code') or '', s.get('name') or '') or ''
+        except Exception:
+            _dk = ''
+        _dp = ''
+        if _mo:
+            try:
+                _dp = '主营 %s占 %.1f%%' % (str(_mo[0][0]), float(_mo[0][1] or 0))
+                if len(_mo) > 1:
+                    _dp += '、%s占 %.1f%%' % (str(_mo[1][0]), float(_mo[1][1] or 0))
+            except Exception:
+                _dp = ''
+        if _dk:
+            _dp = (_dp + '；' if _dp else '') + _dk
+        elif _dp:
+            try:
+                _r0 = float(_mo[0][1] or 0)
+                _r1 = float(_mo[1][1] or 0) if len(_mo) > 1 else 0.0
+                if _r1 and abs(_r0 - _r1) <= 8:
+                    _dp += '；两条腿差不多重，哪条先起量都能带一下'
+                elif _r1:
+                    _dp += '；%s是主粮，涨跌主要看它' % str(_mo[0][0])
+                else:
+                    _dp += '；就一条主业，涨跌全看它'
+            except Exception:
+                pass
+        _rows.append('<div style="background:#1f2635;border-left:3px solid %s;border-radius:8px;padding:6px 9px;margin:4px 0;">'
+                     '%s'
+                     '<div style="color:#ced4da;font-size:10.8px;margin-top:1px;line-height:1.55;">%s</div>'
+                     '%s'
+                     '<div style="color:#e5d4ff;font-size:10.8px;margin-top:1px;line-height:1.55;">%s</div>'
+                     '<div style="color:%s;font-size:10.8px;margin-top:1px;">买点 %.2f~%.2f ｜ 止损 %.2f ｜ 仓位 1 成</div></div>'
+                     % (TEAL if not _bad else '#ff9f43', _head, _li, _warn, _dp, GOLD,
                         _p * 0.99, _p * 1.01, _p * 0.97))
     _cnt = len(_hard)
     print('[eod] 量化入榜 %d 只%s：%s'
@@ -12034,10 +12070,7 @@ def _eod_elite_pick(scored, tpool):
                          float(c[1].get('pct') or 0)) for c in _hard)))
     _tit = '🎯 明日精选 · 量化入榜 ｜ %d 只%s' % (_cnt, '（四闸透明降级）' if _relaxed else '（五闸全过）')
     return ('<div style="margin-top:12px;font-size:15px;font-weight:800;color:%s;">%s</div>' % (GOLD, _tit)
-            + ''.join(_rows)
-            + '<div style="color:%s;font-size:12px;margin-top:4px;line-height:1.6;">'
-              '闸门口径：量比≥1.5、换手≥4.5%%、今日涨幅≤7%%（不追 7%% 以上）、收盘价站稳当日区间上半段（≥50%%）、'
-              '今日未封板。绿是过了、红是没过，一条不遮。</div>' % GREY)
+            + ''.join(_rows))
 
 
 def _eod_review_html(rv, scored, tpool=None):
@@ -12203,9 +12236,9 @@ _DARK_OK = ('机器人', '算力', '液冷', '固态', '低空', 'BIPV', '智驾
 def _eod_sec_card(title, sub, col, body):
     """六块统一外壳：左侧色条 + 块标题 + 小字口径 + 内容。"""
     return ('<div style="margin-top:10px;background:#1b2230;border-left:4px solid %s;'
-            'border-radius:10px;padding:10px 12px;">'
-            '<div style="font-size:15px;font-weight:800;color:%s;line-height:1.35;">%s'
-            '<span style="color:#8d9bab;font-size:11px;font-weight:400;">%s</span></div>%s</div>'
+            'border-radius:10px;padding:9px 11px;">'
+            '<div style="font-size:13.5px;font-weight:800;color:%s;line-height:1.3;">%s'
+            '<span style="color:#8d9bab;font-size:10.5px;font-weight:400;">%s</span></div>%s</div>'
             % (col, col, title, ('　' + sub) if sub else '', body))
 
 
@@ -12249,9 +12282,22 @@ def _eod_cause_txt(block, news, used=None):
         if used is not None:
             used.append(ind)
         _cut = re.split(r'。', ind)[0] or ind
-        if len(_cut) > 72:
-            _cut = _cut[:72].rstrip('，、 ') + '…'
-        return '涨因（板块级·披露原文）：%s' % _cut
+        # v50：公告套话清洗（"由国资委代表国务院履行出资人职责""列入…企业名单"这类形式条款不进卡）
+        _cut = re.sub(r'由[^，。；]{0,32}?履行出资人职责[，、；]?', '', _cut)
+        _cut = re.sub(r'列入[^，。；]{0,44}?企业名单[，、；]?', '', _cut)
+        _cut = re.sub(r'[，、；]{2,}', '，', _cut).rstrip('，、； ')
+        # v50：名单式长句先折叠（"亚马逊、Anthropic、苹果…"→"亚马逊等 8 家"），把结论留出来
+        _m2 = re.search(r'((?:[^\s、，。；]{1,14}、){2,}[^\s、，。；]{1,14})', _cut)
+        if _m2:
+            _ns = [x for x in _m2.group(1).split('、') if x]
+            if len(_ns) >= 4:
+                _cut = _cut.replace(_m2.group(1),
+                                    '%s、%s 等 %d 家' % (_ns[0], _ns[1], len(_ns)))
+        if len(_cut) > 125:
+            _p2 = _cut[:125]
+            _pos2 = max(_p2.rfind('，'), _p2.rfind('、'), _p2.rfind('；'))
+            _cut = (_p2[:_pos2] if _pos2 >= 40 else _p2).rstrip('，、； ') + '…'
+        return '涨因：%s' % _cut
     if cnt:
         _tp = sorted(cnt.items(), key=lambda x: (-x[1], -len(x[0])))[:2]
         _m = '、'.join(('%s %d家' % (w, c)) if c >= 2 else w for w, c in _tp)
@@ -12299,8 +12345,7 @@ def _eod_dark_of(code, name):
     _c6 = _pure_code(code)
     if _c6 in _EOD_DARK_OVR:
         _p0, _d0, _w0 = _EOD_DARK_OVR[_c6]
-        return ('产品：%s｜暗线：%s（%s）｜明天：看它自己有没有量，没量不碰'
-                % (_p0, _d0, _w0))
+        return ('产品：%s｜暗线：%s（%s）' % (_p0, _d0, _w0))
     if _c6 in _TAIL_DARK:
         return _TAIL_DARK[_c6]
     _it = _mainop_of(code)[1]
@@ -12657,9 +12702,9 @@ def build_eod():
     _idx_bits = '　'.join('<span style="color:%s;">%s <b>%+.2f%%</b></span>'
                          % (_c(x['pct']), x['name'], x['pct']) for x in idx)
     _nums = ''.join(
-        '<div style="flex:1;text-align:center;background:#141b26;border-radius:8px;padding:7px 1px;">'
-        '<div style="font-size:25px;font-weight:900;color:%s;line-height:1.05;">%s</div>'
-        '<div style="font-size:11px;color:#8d9bab;margin-top:1px;">%s</div></div>' % (c0, v0, l0)
+        '<div style="flex:1;text-align:center;background:#141b26;border-radius:8px;padding:6px 1px;">'
+        '<div style="font-size:22px;font-weight:900;color:%s;line-height:1.05;">%s</div>'
+        '<div style="font-size:10px;color:#8d9bab;margin-top:1px;">%s</div></div>' % (c0, v0, l0)
         for c0, v0, l0 in (('#ff6b6b', d['lu'], '涨停'), ('#f4c542', d['zb'], '炸板'),
                            ('#8d9bab', '%.0f%%' % (zbr * 100), '炸板率'),
                            ('#66d9e8', d.get('max_lbc') or 0, '最高板')))
@@ -12669,9 +12714,9 @@ def build_eod():
         _tm = '炸板率三成半以上，接力只挑龙头，跟风票明天先看竞价量能'
     else:
         _tm = '炸板率不高，情绪接得住，明天可以按回踩位低吸强势线前排'
-    _b_temp = ('<div style="font-size:12px;color:#ced4da;margin-top:6px;line-height:1.7;">%s</div>'
-               '<div style="display:flex;gap:5px;margin-top:6px;">%s</div>'
-               '<div style="font-size:12px;color:#e9ecef;margin-top:6px;line-height:1.65;">%s</div>'
+    _b_temp = ('<div style="font-size:11px;color:#ced4da;margin-top:5px;line-height:1.6;">%s</div>'
+               '<div style="display:flex;gap:5px;margin-top:5px;">%s</div>'
+               '<div style="font-size:11px;color:#e9ecef;margin-top:5px;line-height:1.55;">%s</div>'
                % (_idx_bits, _nums, _tm))
 
     # ② 今天涨的线：每块给家数/连板/龙头 + 真涨因
@@ -12706,10 +12751,10 @@ def build_eod():
             if _lnm and not _first_lead:
                 _first_lead = _lnm
         _b_cause += ('<div style="margin-top:7px;padding-top:6px;border-top:1px dashed #2c3648;">'
-                     '<div style="font-size:13px;font-weight:700;color:#fff;line-height:1.5;">%d %s '
+                     '<div style="font-size:11.5px;font-weight:700;color:#fff;line-height:1.45;">%d %s '
                      '<span style="color:%s;">%+.2f%%</span>'
-                     '<span style="color:#8d9bab;font-size:11px;">　%d家涨停·%d家连板</span></div>'
-                     '<div style="font-size:12px;color:#ffe8a3;line-height:1.65;margin-top:3px;">%s</div>'
+                     '<span style="color:#8d9bab;font-size:10px;">　%d家涨停·%d家连板</span></div>'
+                     '<div style="font-size:10.8px;color:#ffe8a3;line-height:1.55;margin-top:2px;">%s</div>'
                      '%s</div>'
                      % (_i, _blk.get('name'), _c(_chg), _chg,
                         _blk.get('lu') or len(_lst), _lbn,
@@ -12781,12 +12826,13 @@ def build_eod():
     for _blk in _pb:
         for _st in (_blk.get('list') or [])[:2]:
             _add_d(_st.get('code'), _st.get('name'))
-    for _cc, _nn, _pp in (_EOD_PICK_LAST or []):
-        _add_d(_cc, _nn)
     for _h in HOLDINGS:
         _add_d(_h.get('code'), _h.get('name'))
+    if not _dset:   # ④ 每票已自带深挖，⑤ 只在龙头/持仓都没有时才兜底复用入榜票
+        for _cc, _nn, _pp in (_EOD_PICK_LAST or []):
+            _add_d(_cc, _nn)
     _b_dark = ''.join(
-        '<div style="font-size:12px;color:#e5d4ff;line-height:1.8;margin-top:4px;">'
+        '<div style="font-size:11px;color:#e5d4ff;line-height:1.7;margin-top:3px;">'
         '<b>%s</b> %s</div>' % (n1, lk1) for n1, c1, lk1 in _dset)
     if not _b_dark:
         _b_dark = '<div style="font-size:12px;color:#8d9bab;">今天这几只没有产品级对得上的非主营方向，不硬写</div>'
@@ -12819,24 +12865,22 @@ def build_eod():
         else:
             _adv = '还在成本上方，跌破 5 日线就减'
         _holds_txt.append('%s %.2f（%+.1f%%）成本 %.2f，%s' % (_h['name'], _px0, _pc0, _cs0, _adv))
-    _b_one = ('<div style="font-size:14px;color:#8ce99a;font-weight:800;line-height:1.7;">%s</div>' % _one_a)
+    _b_one = ('<div style="font-size:12.5px;color:#8ce99a;font-weight:800;line-height:1.6;">%s</div>' % _one_a)
     if _holds_txt:
-        _b_one += ('<div style="font-size:12px;color:#e9ecef;margin-top:5px;line-height:1.7;">持仓：%s</div>'
+        _b_one += ('<div style="font-size:11px;color:#e9ecef;margin-top:4px;line-height:1.6;">持仓：%s</div>'
                    % '；'.join(_holds_txt))
-    _b_one += ('<div style="font-size:11px;color:#8d9bab;margin-top:5px;line-height:1.6;">'
-               '口径：涨停/炸板取东财涨停池，板块与涨因取同花顺涨停板块榜(涨停股披露原因原文)＋当日快讯，个股取腾讯实时，暗线取东财主营构成与产业交叉表</div>')
-    _b_one += ('<div style="font-size:11px;color:#ff9f43;margin-top:3px;line-height:1.6;">风险：%s</div>'
-               % ('；'.join(risk) if risk else ('炸板率 %.0f%%，接力资金不坚决，单票不超过 2 成，日总仓不超过 4 成' % (zbr * 100))))
+    _rz = '；'.join(risk) if risk else ('今天炸板率 %.0f%%，接力资金不坚决' % (zbr * 100))
+    _b_one += ('<div style="font-size:10.5px;color:#ff9f43;margin-top:4px;line-height:1.55;">注意：%s</div>' % _rz)
 
-    _parts = [('temp', _eod_sec_card('① 收盘温度', '指数·涨停·炸板率', _EOD_COL['temp'], _b_temp)),
-              ('cause', _eod_sec_card('② 今天涨的线·钱为什么进去', '涨因取涨停股披露原文，不取模型编的', _EOD_COL['cause'], _b_cause)),
-              ('chain', _eod_sec_card('③ 这条线怎么传下来的', '上下游只写一遍', _EOD_COL['chain'], _b_chain)),
-              ('pick', _eod_sec_card('④ 明日可上车', '五闸过滤·未涨停·点位止损', _EOD_COL['pick'], _pick_html)),
-              ('dark', _eod_sec_card('⑤ 暗线·不是主营的那条腿', '只写能对上的产品延伸', _EOD_COL['dark'], _b_dark)),
+    _parts = [('temp', _eod_sec_card('① 收盘温度', '', _EOD_COL['temp'], _b_temp)),
+              ('cause', _eod_sec_card('② 今天涨的线·钱为什么进去', '', _EOD_COL['cause'], _b_cause)),
+              ('chain', _eod_sec_card('③ 这条线怎么传下来的', '', _EOD_COL['chain'], _b_chain)),
+              ('pick', _eod_sec_card('④ 明天能上车的', '', _EOD_COL['pick'], _pick_html)),
+              ('dark', _eod_sec_card('⑤ 暗线·不是主营的那条腿', '', _EOD_COL['dark'], _b_dark)),
               ('one', _eod_sec_card('⑥ 一句话', '', _EOD_COL['one'], _b_one))]
     # v7.9v2：预算走真实成品长度闭环（_style_upgrade 按元素膨胀约 7%，写死阈值必然算漏）
     inner, _fit_drop = _eod_fit_styled(
-        _parts, lambda h: len(_style_upgrade(_wrap(h, '🌆', '收盘复盘'))))
+        _parts, lambda h: len(_style_upgrade(_wrap(h, '🌆', '收盘复盘', head_px=15))))
     if _fit_drop:
         print('[eod] 字数预算裁剪完成：丢掉 %s，剩余 %d 字'
               % ('/'.join(_fit_drop), len(inner)))
@@ -12862,7 +12906,7 @@ def build_eod():
         _eod_title = '收盘复盘：指数' + _idxword + (('，' + _top_sec + '方向相对活跃') if _top_sec else '')
     except Exception:
         _eod_title = '收盘复盘'
-    return _wrap(inner, '🌆', _eod_title)
+    return _wrap(inner, '🌆', _eod_title, head_px=15)
 
 
 BUILDERS = {'pre': build_pre, 'auction': build_auction, 'noon': build_noon,
