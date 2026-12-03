@@ -33207,6 +33207,17 @@ BUILDERS['health'] = build_health   # 15:36 推送巡检（2026-12-03 新增）
 _ST_MOOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'tail_mood.json')
 
 
+def _st_hhmm(t):
+    """涨停池 fbt 的 HHMMSS 整数转 09:31 这种写法。"""
+    try:
+        t = int(t or 0)
+    except Exception:
+        return ''
+    if not t:
+        return ''
+    return '%02d:%02d' % ((t // 10000), (t // 100) % 100)
+
+
 def _st_scale(nowm):
     """早盘涨停数要放到全天口径看：9:45 只走完 1/3 的封板节奏。"""
     for _t, _s in ((10 * 60, 3.2), (10 * 60 + 30, 2.6), (11 * 60, 2.0),
@@ -33253,6 +33264,11 @@ def build_stage():
     lux = _st_yday_lu()
 
     tops = d.get('tops') or []
+    if tops:
+        # 按"有没有高度"优先，再按家数：连板最高的板块才是今天真正的主线，
+        # 光家数多但全是首板的（比如 22 家涨停最高才 1 板）只能算凑热闹。
+        tops = sorted(tops, key=lambda kv: (-max([int(x.get('lbc') or 0) for x in (kv[1] or [])] or [0]),
+                                            -len(kv[1] or [])))
     main_sec = (tops[0][0] if tops else '')
     main_n = (len(tops[0][1]) if tops else 0)
 
@@ -33303,11 +33319,8 @@ def build_stage():
         inner += ('<div style="font-size:11.5px;color:#ffa94d;line-height:1.7;margin-top:4px;">'
                   '指数在拖后腿（均 %+.2f%%），这种天只认题材里最强那条线，'
                   '别去弱板块捡补涨，捡了大概率当天就被闷。</div>' % avg)
-    inner += ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin:10px 0 3px;">■ 四个数</div>'
-              '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.85;">'
-              '涨停 %d 家（全天估 %d）　炸板 %d 家（%.0f%%）<br>'
-              '跌停 %d 家　最高 %d 板%s</div>'
-              % (lu, lu_est, zb, zbr, dt, mx, _lux_txt))
+    # —— 四个数 ——
+    _ix_html = ''
     if q:
         _ix = []
         for c, nm in _IX_DEF:
@@ -33316,17 +33329,144 @@ def build_stage():
                 continue
             _ix.append('<span style="color:%s;">%s %+.2f%%</span>'
                        % (RED if float(x.get('pct') or 0) >= 0 else GREEN, nm, float(x.get('pct') or 0)))
-        inner += ('<div style="font-size:11px;color:#9aa4b2;line-height:1.8;margin-top:4px;">'
-                  + '　'.join(_ix) + '</div>')
-    if main_sec:
-        _lad = d.get('ladder') or []
-        _hi = ('，最高 %d 板是 %s' % (_lad[0][0], ('、'.join(_lad[0][1][:2]) or ''))) if _lad else ''
-        inner += ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.7;margin-top:7px;">'
-                  '钱最集中的是 %s（%d 家涨停）%s</div>' % (main_sec, main_n, _hi))
+        _ix_html = ('<div style="font-size:11px;color:#9aa4b2;line-height:1.8;margin-top:4px;">'
+                    + '　'.join(_ix) + '</div>')
+    _est_txt = ('（全天估 %d）' % lu_est) if lu_est != lu else ''
+    inner += ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin:10px 0 3px;">■ 四个数</div>'
+              '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.85;">'
+              '涨停 %d 家%s　炸板 %d 家（%.0f%%）<br>'
+              '跌停 %d 家　最高 %d 板%s</div>'
+              % (lu, _est_txt, zb, zbr, dt, mx, _lux_txt))
+    inner += _ix_html
+
+    # —— 今天钱在哪：板块前三，各自龙头几板、什么时候封的 ——
+    _sec_rows, _flat_said = [], False
+    for sec, sts in (tops[:3] if tops else []):
+        if not sts:
+            continue
+        _lead = sorted(sts, key=lambda s: (-int(s.get('lbc') or 0), int(s.get('fbt') or 999999)))[0]
+        _lb = int(_lead.get('lbc') or 0)
+        _ft = _st_hhmm(_lead.get('fbt'))
+        if _lb <= 1:
+            _tail = ('最高才 1 板——%d 家全是首板，只能看不能重仓' % len(sts)) if not _flat_said \
+                else ('%d 家全是首板' % len(sts))
+            _flat_said = True
+            _sec_rows.append(
+                '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;padding:2px 0;">'
+                '<span style="color:#ffd43b;font-weight:700;">%s</span>　%s</div>'
+                % (re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(sec)), _tail))
+        else:
+            _sec_rows.append(
+                '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;padding:2px 0;">'
+                '<span style="color:#ffd43b;font-weight:700;">%s</span>　%d 家涨停　'
+                '<span style="color:#e6eaf0;">最高 %s %d 板%s</span>　跟 %d 家</div>'
+                % (re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(sec)),
+                   len(sts), _lead.get('n'), _lb, ('（%s 封的）' % _ft) if _ft else '',
+                   max(0, len(sts) - 1)))
+    if _sec_rows:
+        inner += ('<div style="font-size:13px;font-weight:800;color:#66d9e8;margin:10px 0 3px;">'
+                  '■ 钱压在哪儿</div>' + ''.join(_sec_rows))
+
+    # —— 连板梯队：几板几只，中间有没有断层 ——
+    _lad_rows, _lad_hi = [], []
+    for _lbc, _names in (d.get('ladder') or [])[:5]:
+        _nm = len(_names)
+        _nn = '、'.join([str(x) for x in _names[:4]])
+        if _nm > 4:
+            _nn += ' 等 %d 只' % _nm
+        _lad_hi.append((int(_lbc), _nm))
+        _lad_rows.append('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.7;">'
+                         '<span style="color:#74c0fc;font-weight:700;">%d 板</span>　%s</div>'
+                         % (int(_lbc), _nn))
+    _gap = ''
+    for _k in range(len(_lad_hi) - 1):
+        if _lad_hi[_k][0] - _lad_hi[_k + 1][0] > 1:
+            _gap = ('　%d 板往下直接接 %d 板，中间几档是断的——顶上那只一炸，下面没人能接住'
+                    % (_lad_hi[_k][0], _lad_hi[_k + 1][0]))
+            break
+    if _lad_rows:
+        inner += ('<div style="font-size:13px;font-weight:800;color:#66d9e8;margin:10px 0 3px;">'
+                  '■ 连板梯队</div>' + ''.join(_lad_rows)
+                  + ('<div style="font-size:10.5px;color:#ffa94d;line-height:1.6;">%s</div>' % _gap if _gap else ''))
+
+    # —— 高位炸板：这是分歧最早冒出来的地方 ——
+    _zb_hi = []
+    for x in (d.get('zb_pool') or []):
+        try:
+            _l = int(x.get('lbc') or 0)
+        except Exception:
+            _l = 0
+        if _l >= 2 and x.get('n'):
+            _zb_hi.append('%s %d 板' % (x.get('n'), _l))
+    if _zb_hi:
+        inner += ('<div style="font-size:11.5px;color:#ffa94d;line-height:1.7;margin-top:7px;">'
+                  '高位炸开的：%s —— 这几个今天没封回去，明天再冲就得掂量，'
+                  '它们要是低开，整个梯队的情绪会跟着塌。</div>'
+                  % ('、'.join(_zb_hi[:3])))
+
+    # —— 只盯这一只：全池最高板、同高度里最早封的，给可执行价位 ——
+    _pick, _best = None, (-1, 0)
+    for sec, sts in (tops or []):
+        for s in sts:
+            _l = int(s.get('lbc') or 0)
+            _f = int(s.get('fbt') or 999999)
+            if (_l, -_f) > _best:
+                _pick, _best = s, (_l, -_f)
+    if _pick:
+        _code = str(_pick.get('c') or '')[-6:]
+        _nm = _pick.get('n') or ''
+        _lb = int(_pick.get('lbc') or 0)
+        _ft = _st_hhmm(_pick.get('fbt'))
+        _px = 0.0
+        try:
+            _qq = _qt_full_batch([_code]) or {}
+            _px = float((_qq.get(_code) or {}).get('price') or 0)
+        except Exception:
+            _px = 0.0
+        if st == '退潮':
+            _pk = ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:6px;">'
+                   '%s %s　%d 板%s<br>今天它只是温度计，不碰。什么时候它低开还能翻红，'
+                   '才说明退潮告一段落。</div>'
+                   % (_nm, _code, _lb, ('，%s 封的' % _ft) if _ft else ''))
+        elif _lb >= 5:
+            _pk = ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:6px;">'
+                   '<b style="color:#ffd43b;">%s %s</b>　%d 板　现 %.2f%s<br>'
+                   '这个高度只当风向标，不接——它明天炸不炸，决定整个梯队明天敢不敢做。'
+                   '真要做，去做下面 2 到 3 板里量能跟得上的那只，别在最高板上试运气。</div>'
+                   % (_nm, _code, _lb, _px, ('（%s 封的）' % _ft) if _ft else ''))
+        elif _px > 0:
+            _lo, _hi2, _stp = round(_px * 0.99, 2), round(_px * 1.01, 2), round(_px * 0.97, 2)
+            _pk = ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:6px;">'
+                   '<b style="color:#ffd43b;">%s %s</b>　%d 板　现 %.2f%s<br>'
+                   '明天回踩 %.2f~%.2f 这一带能接，跌破 %.2f 直接走；'
+                   '今天已经封死的别去追板，追板就是给别人抬轿。</div>'
+                   % (_nm, _code, _lb, _px, ('（%s 封的）' % _ft) if _ft else '',
+                      _lo, _hi2, _stp))
+        else:
+            _pk = ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:6px;">'
+                   '<b style="color:#ffd43b;">%s %s</b>　%d 板%s　行情没取到，价位等开盘再算</div>'
+                   % (_nm, _code, _lb, ('，%s 封的' % _ft) if _ft else ''))
+        inner += ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin:10px 0 3px;">'
+                  '■ 今天只盯这一只</div>' + _pk)
+
+    # —— 什么时候翻脸：写死条件，不许临场找理由 ——
+    _flip = {
+        '加速': ('炸板率破 35%、它明天炸开不回封、指数再破 -1.5%，三条里出现任意一条，'
+                 '当天就把仓位砍一半，别等收盘找原因。'),
+        '启动': ('它明天低开破 3%、全市场涨停缩掉三成，这两条出现就认错，当天把试仓清干净，'
+                 '启动失败最常见的样子就是第二天没人接。'),
+        '分歧': ('收盘炸板率还压在 35% 以上，或者明天最高板直接低开 5%，'
+                 '那就是分歧转退潮，手上的票别留过夜。'),
+        '退潮': ('跌停家数翻倍、指数再破 -2%，这两个出现就别抢反弹；'
+                 '等涨停家数连着两天回到 50 家以上再谈出手。'),
+    }[st]
+    inner += ('<div style="background:#161c26;border-left:3px solid #ff6b6b;border-radius:8px;'
+              'padding:7px 10px;margin-top:10px;font-size:11.5px;color:#ffc9c9;line-height:1.75;">'
+              '<b>■ 什么时候翻脸</b><br>%s</div>' % _flip)
 
     _note = ''
     if sc > 1:
-        _note = '（%s 实时，涨停数按早盘节奏折到全天口径）' % bj.strftime('%H:%M')
+        _note = '（%s 实时，涨停数按早盘节奏折到全天口径；梯队和炸板是此刻的真实结构）' % bj.strftime('%H:%M')
     inner += ('<div style="font-size:10px;color:#5c6675;margin-top:6px;">%s</div>' % _note)
     return _wrap(inner, '🧭', '主线档位')
 
