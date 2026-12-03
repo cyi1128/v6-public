@@ -4980,3 +4980,4 @@
 14:53:12 [llm] OK purpose=holiday_ds len=1321
 14:54:26 [llm] OK purpose=holiday_ds len=1476
 23:51:10 [llm] OK purpose=ext_window len=804
+00:31:25 [llm] OK purpose=event_dark len=561
