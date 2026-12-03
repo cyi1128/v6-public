@@ -33207,6 +33207,67 @@ BUILDERS['health'] = build_health   # 15:36 推送巡检（2026-12-03 新增）
 _ST_MOOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'tail_mood.json')
 
 
+def _st_ind_reason(stk):
+    """同花顺涨停股 reason_info 里「行业原因」那一段——这是板块级催化的原文，
+    带日期、带消息主体，能直接回答「这个板块今天凭什么涨」。"""
+    ri = str((stk or {}).get('reason_info') or '')
+    i = ri.find('行业原因')
+    if i < 0:
+        return ''
+    seg = re.split(r'公司原因', ri[i + 4:])[0]
+    seg = re.sub(r'\s+', '', seg).lstrip('：:')
+    return seg if len(seg) >= 12 else ''
+
+
+def _st_topics(bd, tops, max_n=3):
+    """把「板块为什么涨」按消息归并。同一句行业原因横跨多个题材的老套路，
+    说明那是一条真消息点了整片区域，而不是几个板块各炒各的。
+    返回 [{cause,cnt,main,also,sec_lu,lbc}]，按板块涨幅降序。"""
+    _sec_lbc = {}
+    for sec, sts in (tops or []):
+        _lbs = [int(x.get('lbc') or 0) for x in (sts or [])]
+        _sec_lbc[str(sec)] = (len(sts or []), max(_lbs or [0]))
+    out, by_key = [], {}
+    for b in sorted([x for x in (bd or []) if float(x.get('change') or 0) > 0],
+                    key=lambda x: -float(x.get('change') or 0)):
+        cnt = defaultdict(int)
+        for stk in (b.get('list') or []):
+            r = _st_ind_reason(stk)
+            if r:
+                cnt[r] += 1
+        if not cnt:
+            continue
+        # 一个板块可能同时被两条消息点着（比如化工里既有央企重组又有涨价），
+        # 只看第一条会把真消息漏掉，所以取前两条共性原因。
+        for cause, n in [kv for kv in sorted(cnt.items(), key=lambda kv: -kv[1]) if kv[1] >= 2][:2]:
+            key = cause[:16]
+            if key in by_key:
+                by_key[key]['members'].append((b, n))
+                continue
+            t = {'cause': cause, 'members': [(b, n)], 'key': key}
+            by_key[key] = t
+            out.append(t)
+    for t in out:
+        # 门面板块＝这条原因在它自己板块里出现次数最多的那个。
+        # 不能按涨停家数挑：同花顺的「芯片概念」名单里混着化工股，
+        # 一条化工央企重组的消息会把芯片概念顶到前排，那是假的。
+        _mb, _mc = max(t['members'], key=lambda mc: (mc[1], float(mc[0].get('change') or 0)))
+        t['main'], t['cnt'] = _mb, _mc
+        t['also'] = [m[0] for m in t['members'] if str(m[0].get('name') or '') != str(_mb.get('name') or '')]
+        _lbs = [int(x.get('continue_num') or 0) for x in (_mb.get('list') or [])]
+        t['lbc'] = max(_lbs or [0])
+        t['sec_lu'] = len(_mb.get('list') or []) or int(_mb.get('lu') or 0)
+    out.sort(key=lambda t: -float(t['main'].get('change') or 0))
+    return out[:max_n]
+    for t in out:
+        nm = str(t['main'].get('name') or '')
+        _lu_sec, _lbc = _sec_lbc.get(nm, (0, 0))
+        t['sec_lu'] = _lu_sec or int(t['main'].get('lu') or 0)
+        t['lbc'] = _lbc
+    out.sort(key=lambda t: -float(t['main'].get('change') or 0))
+    return out[:max_n]
+
+
 def _st_hhmm(t):
     """涨停池 fbt 的 HHMMSS 整数转 09:31 这种写法。"""
     try:
@@ -33339,33 +33400,77 @@ def build_stage():
               % (lu, _est_txt, zb, zbr, dt, mx, _lux_txt))
     inner += _ix_html
 
-    # —— 今天钱在哪：板块前三，各自龙头几板、什么时候封的 ——
-    _sec_rows, _flat_said = [], False
-    for sec, sts in (tops[:3] if tops else []):
-        if not sts:
+    # —— 今天到底发生了什么事：每个主线板块，是被哪条消息点着的 ——
+    _tp_rows = []
+    try:
+        _bd = _pulse_boards(top_n=12) or []
+        _tps = _st_topics(_bd, tops, 3)
+    except Exception as _e:
+        _tps = []
+        print('[stage] 板块催化取数失败: %s' % repr(_e)[:80])
+    for _i, _t in enumerate(_tps):
+        _b = _t['main']
+        _nm = re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(_b.get('name') or ''))
+        _ch = float(_b.get('change') or 0)
+        _lu = int(_b.get('lu') or 0)
+        _lb = int(_t.get('lbc') or 0)
+        _hd = ('最高 %d 板' % _lb) if _lb > 1 else '全是首板没高度'
+        _cause = (str(_t['cause']).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
+        _also = ''
+        if _t['also']:
+            _al, _seen_nm = [], set()
+            for x in _t['also']:
+                _xn = re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(x.get('name') or ''))
+                if not _xn or _xn in _seen_nm:
+                    continue
+                _seen_nm.add(_xn)
+                _al.append('%s %d 家' % (_xn, int(x.get('lu') or 0)))
+            if _al:
+                _also = ('<div style="font-size:11px;color:#9aa4b2;line-height:1.65;margin-top:3px;">'
+                         '同一条消息还点了：%s</div>' % '、'.join(_al[:4]))
+        _tp_rows.append(
+            '<div style="padding:7px 0 6px;border-top:1px dashed #24303f;">'
+            '<div style="font-size:12.5px;line-height:1.6;margin-bottom:3px;">'
+            '<span style="color:#ff922b;font-weight:800;font-size:13px;">%d</span>　'
+            '<b style="color:#fff;font-size:13px;">%s</b>　'
+            '<span style="color:%s;font-weight:700;">%+.2f%%</span>　'
+            '<span style="color:#c9d1e0;">%d 家封板·%s</span></div>'
+            '<div style="font-size:11.5px;color:#e6eaf0;line-height:1.78;">%s</div>%s</div>'
+            % (_i + 1, _nm, RED if _ch >= 0 else GREEN, _ch, _lu, _hd, _cause, _also))
+    if _tp_rows:
+        inner += ('<div style="font-size:13px;font-weight:800;color:#69db7c;margin:12px 0 4px;">'
+                  '■ 今天到底发生了什么</div>'
+                  '<div style="font-size:10.5px;color:#8b96a8;line-height:1.6;margin-bottom:2px;">'
+                  '下面每条原因都是同花顺按当日公告/新闻生成的板块级原因原文，'
+                  '不是猜的，也不是拿个股理由凑的。</div>' + ''.join(_tp_rows))
+
+    # —— 钱是几点开始砸进来的：封板时间集中度高，说明那条消息被当真了 ——
+    _fbt_map = {}
+    for _sec2, _sts2 in (tops or []):
+        for _s2 in _sts2:
+            _c2 = str(_s2.get('c') or '')
+            if _c2 and _c2 not in _fbt_map and _s2.get('fbt'):
+                _fbt_map[_c2] = int(_s2.get('fbt'))
+    _bkt = defaultdict(int)
+    for _c2, _f2 in _fbt_map.items():
+        if not _f2 or _f2 >= 150000:
             continue
-        _lead = sorted(sts, key=lambda s: (-int(s.get('lbc') or 0), int(s.get('fbt') or 999999)))[0]
-        _lb = int(_lead.get('lbc') or 0)
-        _ft = _st_hhmm(_lead.get('fbt'))
-        if _lb <= 1:
-            _tail = ('最高才 1 板——%d 家全是首板，只能看不能重仓' % len(sts)) if not _flat_said \
-                else ('%d 家全是首板' % len(sts))
-            _flat_said = True
-            _sec_rows.append(
-                '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;padding:2px 0;">'
-                '<span style="color:#ffd43b;font-weight:700;">%s</span>　%s</div>'
-                % (re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(sec)), _tail))
-        else:
-            _sec_rows.append(
-                '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;padding:2px 0;">'
-                '<span style="color:#ffd43b;font-weight:700;">%s</span>　%d 家涨停　'
-                '<span style="color:#e6eaf0;">最高 %s %d 板%s</span>　跟 %d 家</div>'
-                % (re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(sec)),
-                   len(sts), _lead.get('n'), _lb, ('（%s 封的）' % _ft) if _ft else '',
-                   max(0, len(sts) - 1)))
-    if _sec_rows:
-        inner += ('<div style="font-size:13px;font-weight:800;color:#66d9e8;margin:10px 0 3px;">'
-                  '■ 钱压在哪儿</div>' + ''.join(_sec_rows))
+        _hh2, _mm2 = _f2 // 10000, (_f2 // 100) % 100
+        _bkt[((_hh2 * 60 + _mm2) // 30) * 30] += 1
+    if _bkt:
+        _sk = sorted(_bkt.items())
+        _peak = max(_sk, key=lambda kv: kv[1])
+        _first = _sk[0]
+        _when = ('竞价那一下（09:20 到 09:30）就封了 %d 家' % _first[1]) \
+            if _first[0] <= 9 * 60 + 30 else ('%02d:%02d 一开盘就封 %d 家' % (_first[0] // 60, _first[0] % 60, _first[1]))
+        if _peak[0] != _first[0]:
+            _when += ('，%02d:%02d—%02d:%02d 这半个钟头一口气封 %d 家'
+                      % (_peak[0] // 60, _peak[0] % 60, (_peak[0] + 30) // 60, (_peak[0] + 30) % 60,
+                         _peak[1]))
+        inner += ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:8px;">'
+                  '<span style="color:#66d9e8;font-weight:700;">钱是几点砸进来的：</span>%s。'
+                  '封板越挤在同一段时间，越说明是消息驱动、有人统一动手；散在全天就是各玩各的。</div>'
+                  % _when)
 
     # —— 连板梯队：几板几只，中间有没有断层 ——
     _lad_rows, _lad_hi = [], []
@@ -33447,7 +33552,66 @@ def build_stage():
                    '<b style="color:#ffd43b;">%s %s</b>　%d 板%s　行情没取到，价位等开盘再算</div>'
                    % (_nm, _code, _lb, ('，%s 封的' % _ft) if _ft else ''))
         inner += ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin:10px 0 3px;">'
-                  '■ 今天只盯这一只</div>' + _pk)
+                  '■ 今天只盯这一只（温度计）</div>' + _pk)
+
+    # —— 明天真能动手的那只：主线板块里 1~3 板、封得最早、放量最大的 ——
+    # 最高板那只只当温度计（4 板以上不接是铁律），能干的是下面这批，
+    # 挑"封板时间最早 + 成交额最大"＝消息出来就被大资金摁住的那只。
+    _pool_for_pick = []
+    if _tps:
+        _mn = str(_tps[0]['main'].get('name') or '')
+        for _sec3, _sts3 in (tops or []):
+            if re.sub(r'[ⅠⅡⅢⅣⅤ]', '', str(_sec3)) == re.sub(r'[ⅠⅡⅢⅣⅤ]', '', _mn):
+                _pool_for_pick = _sts3
+                break
+    if not _pool_for_pick:
+        for _sec3, _sts3 in (tops or []):
+            _pool_for_pick.extend(_sts3)
+    _cand = []
+    for s in _pool_for_pick:
+        _l0 = int(s.get('lbc') or 0)
+        if not (1 <= _l0 <= 3):
+            continue
+        _hs_c = float(s.get('hs') or 0)
+        _amt_c = float(s.get('amount') or 0) / 1e8
+        _lt_c = float(s.get('ltsz') or 0) / 1e8
+        # 一字板（换手极低、成交额小）明天根本接不到；超大市值拉不动。
+        if _hs_c < 2 or _hs_c > 22 or _amt_c < 0.6 or not (15 <= _lt_c <= 600):
+            continue
+        _cand.append(s)
+    _cand.sort(key=lambda s: (int(s.get('fbt') or 999999), -int(s.get('amount') or 0)))
+    if _cand and st != '退潮':
+        _s0 = _cand[0]
+        _c0 = str(_s0.get('c') or '')[-6:]
+        _n0 = str(_s0.get('n') or '')
+        _l0 = int(_s0.get('lbc') or 0)
+        _t0 = _st_hhmm(_s0.get('fbt'))
+        _amt = float(_s0.get('amount') or 0) / 1e8
+        _lt = float(_s0.get('ltsz') or 0) / 1e8
+        _hs0 = float(_s0.get('hs') or 0)
+        _p0 = 0.0
+        try:
+            _q0 = _qt_full_batch([_c0]) or {}
+            _p0 = float((_q0.get(_c0) or {}).get('price') or 0)
+        except Exception:
+            _p0 = 0.0
+        _line = ('%s %s　%d 板　%s 封板　成交 %.1f 亿　流通 %.0f 亿　换手 %.1f%%'
+                 % (_n0, _c0, _l0, _t0 or '时间没取到', _amt, _lt, _hs0))
+        if _p0 > 0:
+            _buy_lo, _buy_hi = round(_p0 * 1.00, 2), round(_p0 * 1.02, 2)
+            _cut = round(_p0 * 0.96, 2)
+            _tk = ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.78;margin-top:6px;">'
+                   '<b style="color:#69db7c;">%s</b><br>%s<br>'
+                   '明天只在 <b style="color:#ffd43b;">%.2f~%.2f</b> 这个区间接（平开到涨 2%% 之间），'
+                   '高开超过 3%% 就等它回下来，不追；跌破 <b style="color:#ff6b6b;">%.2f</b> '
+                   '说明封板资金已经走了，当天就砍。</div>'
+                   % (_tps[0]['main'].get('name') + ' 里最能打的' if _tps else '全池最能打的',
+                      _line, _buy_lo, _buy_hi, _cut))
+        else:
+            _tk = ('<div style="font-size:11.5px;color:#c9d1e0;line-height:1.78;margin-top:6px;">'
+                   '%s<br>行情没取到，价位等开盘再算。</div>' % _line)
+        inner += ('<div style="font-size:13px;font-weight:800;color:#69db7c;margin:10px 0 3px;">'
+                  '■ 明天真能动手的</div>' + _tk)
 
     # —— 什么时候翻脸：写死条件，不许临场找理由 ——
     _flip = {
