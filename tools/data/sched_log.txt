@@ -1046,3 +1046,14 @@
 12-03 09:12:01 >>> 计划槽时刻 0912（去重键按此生成，防补跑重复推）
 12-03 09:12:01 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-03 09:17:06     warn| SLOT warn PUSH True 执行成功
+12-03 09:17:07 持久化(warn)：已推送
+12-03 09:17:07 <<< 完成槽位 warn，用时 306.2s
+12-03 09:25:08 >>> 执行槽位 auction @ 09:25:08
+12-03 09:25:08 >>> 计划槽时刻 0925（去重键按此生成，防补跑重复推）
+12-03 09:25:08 >>> 预算：LLM 150s / 单模型 40s / 子进程上限 240s
+12-03 09:28:08     auction| [LLM] ModelScope 两次尝试均失败，不输出规则结论（调用方只出数据事实）
+12-03 09:28:08     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-03 09:28:08     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-03 09:28:08     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-03 09:28:08     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-03 09:28:08     auction| SLOT auction PUSH True 执行成功
