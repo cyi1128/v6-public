@@ -1829,7 +1829,7 @@ def get_news(n=15):
                 if txt:
                     out.append({'id': str(x.get('id') or i),
                                 'title': txt[:80],
-                                'summary': txt[:90],
+                                'summary': txt,
                                 'ts': x.get('create_time', ''), 'src': '新浪直播'})
             if out:
                 return out
@@ -16996,9 +16996,6 @@ def _dl_ev(text, title=''):
     t = re.sub(r'\s+', '', t)
     if len(t) < 8 and title:
         t = re.sub(r'\s+', '', str(title))
-    if len(t) > 64:
-        _k = t.rfind('。', 0, 64)
-        t = t[:_k + 1] if _k >= 20 else t[:64] + '…'
     if _dl_ev_pan(t):
         return '当日只有盘面异动，公司没披露业务进展'
     return t
@@ -20236,6 +20233,12 @@ def _build_news2h_full():
                 '证据 ' + str(_ev.get('name')) + (' ' + str(_ev.get('code'))
                                                   if _ev.get('code') else '')
                 + ' 的涨停理由「' + str(_ev.get('reason') or '')[:34] + '」</div>')
+        _sum = re.sub(r'\s+', ' ', str((it.get('nw') or {}).get('summary') or '')).strip()
+        _sum = re.sub(r'^(【[^】]{1,80}】)+', '', _sum).strip()
+        _sum_html = ''
+        if _sum and _sum != str(it['title']).strip():
+            _sum_html = ('<div style="font-size:11px;color:#c9d1e0;line-height:1.6;margin-top:3px;">'
+                         + _sum + '</div>')
         _ts = re.sub(r'^\d{4}-\d{1,2}-\d{1,2}\s*', '',
                      str((it.get('nw') or {}).get('ts') or '')).strip()[:11]
         _src = '出处 ' + str(it.get('newsrc') or '7×24') + (('　' + _ts) if _ts else '')
@@ -20247,7 +20250,8 @@ def _build_news2h_full():
                 '<span style="display:inline-block;padding:0 5px;border-radius:6px;border:1px solid ' + tc + ';'
                 'color:' + tc + ';font-size:10px;font-weight:800;margin-right:5px;">' + tier + '</span>'
                 + str(it['title']) + '</div>'
-                '<div style="font-size:11px;color:' + GREY + ';margin-top:3px;">'
+                + _sum_html
+                + '<div style="font-size:11px;color:' + GREY + ';margin-top:3px;">'
                 + str(it.get('cluster') or '非产业') + ' · ' + str(it.get('kind') or '快讯')
                 + '</div>'
                 + _evl
@@ -20466,9 +20470,13 @@ def build_news2h_slim(note=False):
         _mm = _ts[11:16] if len(_ts) >= 16 else (_ts[-5:] if len(_ts) >= 5 else '')
         _src = str(nw.get('src') or '')
         _meta = '　'.join([s for s in (_mm, _src) if s])
+        _sum = re.sub(r'\s+', ' ', str(nw.get('summary') or '')).strip()
+        _sum = re.sub(r'^(【[^】]{1,80}】)+', '', _sum).strip()
         _rows.append('<div style="background:#1b2130;border-left:4px solid ' + _N2H_COL['sec2'] + ';'
                      'border-radius:9px;padding:7px 9px;margin:6px 0;">'
                      '<div style="font-size:12.5px;color:#e2e8f0;line-height:1.6;">' + t + '</div>'
+                     + ('<div style="font-size:11px;color:#c9d1e0;line-height:1.6;margin-top:3px;">'
+                        + _sum + '</div>' if _sum and _sum != t else '')
                      + ('<div style="font-size:10px;color:#6f7787;margin-top:2px;">' + _meta + '</div>'
                         if _meta else '')
                      + '</div>')
