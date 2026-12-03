@@ -119,6 +119,16 @@ FIXED_SLOTS = [
     (21, 38, 'ext', 10, 40),       # 外盘窗口（原先裸靠 cron）
     (22, 38, 'ext', 10, 40),
     (22, 50, 'evening', 20, 60),   # 晚间消息汇总（原先裸靠 cron）
+    # 指数四度空间·半小时档（2026-12-03 用户新增）：交易时段每半小时一次，看指数钱堆在哪、
+    # 谁在涨、领涨那只凭什么涨。
+    # 时点定 :38 / :08 而不是 :45 / :15：pick_slot 里 watch（15 分钟一扫）占 :00/:15/:30/:45，
+    # 正点槽放在 :15/:45 会把那次异动扫描吞掉（v1 漏 10:15/13:15 就是这个原因）。
+    # :38 紧跟 break(:37) 起跑、watch(:30) 已过；:08 紧跟 break(:07)，撞到 hourly/pmopen/
+    # newsfire 宽窗口时它们 lag 更大，会自然顺延（这些槽宽容 60 分钟，不会漏）。
+    # 窗口 6 分钟、最晚补 8 分钟：再晚下一档就到了，旧轮廓没意义；每档只跑 30 秒级，不占段。
+    (9, 38, 'idx30', 6, 8), (10, 8, 'idx30', 6, 8), (10, 38, 'idx30', 6, 8), (11, 8, 'idx30', 6, 8),
+    (11, 38, 'idx30', 6, 8), (13, 8, 'idx30', 6, 8), (13, 38, 'idx30', 6, 8), (14, 8, 'idx30', 6, 8),
+    (14, 38, 'idx30', 6, 8),
     # 盘中突发实时（2026-11-30 用户新增）：每15分钟一扫新突发/政策，仅新事件才推；
     # 偏移 :07/:22/:37/:52 避开 watch 的 :00/:15/:30/:45；late=0 过点不补（突发过时即废）。
     (9, 37, 'break', 6, 0), (9, 52, 'break', 6, 0),
@@ -155,6 +165,7 @@ SLOT_BUDGET = {
     'warn':    (1800, 300, 2400),  # 08:20 起跑
     'watch':   (600, 120, 750),    # 15 分钟一扫，给 12 分钟封顶
     'break':   (600, 120, 750),    # 盘中突发实时，15 分钟一扫
+    'idx30':   (600, 120, 750),    # 指数四度空间，纯规则+腾讯接口，每半小时一档
     'w2s':      (300, 120, 420),   # 09:33 起跑，纯规则不调模型，7 分钟内必须落地
     'open':     (1200, 300, 1500),  # 09:35 起跑，10:00 hourly 之前落地
     'pmopen':   (900, 300, 1200),   # 13:05 起跑，13:30 newsfire 之前落地
@@ -450,6 +461,9 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
         return 'ext|%s|%s' % (today, tag) if tag else None
     if slot == 'break':
         return 'break|%s|%02d%02d' % (today, hour, minute)
+    if slot == 'idx30':
+        # 半小时档按计划时刻分档（主程序 _slot_key 用 V6_SLOT_AT，格式必须一致）
+        return 'idx30|%s|%02d%02d' % (today, hour, minute)
     if slot == 'news2h':
         tag = {(12, 0): '1200', (14, 1): '1400', (16, 0): '1600'}.get((hour, minute))
         return 'news2h|%s|%s' % (today, tag) if tag else None
@@ -905,6 +919,12 @@ def _selftest() -> int:
     expect('ext 21:38 键', slot_done_key(21, 38, 'ext'), f'ext|{_t}|2135')
     expect('pulse 10:20 键', slot_done_key(10, 20, 'pulse'), f'pulse|{_t}|1020')
     expect('pulse 13:50 键', slot_done_key(13, 50, 'pulse'), f'pulse|{_t}|1350')
+    expect('idx30 09:38 键', slot_done_key(9, 38, 'idx30'), f'idx30|{_t}|0938')
+    expect('idx30 14:38 键', slot_done_key(14, 38, 'idx30'), f'idx30|{_t}|1438')
+    # 09:38 / 14:38 必须选中 idx30（:38 紧跟 break:37，不与 watch 的 :45 抢）
+    for _hh, _mm in ((9, 38), (14, 38)):
+        _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
+        expect(f'{_hh:02d}:{_mm:02d} 选中 idx30', _pick, 'idx30')
 
     print(f'\n[SELFTEST] 失败 {fails} 项')
     return 0 if fails == 0 else 1
