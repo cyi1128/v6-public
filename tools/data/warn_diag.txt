@@ -5129,3 +5129,7 @@
 14:53:22 [llm] OK purpose=holiday_ds len=1347
 23:51:13 [llm] OK purpose=ext_window len=616
 00:34:44 [llm] OK purpose=event_dark len=496
+01:12:18 [build_warn] 进入；新闻条数=20
+01:12:18 [build_warn] LLM key: MODELSCOPE=True DEEPSEEK=True
+01:13:16 [llm] OK purpose=warn_news_ds len=4139
+01:13:16 [build_warn] LLM 返回长度=4139
