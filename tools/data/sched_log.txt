@@ -1768,3 +1768,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-04 10:30:06 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-04 10:35:09     newsfire| [newsfire] 待涨关联异常: KeyError('医疗器械')
 12-04 10:35:09     newsfire| SLOT newsfire PUSH True 执行成功; 执行成功
+12-04 10:35:10 持久化(newsfire)：已推送
+12-04 10:35:10 <<< 完成槽位 newsfire，用时 304.8s
+12-04 10:35:11 >>> 执行槽位 risk @ 10:35:11
+12-04 10:35:11 >>> 计划槽时刻 1035（去重键按此生成，防补跑重复推）
+12-04 10:35:11 >>> 预算：LLM 1200s / 单模型 300s / 子进程上限 1500s
+12-04 10:35:19     risk| SLOT risk PUSH True 执行成功
