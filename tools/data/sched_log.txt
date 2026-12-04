@@ -1903,3 +1903,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-04 13:31:45     watch| [intra] 指纹变化 lu=31→31 新进1只 可上车0只 → PUSH True 执行成功
 12-04 13:31:45     watch| SLOT watch PUSH True 执行成功
 12-04 13:31:45     watch| [radar] 今日雷达扫描已推过，跳过
+12-04 13:31:47 持久化(watch)：已推送
+12-04 13:31:47 <<< 完成槽位 watch，用时 96.5s
+12-04 13:35:02 >>> 执行槽位 risk @ 13:35:02
+12-04 13:35:02 >>> 计划槽时刻 1335（去重键按此生成，防补跑重复推）
+12-04 13:35:02 >>> 预算：LLM 1200s / 单模型 300s / 子进程上限 1500s
+12-04 13:35:14     risk| SLOT risk PUSH True 执行成功
