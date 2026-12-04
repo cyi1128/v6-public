@@ -5133,3 +5133,11 @@
 01:12:18 [build_warn] LLM key: MODELSCOPE=True DEEPSEEK=True
 01:13:16 [llm] OK purpose=warn_news_ds len=4139
 01:13:16 [build_warn] LLM 返回长度=4139
+01:27:51 [llm] 全局预算用尽 used=167s purpose=auction
+01:27:51 [llm] 全局预算用尽 used=167s purpose=confirm_ds
+01:28:17 [llm] 全局预算用尽 used=193s purpose=board
+01:28:31 [llm] 全局预算用尽 used=207s purpose=board
+01:28:40 [llm] 全局预算用尽 used=216s purpose=board
+01:28:44 [llm] 全局预算用尽 used=220s purpose=board
+01:28:45 [llm] 全局预算用尽 used=221s purpose=board
+01:28:45 [llm] 全局预算用尽 used=221s purpose=board

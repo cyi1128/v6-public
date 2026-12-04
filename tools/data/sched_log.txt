@@ -1644,3 +1644,14 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-04 09:16:01 >>> 执行槽位 watch @ 09:16:01
 12-04 09:16:01 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-04 09:16:01     watch| SLOT watch: 无异动或构建失败，不推送
+12-04 09:16:03 持久化(watch)：已推送
+12-04 09:16:03 <<< 完成槽位 watch，用时 2.1s
+12-04 09:25:03 >>> 执行槽位 auction @ 09:25:03
+12-04 09:25:03 >>> 计划槽时刻 0925（去重键按此生成，防补跑重复推）
+12-04 09:25:03 >>> 预算：LLM 150s / 单模型 40s / 子进程上限 240s
+12-04 09:28:48     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-04 09:28:48     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-04 09:28:48     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-04 09:28:48     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-04 09:28:48     auction| [au_dig] ollama 不可用: URLError(ConnectionRefusedError(111, 'Connection refused'))
+12-04 09:28:48     auction| SLOT auction PUSH True 执行成功
