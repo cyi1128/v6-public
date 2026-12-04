@@ -2063,3 +2063,13 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-04 15:35:01 >>> 计划槽时刻 1535（去重键按此生成，防补跑重复推）
 12-04 15:35:01 >>> 预算：LLM 300s / 单模型 120s / 子进程上限 420s
 12-04 15:35:04     health| SLOT health PUSH True 执行成功
+12-04 15:35:05 持久化(health)：已推送
+12-04 15:35:05 <<< 完成槽位 health，用时 4.1s
+12-04 15:40:05 >>> 执行槽位 pool @ 15:40:05
+12-04 15:40:05 >>> 计划槽时刻 1540（去重键按此生成，防补跑重复推）
+12-04 15:40:05 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+12-04 15:47:11     pool| [stock_f10] survey 失败: 000158 Expecting value: line 1 column 1 (char 0)
+12-04 15:47:11     pool| [stock_f10] conception 失败: 603956 Expecting value: line 1 column 1 (char 0)
+12-04 15:47:11     pool| [stock_f10] survey 失败: 603886 Expecting value: line 1 column 1 (char 0)
+12-04 15:47:11     pool| [stock_f10] conception 失败: 603886 Expecting value: line 1 column 1 (char 0)
+12-04 15:47:11     pool| SLOT pool PUSH True 执行成功
