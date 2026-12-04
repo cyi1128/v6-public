@@ -2073,3 +2073,11 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-04 15:47:11     pool| [stock_f10] survey 失败: 603886 Expecting value: line 1 column 1 (char 0)
 12-04 15:47:11     pool| [stock_f10] conception 失败: 603886 Expecting value: line 1 column 1 (char 0)
 12-04 15:47:11     pool| SLOT pool PUSH True 执行成功
+12-04 15:47:13 持久化(pool)：已推送
+12-04 15:47:13 <<< 完成槽位 pool，用时 427.1s
+12-04 16:03:15 心跳已刷新至 2026-12-04T16:03:13+08:00
+12-04 16:19:17 心跳已刷新至 2026-12-04T16:19:16+08:00
+12-04 16:25:02 >>> 执行槽位 darkline @ 16:25:02
+12-04 16:25:02 >>> 计划槽时刻 1625（去重键按此生成，防补跑重复推）
+12-04 16:25:02 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-04 16:29:55     darkline| SLOT darkline PUSH True 执行成功
