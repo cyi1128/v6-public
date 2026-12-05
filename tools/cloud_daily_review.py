@@ -27466,8 +27466,6 @@ def _open_brief(s_, i, mine=None, heat=None):
     _tags_html = ''.join('<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 6px;margin-right:5px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
-    _tgr = _ths_reason_get(code) or ('', '', [], [])
-    _read = _au_bid_read(code, name, (_tgr[1] or _lab), (heat or _zt_heat()), pct, f, _tgr[0])
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
@@ -27492,7 +27490,7 @@ def _open_brief(s_, i, mine=None, heat=None):
             '纪律：回踩现价下 2%% 到 3%% 接，跌破买入价 5%% 走。</div>'
             '<div style="margin-top:5px;">%s</div></div>'
             % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _read + _body + _ths, _tags_html))
+               GREY, _meta, _body + _ths, _tags_html))
 
 
 def _au_block(s_, i, mine=None, heat=None, no_llm=False):
@@ -27510,8 +27508,6 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
     _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
-    _tgr = _ths_reason_get(code) or ('', '', [], [])
-    _read = _au_bid_read(code, name, (_tgr[1] or _lab), (heat or _zt_heat()), pct, f, _tgr[0])
     # —— v47 同花顺式异动解读：标签标题 + 行业原因(真实快讯) + 公司原因(公告/主营)，禁 F10 概念理由 ——
     _biz_items, _zt = [], []   # 只放同花顺原文，不再为主营构成额外取数
     # 同花顺原文已在 _dig；查不到时才用公告兜底
@@ -27537,7 +27533,7 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             '%s'
             '<div style="margin-top:6px;">%s</div></div>'
             % (GREY, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _read + _body + _zt_html + _zt_body, _tags_html))
+               GREY, _meta, _body + _zt_html + _zt_body, _tags_html))
 
 
 def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None,
