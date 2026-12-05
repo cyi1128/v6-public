@@ -99,6 +99,7 @@ FIXED_SLOTS = [
     (10, 20, 'pulse', 15, 60),      # 盘中全景四览（涨跌全景/板块轮动/技术池/暗线）
     (10, 30, 'newsfire', 20, 60),  # 新闻发酵
     (10, 35, 'risk', 20, 60),      # 风险体检（绿档静默）
+    (10, 45, 'flow', 6, 0),
     (11, 0, 'hourly', 20, 60),
     (11, 30, 'noon', 20, 60),      # 午间作战
     (11, 40, 'news', 20, 60),      # 午间事件简报
@@ -118,8 +119,6 @@ FIXED_SLOTS = [
     (17, 0, 'atrack', 20, 60),      # 竞价账本·15个交易日跟踪（2026-11-29 新增，替代周日因子体检；窗口 17:00-17:20）  # 暗线情报与爆发点预警（收盘后挖次日可跟踪的暗线）
     (17, 20, 'sigbook', 20, 60),   # 信号账本·模块成色（2026-12-03 新增）：所有卡点的票统一结算，
                                    #   T+5 按收盘/止损出场算，17:00 账本跑完接着出这张，回答哪张卡在赚钱
-    (15, 35, 'health', 8, 20),     # 推送巡检：今天的槽齐不齐、有没有重跑、哪路取数失败（2026-12-03 新增）
-                                   #   原 15:35 news 与 15:10 那条只隔 25 分钟，同一件事推两遍，砍掉
     (15, 40, 'pool', 20, 60),      # 双池选股（周期池/五日线池，2026-11-22 用户新增）
     (20, 5, 'notice', 20, 90),     # 20:05 全市场公告利好晚报（2026-11-16 用户新增：晚间复盘当天
                                    #   盘后到次日披露的全市场公告，只挑对个股有实质利好的）
@@ -143,6 +142,11 @@ FIXED_SLOTS = [
     (11, 7, 'break', 6, 0), (11, 22, 'break', 6, 0),
     (13, 7, 'break', 6, 0), (13, 22, 'break', 6, 0), (13, 37, 'break', 6, 0), (13, 52, 'break', 6, 0),
     (14, 7, 'break', 6, 0), (14, 22, 'break', 6, 0), (14, 37, 'break', 6, 0), (14, 52, 'break', 6, 0),
+    # 盘中买点·实时（2026-12-03 新增）：昨日涨停、今日回踩 1%~3% 黄金坑的票，扫到就推、无新买点静默。
+    # 时点 :42 紧跟 break(:37) 起跑、避开 watch(:45) 与 hourly/pmopen/newsfire 的整点/:30 宽窗口；
+    # 三档 10:42（上午分时约 72 根，滚动四度空间可出图）/13:42/14:42（避开 14:50 tail3）。
+    # 每档只扫一次、窗口 6 分钟、最晚补 15 分钟；过点不补（盘中买点时效短）。
+    (10, 42, 'buypoint', 6, 15), (13, 42, 'buypoint', 6, 15), (14, 42, 'buypoint', 6, 15),
 ]
 
 # 班次：(起, 止, 名称) 分钟制
@@ -173,6 +177,7 @@ SLOT_BUDGET = {
     'watch':   (600, 120, 750),    # 15 分钟一扫，给 12 分钟封顶
     'break':   (600, 120, 750),    # 盘中突发实时，15 分钟一扫
     'idx30':   (600, 120, 750),    # 指数四度空间，纯规则+腾讯接口，每半小时一档
+    'buypoint': (600, 120, 750),   # 盘中买点，纯规则+腾讯接口，每档扫昨日首板回踩，不调模型
     'w2s':      (300, 120, 420),   # 09:33 起跑，纯规则不调模型，7 分钟内必须落地
     'open':     (1200, 300, 1500),  # 09:35 起跑，10:00 hourly 之前落地
     'pmopen':   (900, 300, 1200),   # 13:10 起跑，13:30 newsfire 之前落地
@@ -191,8 +196,8 @@ SLOT_BUDGET = {
     'pulse':   (1800, 300, 2400),
     'pool':    (900, 300, 1200),   # 全市场日K并发，纯代码算选股，不需要 LLM
     'atrack':  (900, 180, 1200),   # 竞价账本：全量日K逐笔结算 + 一句模型结论
+    'flow':    (600, 120, 750),    # 资金异动雷达：两路新浪板块资金流，纯规则
     'sigbook': (900, 180, 1200),   # 信号账本：逐笔拉日K结算，纯规则，比 atrack 轻
-    'health':  (300, 120, 420),    # 推送巡检：只读状态文件 + 日志，秒级
     'stage':   (600, 120, 750),    # 主线档位：东财三池 + 指数，纯规则
     'ext':     (1200, 300, 1500),
     'evening': (1800, 300, 2400),
@@ -474,6 +479,9 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
     if slot == 'idx30':
         # 半小时档按计划时刻分档（主程序 _slot_key 用 V6_SLOT_AT，格式必须一致）
         return 'idx30|%s|%02d%02d' % (today, hour, minute)
+    if slot == 'buypoint':
+        # 盘中买点一天 3 档，按计划时刻分档（与主程序 _slot_key 的 buypoint 分支一致）
+        return 'buypoint|%s|%02d%02d' % (today, hour, minute)
     if slot == 'news2h':
         tag = {(12, 0): '1200', (14, 1): '1400', (16, 0): '1600'}.get((hour, minute))
         return 'news2h|%s|%s' % (today, tag) if tag else None
@@ -925,16 +933,22 @@ def _selftest() -> int:
     _t = datetime.datetime.now(BJ).strftime('%Y-%m-%d')
     expect('hourly 键', slot_done_key(10, 0, 'hourly'), f'hourly|{_t}|10')
     expect('news 11:40 键', slot_done_key(11, 40, 'news'), f'news|{_t}|1140')
-    expect('health 15:35 键', slot_done_key(15, 35, 'health'), f'health|{_t}')
     expect('ext 21:38 键', slot_done_key(21, 38, 'ext'), f'ext|{_t}|2135')
     expect('pulse 10:20 键', slot_done_key(10, 20, 'pulse'), f'pulse|{_t}|1020')
     expect('pulse 13:50 键', slot_done_key(13, 50, 'pulse'), f'pulse|{_t}|1350')
     expect('idx30 09:38 键', slot_done_key(9, 38, 'idx30'), f'idx30|{_t}|0938')
     expect('idx30 14:38 键', slot_done_key(14, 38, 'idx30'), f'idx30|{_t}|1438')
+    expect('buypoint 10:42 键', slot_done_key(10, 42, 'buypoint'), f'buypoint|{_t}|1042')
+    expect('buypoint 13:42 键', slot_done_key(13, 42, 'buypoint'), f'buypoint|{_t}|1342')
+    expect('buypoint 14:42 键', slot_done_key(14, 42, 'buypoint'), f'buypoint|{_t}|1442')
     # 09:38 / 14:38 必须选中 idx30（:38 紧跟 break:37，不与 watch 的 :45 抢）
     for _hh, _mm in ((9, 38), (14, 38)):
         _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
         expect(f'{_hh:02d}:{_mm:02d} 选中 idx30', _pick, 'idx30')
+    # 10:42 / 13:42 / 14:42 必须选中 buypoint（:42 紧跟 break:37，不与 watch 的 :45 抢）
+    for _hh, _mm in ((10, 42), (13, 42), (14, 42)):
+        _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
+        expect(f'{_hh:02d}:{_mm:02d} 选中 buypoint', _pick, 'buypoint')
 
     print(f'\n[SELFTEST] 失败 {fails} 项')
     return 0 if fails == 0 else 1
