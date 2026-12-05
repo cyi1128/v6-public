@@ -3446,6 +3446,15 @@ def _safe_industry(v):
 _CLIST_PAGES = 0
 
 
+def _mv_yi(v):
+    """东财市值字段（元）→ 亿元。'-'、None、科学计数法（1.2e11）都安全，异常回 0。"""
+    try:
+        x = float(v)
+        return x / 1e8 if x > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
 def _clist_gainers():
     """全市场涨幅榜（仅沪深主板+创业板，剔除科创/北交所）。失败返回 []。https 优先，失败换 http。
     分页取数 pn=1..3：东财 clist 单页实际只返回前 100（pz=600 也会被截断），
@@ -3459,7 +3468,7 @@ def _clist_gainers():
         for pn in (1, 2, 3):
             url = (scheme + '://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
                    '&fid=f3&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
-                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f26,f127') % pn
+                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f21,f26,f127') % pn
             _rows = None
             for _try in (1, 2, 3):
                 try:
@@ -3518,6 +3527,8 @@ def _clist_gainers():
                     'prev': float(x.get('f18') or 0),
                     'list_date': str(x.get('f26') or ''),
                     'industry': _safe_industry(x.get('f127')),
+                    'cap': _mv_yi(x.get('f20')),    # 总市值(亿)
+                    'fcap': _mv_yi(x.get('f21')),   # 流通市值(亿)
                 })
             except Exception:
                 continue
@@ -3563,7 +3574,7 @@ def _clist_early():
         for pn in (1, 2):
             url = (scheme + '://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
                    '&fid=f10&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
-                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f26,f127') % pn
+                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f21,f26,f127') % pn
             try:
                 txt, ok = _getm(url, 'clist_early')
                 if not ok or not txt:
@@ -3694,7 +3705,7 @@ def _clist_losers():
         for pn in (1, 2, 3):
             url = (scheme + '://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=0&np=1&fltt=2&invt=2'
                    '&fid=f3&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
-                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f26,f127') % pn
+                   '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f21,f26,f127') % pn
             _rows = None
             for _try in (1, 2, 3):
                 try:
@@ -3839,15 +3850,22 @@ def _auction_cheap_pass(s, today):
                 return False
         except Exception:
             pass
-    # 高开幅度区间：主板 2%~7%，创业板 4%~8.5%
-    # 2026-11-28 创业板实测（本周63只20cm涨停+24只炸板）：4~6%高开封住率80%、6~8.5% 100%、>8.5% 只有43%，
-    # 高开>8.5% 在20cm板上要当日再拉11%才封板，属竞价透支区，上限由14%收到8.5%。
-    lo, hi = (2, 7) if s['board'] == 'main' else (4, 8.5)
-    if not (lo <= s['pct'] <= hi):
+    # 2026-12-05 用户指令：闸门改成同花顺「动态选股」竞价字段组，阈值取既定口径
+    # ① 竞价涨幅 2.5%~7.5%（两板统一，相对昨收）
+    if not (2.5 <= s['pct'] <= 7.5):
         return False
-    # 换手率：主板 0.5%~15%，创业板 ≤30%
-    turn_max = 30.0 if s['board'] == 'gem' else 15.0
-    if not (0.5 <= s['turn'] <= turn_max):
+    # ② 换手率 0.5%~30%
+    if not (0.5 <= s['turn'] <= 30.0):
+        return False
+    # ③ 量比 ≥1.5（取不到按未取得剔除，不猜）
+    if float(s.get('lb') or 0) < 1.5:
+        return False
+    # ④ 竞价成交额 ≥1000万
+    if float(s.get('amount') or 0) < 1.0e7:
+        return False
+    # ⑤ 总市值 30~800亿（cap 单位亿；该源未带市值字段时放行，卡面注明）
+    _cap = float(s.get('cap') or 0)
+    if _cap > 0 and not (30.0 <= _cap <= 800.0):
         return False
     return True
 
@@ -3929,6 +3947,32 @@ def _au_pos_of(c6, px):
         return None
 
 
+def _au_batch_cap(codes):
+    """腾讯批量补总市值（f45，单位亿）。一次 60 只，失败返回已取到的部分。"""
+    out = {}
+    if not codes:
+        return out
+    cs = [('sh' if str(c).startswith('6') else 'sz') + str(c) for c in codes]
+    for i in range(0, len(cs), 60):
+        try:
+            txt, ok = _getm('http://qt.gtimg.cn/q=' + ','.join(cs[i:i + 60]), 'au_cap', encoding='gbk')
+            if not ok or not txt:
+                continue
+            for line in txt.strip().split(';'):
+                if '~' not in line:
+                    continue
+                f = line.split('~')
+                try:
+                    v = float(f[45] or 0)
+                    if v > 0:
+                        out[str(f[2])] = v
+                except Exception:
+                    pass
+        except Exception:
+            continue
+    return out
+
+
 def _auction_filter(rows, zt_lbc=None):
     """硬过滤：仅沪深主板+创业板；剔除ST/退市、次新(<365天)、高开/换手区间外、
     竞价量/昨量不足（主板<8%/创业<12%）、近5日累计涨幅>25%（连板龙头除外）。
@@ -3940,6 +3984,23 @@ def _auction_filter(rows, zt_lbc=None):
         today = date(yy, mm, dd)
     except Exception:
         today = None
+    # 2026-12-05：市值条件兜底——东财 clist 没带 f20 时批量走腾讯补，
+    # 否则「总市值30~800亿」这条对全池空转，卡面写着筛了其实没筛。
+    try:
+        _noc = [str(x.get('code') or '') for x in rows
+                if x.get('code') and _auction_cheap_pass(x, today) and float(x.get('cap') or 0) <= 0]
+        if _noc:
+            _cm = _au_batch_cap(_noc)
+            _hit = 0
+            for x in rows:
+                if float(x.get('cap') or 0) <= 0:
+                    _v = _cm.get(str(x.get('code') or ''))
+                    if _v:
+                        x['cap'] = _v
+                        _hit += 1
+            print('[auction] 市值兜底 %d/%d 只' % (_hit, len(_noc)))
+    except Exception as _me:
+        print('[auction] 市值兜底异常', repr(_me)[:50])
     for s in rows:
         if not _auction_cheap_pass(s, today):
             continue
@@ -3952,7 +4013,7 @@ def _auction_filter(rows, zt_lbc=None):
                 vq = (s['vol'] * 100) / float(arr[-2][5]) * 100
                 # 显示用同口径换算成真实占比%（原式把「手/手」又乘了 100，是真实值的 100 倍；闸门判定不动）
                 s['_vqr'] = round(vq / 100.0, 2)
-                vq_min = 8.0 if s['board'] == 'main' else 12.0
+                vq_min = 4.5   # 2026-12-05 同花顺「竞价比」口径：竞价量/昨日量 ≥4.5%
                 if vq < vq_min:
                     continue
         except Exception:
@@ -9007,6 +9068,16 @@ def build_auction(title='竞价观察'):
                  'border-radius:8px;font-size:14px;color:#e9ecef;">'
                  '符合筛选 <b style="color:%s;font-size:17px;">%d</b> 只</div>'
                  % (GOLD, GOLD, len(tops or [])))
+    try:
+        _cap_n = sum(1 for _s9 in rows_all if float(_s9.get('cap') or 0) > 0)
+    except Exception:
+        _cap_n = 0
+    _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#8a93a3;line-height:1.7;">'
+                  '筛选口径（同花顺动态选股·竞价）：竞价涨幅 2.5~7.5% · 量比 ≥1.5 · 换手 0.5~30% · '
+                  '竞价额 ≥1000万 · 竞价量/昨量 ≥4.5% · 总市值 30~800亿 · 主板/创业板、非ST、上市满1年'
+                  '<br>委比：本数据源不提供竞价委比，该条不设，不拿别的指标冒充。'
+                  + ('' if _cap_n else '<br>市值：本次数据源未带总市值，30~800亿这条未生效，不假装筛过。')
+                  + '</div>')
     # —— 前三只速览 ——
     _brief = []
     for _i6, _s6 in enumerate((tops or [])[:3], 1):
@@ -9055,7 +9126,7 @@ def build_auction(title='竞价观察'):
         _page_note = ''
     # 2026-12-02 用户指令：只留个股和个股信息，规则性板块（情绪周期/档位建议/漏斗链/仓位公式）全部不印
     _brief_n = min(3, len(tops or []))
-    inner = (_own_html + _cnt_line
+    inner = (_own_html + _cnt_line + _cond_line
              + ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
                 '🎯 速览（前 %d 只）</div>' % _brief_n + (''.join(_brief) if _brief else
                 '<div style="font-size:12.5px;color:#9aa4b2;">今天没有票过闸门。</div>'))
