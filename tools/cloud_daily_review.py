@@ -27323,23 +27323,27 @@ _AU_BID_READ_CACHE = {}
 
 _AU_BAD_KW = ('AI', '人工智能', '机器人', '国产', '消费', '业绩', '科技', '芯片', '汽车',
               '医药', '电池', '智能', '电子', '材料', '设备', '行业', '板块', '概念',
-              '市场', '公司', '增长', '出口', '进口', '金融', '能源')
-
-_AU_AWAY_NEWS = ('美股', '非农', '隔夜', '纳指', '道指', '标普', '原油', '黄金', '美元')
-
-
-_AU_BAD_KW = ('AI', '人工智能', '机器人', '国产', '消费', '业绩', '科技', '芯片', '汽车',
-              '医药', '电池', '智能', '电子', '材料', '设备', '行业', '板块', '概念',
               '市场', '公司', '增长', '出口', '进口', '金融', '能源', '三季报', '年报')
 
 _AU_AWAY_NEWS = ('美股', '非农', '隔夜', '纳指', '道指', '标普', '原油', '黄金', '美元',
                  '调查', '处罚', '诉讼', '立案', '减持', '退市', '风险警示', '造假', '暴跌')
 
 
+def _au_bid_biz(comp):
+    """从同花顺公司原因里挑一条讲真业务的句子，只删不改。"""
+    _kw = ('营收', '占比', '产能', '量产', '合同', '净利', '订单', '出货', '并网', '投产',
+           '市占', '毛利', '交付', '万吨', '万台', '亿元')
+    for x in (comp or []):
+        for seg in re.split(r'[。；]', str(x)):
+            seg = re.sub(r'^据[^，。]{0,26}[，,：:]', '', seg).strip('，,、 ')
+            if len(seg) >= 14 and any(k in seg for k in _kw):
+                return _au_news_trim(seg, 76)
+    return ''
+
+
 def _au_bid_read(code, name, topic, heat, pct, f, day=''):
-    """竞价解读：今天的消息面 → 它挂的这条线 → 它自己的竞价。
-    只用同花顺给这只票的题材词去撞当日快讯，撞上就引原文，撞不上就说没有；
-    不拿泛概念硬套一条无关新闻。"""
+    """竞价解读三句人话：价量啥意思 → 这一笔占昨天多少 → 买卖谁急、它炒的是什么。
+    数字全部来自当日快照，比喻只解释数字，不编事实。"""
     import datetime as _d
     _k = str(code)
     if _k in _AU_BID_READ_CACHE:
@@ -27347,93 +27351,100 @@ def _au_bid_read(code, name, topic, heat, pct, f, day=''):
     now = _bj_now()
     if getattr(now, 'tzinfo', None):
         now = now.replace(tzinfo=None)
-    lo = now - _d.timedelta(hours=26)
+    _tail = str(code)[-2:]
+    _v = int(_tail) % 3 if _tail.isdigit() else 0
+    _pct = float(pct or 0)
+    _lb = float(f.get('lb') or 0)
+    _vq = f.get('vq')
+    _pp = '%+.2f%%' % _pct
+    _G = 'color:#e9d18a;'
+    S = []
+
+    if _pct > 0 and _lb >= 10:
+        _t = ['开盘就 <b style="%s">%s</b>，量比 <b style="%s">%.2f</b>，比平时热闹 %.0f 倍，抢的人不少。' % (_G, _pp, _G, _lb, _lb),
+              '<b style="%s">%s</b> 的高开配 %.2f 的量比，开盘这一下比平常活跃 %.0f 倍。' % (_G, _pp, _lb, _lb),
+              '还没正式开盘就 <b style="%s">%s</b>，量比 %.2f，等于平时 %.0f 倍的人在排队。' % (_G, _pp, _lb, _lb)]
+        S.append(_t[_v])
+    elif _pct > 0 and _lb >= 5:
+        _t = ['<b style="%s">%s</b>，量比 <b style="%s">%.2f</b>，比平时活跃 %.0f 倍，有人提前动手了。' % (_G, _pp, _G, _lb, _lb),
+              '开盘 <b style="%s">%s</b> 配 %.2f 的量比，热度上来了，还没到抢的程度。' % (_G, _pp, _lb),
+              '<b style="%s">%s</b>，量比 %.2f，资金先来占了个位。' % (_G, _pp, _lb)]
+        S.append(_t[_v])
+    elif _pct > 0 and _lb >= 2:
+        S.append('<b style="%s">%s</b>，量比 <b style="%s">%.2f</b>，只比平时稍活跃，试盘的成分大。'
+                 % (_G, _pp, _G, _lb))
+    elif _pct > 0:
+        S.append('<b style="%s">%s</b>，量比只有 <b style="%s">%.2f</b>，价格是挂上去的，不是买上去的。'
+                 % (_G, _pp, _G, _lb))
+    elif _pct < 0 and _lb >= 5:
+        S.append('<b style="color:#8bc34a;">%s</b> 的低开还配 <b style="color:#8bc34a;">%.2f</b> 的量比，'
+                 '是有人赶在开盘前往外走。' % (_pp, _lb))
+    elif _pct < 0 and _lb >= 2:
+        S.append('<b style="color:#8bc34a;">%s</b>，量比 <b style="color:#8bc34a;">%.2f</b>，低开还有量往外走。'
+                 % (_pp, _lb))
+    elif _pct < 0:
+        S.append('<b style="color:#8bc34a;">%s</b>，量比 <b style="color:#8bc34a;">%.2f</b>，低开没人抢，冷处理。'
+                 % (_pp, _lb))
+    else:
+        S.append('平开，量比 <b style="%s">%.2f</b>，等开盘见分晓。' % (_G, _lb))
+
+    if _vq is not None:
+        if _vq >= 80:
+            S.append('竞价这一笔就抵上昨天全天的 <b style="color:#66d9e8;">%.0f%%</b>，出手不轻。' % _vq)
+        elif _vq >= 40:
+            S.append('竞价这一笔顶了昨天全天成交的 <b style="color:#66d9e8;">%.0f%%</b>。' % _vq)
+        elif _vq >= 15:
+            S.append('竞价只占昨天全天的 <b style="color:#66d9e8;">%.0f%%</b>，还在试。' % _vq)
+        else:
+            S.append('竞价量只有昨天全天的 <b style="color:#66d9e8;">%.0f%%</b>，大钱还没进场。' % _vq)
+
+    _tg = str(topic or '').strip()
+    _biz = _au_bid_biz((_ths_reason_get(code) or ('', '', [], []))[3])
+    _who = ('买的人比卖的人急' if _pct > 0 else ('卖的人比买的人急' if _pct < 0 else '多空暂时打平'))
+    if _tg:
+        S.append('价和量摆一起看，是%s；它这条线炒的是 <b style="%s">%s</b>%s'
+                 % (_who, _G, _tg, ('，实底子是 %s。' % _biz) if _biz else '。'))
+    elif _biz:
+        S.append('价和量摆一起看，是%s；它自己的底子是 %s。' % (_who, _biz))
+
+    kws = []
+    for w in re.split(r'[+＋、/,，]', _tg):
+        w = str(w or '').strip()
+        if len(w) >= 3 and w not in _AU_BAD_KW and w not in kws:
+            kws.append(w)
     try:
         news = _au_news_deep() or []
     except Exception:
         news = []
-
-    def _tm(nw):
+    _lo = now - _d.timedelta(hours=26)
+    _hit = ''
+    for nw in news:
         ts = str(nw.get('ts') or '')
-        for fmt, ln in (('%Y-%m-%d %H:%M:%S', 19), ('%Y-%m-%d %H:%M', 16)):
+        try:
+            tt = _d.datetime.strptime(ts[:19], '%Y-%m-%d %H:%M:%S')
+        except Exception:
             try:
-                return _d.datetime.strptime(ts[:ln], fmt)
+                tt = _d.datetime.strptime(ts[:16], '%Y-%m-%d %H:%M')
             except Exception:
                 continue
-        return None
-
-    kws = []
-    for w in re.split(r'[+＋、/,，]', str(topic or '')):
-        w = str(w or '').strip()
-        if len(w) >= 3 and w not in _AU_BAD_KW and w not in kws:
-            kws.append(w)
-
-    _hn = _ht = None
-    for nw in news:
-        tt = _tm(nw)
-        if not tt or not (lo <= tt <= now):
+        if not (_lo <= tt <= now):
             continue
         _ti = str(nw.get('title') or '')
         _su = str(nw.get('summary') or '')
         if name and (name in _ti or name in _su):
-            _hn = (tt.strftime('%H:%M'), _au_news_trim(_ti or _su, 54))
+            _hit = '%s 的快讯点了它：「%s」。' % (tt.strftime('%H:%M'), _au_news_trim(_ti or _su, 46))
             break
-        if _ht is None and not any(a in (_ti + _su) for a in _AU_AWAY_NEWS):
-            _hk = next((k for k in kws if k in _ti), '') or next((k for k in kws if k in _su), '')
+        if not _hit and not any(a in (_ti + _su) for a in _AU_AWAY_NEWS):
+            _hk = next((k for k in kws if k in _ti), '')
             if _hk:
-                _ht = (tt.strftime('%H:%M'), _au_news_trim(_ti or _su, 54), _hk)
+                _hit = '%s 还有一条讲%s的消息：「%s」。' % (tt.strftime('%H:%M'), _hk, _au_news_trim(_ti, 46))
+    if _hit:
+        S.append('<span style="color:#9fd3e0;">%s</span>' % _hit)
 
-    line = None
-    try:
-        for k in kws[:3]:
-            line = _au_heat_find(heat, k)
-            if line:
-                break
-    except Exception:
-        line = None
-    _ln, _lv = (line if line else ('', {}))
-    _lnum = int((_lv or {}).get('n') or 0)
-    _leg = ((_lv or {}).get('eg') or [])
-    _lday = str((_lv or {}).get('day') or '')
-    _p = '%+.2f%%' % float(pct or 0)
-    _today = kws[0] if kws else '它这条线'
-    _hm = now.strftime('%H:%M')
-    _lb = ('%.2f' % f['lb']) if f.get('lb') else '—'
-
-    S = []
-    if _hn:
-        S.append('<span style="color:#9fd3e0;">%s 的快讯直接点了它</span>：「%s」。' % (_hn[0], _hn[1]))
-        if _lnum:
-            S.append('它挂的<b style="color:#e9d18a;">%s</b>%s %d 家封板%s，%s。'
-                     % (_ln, _lday, _lnum, ('（%s）' % '、'.join(_leg[:2])) if _leg else '',
-                        '它自己也在这批里' if name in _leg else '它在跟涨位，没进名单'))
-        S.append('竞价 %s，量比 %s。' % (_p, _lb))
-    elif _ht:
-        S.append('<span style="color:#9fd3e0;">%s 有一条讲<b style="color:#e9d18a;">%s</b>的消息</span>：「%s」。'
-                 % (_ht[0], _ht[2], _ht[1]))
-        if _lnum:
-            S.append('这条线%s %d 家封板%s，%s。'
-                     % (_lday, _lnum, ('（%s）' % '、'.join(_leg[:2])) if _leg else '',
-                        '它自己也在名单里' if name in _leg else '它在跟涨位'))
-        S.append('竞价 %s，量比 %s。' % (_p, _lb))
-    elif _lnum:
-        S.append('到 %s 这会儿，快讯里没有点它、也没有直接讲它题材的。' % _hm)
-        S.append('它挂的<b style="color:#e9d18a;">%s</b>%s %d 家封板%s，%s。'
-                 % (_ln, _lday, _lnum, ('（%s）' % '、'.join(_leg[:2])) if _leg else '',
-                    '它自己也在名单里' if name in _leg else '它在跟涨位'))
-        S.append('竞价 %s，量比 %s，消息面这块没有直接由头。' % (_p, _lb))
-    else:
-        S.append('到 %s 这会儿，快讯里没有点它、也没有直接讲它题材的。' % _hm)
-        if day and len(str(day)) == 8:
-            S.append('它这条线最近一次被点火是 %s-%s-%s，今天没有新消息。'
-                     % (str(day)[:4], str(day)[4:6], str(day)[6:]))
-        else:
-            S.append('它这条线今天也没有成片的板。')
-        S.append('竞价 %s，量比 %s，只能按量价看。' % (_p, _lb))
     h = ('<div style="margin-top:6px;background:#0f1720;border-left:3px solid #66d9e8;'
          'border-radius:6px;padding:6px 8px;">'
          '<div style="font-size:11px;color:#66d9e8;line-height:1.6;">竞价解读'
-         '<span style="color:#5c6675;"> · 消息对不上这条线就直说</span></div>'
+         '<span style="color:#5c6675;"> · 价量翻人话，落到它的题材上</span></div>'
          '<div style="font-size:12.5px;color:#dfe4ee;line-height:1.76;margin-top:2px;">%s</div></div>'
          % ''.join(S))
     _AU_BID_READ_CACHE[_k] = h
