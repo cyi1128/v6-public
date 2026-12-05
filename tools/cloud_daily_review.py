@@ -27192,6 +27192,10 @@ def _ths_plain(tag, ind, comp):
             y = re.sub(r'^\d{4}年\d{1,2}月\d{1,2}日[，,：:]?', '', y)
             return y.strip('，,。；;、 ')
         x = _strip(x)
+        _ss = [y for y in re.split(r'。', x) if len(y) >= 8]
+        if len(_ss) >= 2:
+            _cc = [y for y in _ss if '公司' in y] or _ss
+            x = _strip(max(_cc, key=len))
         if len(x) <= n:
             return x
         sents = [y for y in re.split(r'。', x) if len(y) >= 8]
@@ -27314,6 +27318,128 @@ def _ths_reason_html(code, pct=None, is_today_zt=False):
     return ''.join(h)
 
 
+_AU_BID_READ_CACHE = {}
+
+
+_AU_BAD_KW = ('AI', '人工智能', '机器人', '国产', '消费', '业绩', '科技', '芯片', '汽车',
+              '医药', '电池', '智能', '电子', '材料', '设备', '行业', '板块', '概念',
+              '市场', '公司', '增长', '出口', '进口', '金融', '能源')
+
+_AU_AWAY_NEWS = ('美股', '非农', '隔夜', '纳指', '道指', '标普', '原油', '黄金', '美元')
+
+
+_AU_BAD_KW = ('AI', '人工智能', '机器人', '国产', '消费', '业绩', '科技', '芯片', '汽车',
+              '医药', '电池', '智能', '电子', '材料', '设备', '行业', '板块', '概念',
+              '市场', '公司', '增长', '出口', '进口', '金融', '能源', '三季报', '年报')
+
+_AU_AWAY_NEWS = ('美股', '非农', '隔夜', '纳指', '道指', '标普', '原油', '黄金', '美元',
+                 '调查', '处罚', '诉讼', '立案', '减持', '退市', '风险警示', '造假', '暴跌')
+
+
+def _au_bid_read(code, name, topic, heat, pct, f, day=''):
+    """竞价解读：今天的消息面 → 它挂的这条线 → 它自己的竞价。
+    只用同花顺给这只票的题材词去撞当日快讯，撞上就引原文，撞不上就说没有；
+    不拿泛概念硬套一条无关新闻。"""
+    import datetime as _d
+    _k = str(code)
+    if _k in _AU_BID_READ_CACHE:
+        return _AU_BID_READ_CACHE[_k]
+    now = _bj_now()
+    if getattr(now, 'tzinfo', None):
+        now = now.replace(tzinfo=None)
+    lo = now - _d.timedelta(hours=26)
+    try:
+        news = _au_news_deep() or []
+    except Exception:
+        news = []
+
+    def _tm(nw):
+        ts = str(nw.get('ts') or '')
+        for fmt, ln in (('%Y-%m-%d %H:%M:%S', 19), ('%Y-%m-%d %H:%M', 16)):
+            try:
+                return _d.datetime.strptime(ts[:ln], fmt)
+            except Exception:
+                continue
+        return None
+
+    kws = []
+    for w in re.split(r'[+＋、/,，]', str(topic or '')):
+        w = str(w or '').strip()
+        if len(w) >= 3 and w not in _AU_BAD_KW and w not in kws:
+            kws.append(w)
+
+    _hn = _ht = None
+    for nw in news:
+        tt = _tm(nw)
+        if not tt or not (lo <= tt <= now):
+            continue
+        _ti = str(nw.get('title') or '')
+        _su = str(nw.get('summary') or '')
+        if name and (name in _ti or name in _su):
+            _hn = (tt.strftime('%H:%M'), _au_news_trim(_ti or _su, 54))
+            break
+        if _ht is None and not any(a in (_ti + _su) for a in _AU_AWAY_NEWS):
+            _hk = next((k for k in kws if k in _ti), '') or next((k for k in kws if k in _su), '')
+            if _hk:
+                _ht = (tt.strftime('%H:%M'), _au_news_trim(_ti or _su, 54), _hk)
+
+    line = None
+    try:
+        for k in kws[:3]:
+            line = _au_heat_find(heat, k)
+            if line:
+                break
+    except Exception:
+        line = None
+    _ln, _lv = (line if line else ('', {}))
+    _lnum = int((_lv or {}).get('n') or 0)
+    _leg = ((_lv or {}).get('eg') or [])
+    _lday = str((_lv or {}).get('day') or '')
+    _p = '%+.2f%%' % float(pct or 0)
+    _today = kws[0] if kws else '它这条线'
+    _hm = now.strftime('%H:%M')
+    _lb = ('%.2f' % f['lb']) if f.get('lb') else '—'
+
+    S = []
+    if _hn:
+        S.append('<span style="color:#9fd3e0;">%s 的快讯直接点了它</span>：「%s」。' % (_hn[0], _hn[1]))
+        if _lnum:
+            S.append('它挂的<b style="color:#e9d18a;">%s</b>%s %d 家封板%s，%s。'
+                     % (_ln, _lday, _lnum, ('（%s）' % '、'.join(_leg[:2])) if _leg else '',
+                        '它自己也在这批里' if name in _leg else '它在跟涨位，没进名单'))
+        S.append('竞价 %s，量比 %s。' % (_p, _lb))
+    elif _ht:
+        S.append('<span style="color:#9fd3e0;">%s 有一条讲<b style="color:#e9d18a;">%s</b>的消息</span>：「%s」。'
+                 % (_ht[0], _ht[2], _ht[1]))
+        if _lnum:
+            S.append('这条线%s %d 家封板%s，%s。'
+                     % (_lday, _lnum, ('（%s）' % '、'.join(_leg[:2])) if _leg else '',
+                        '它自己也在名单里' if name in _leg else '它在跟涨位'))
+        S.append('竞价 %s，量比 %s。' % (_p, _lb))
+    elif _lnum:
+        S.append('到 %s 这会儿，快讯里没有点它、也没有直接讲它题材的。' % _hm)
+        S.append('它挂的<b style="color:#e9d18a;">%s</b>%s %d 家封板%s，%s。'
+                 % (_ln, _lday, _lnum, ('（%s）' % '、'.join(_leg[:2])) if _leg else '',
+                    '它自己也在名单里' if name in _leg else '它在跟涨位'))
+        S.append('竞价 %s，量比 %s，消息面这块没有直接由头。' % (_p, _lb))
+    else:
+        S.append('到 %s 这会儿，快讯里没有点它、也没有直接讲它题材的。' % _hm)
+        if day and len(str(day)) == 8:
+            S.append('它这条线最近一次被点火是 %s-%s-%s，今天没有新消息。'
+                     % (str(day)[:4], str(day)[4:6], str(day)[6:]))
+        else:
+            S.append('它这条线今天也没有成片的板。')
+        S.append('竞价 %s，量比 %s，只能按量价看。' % (_p, _lb))
+    h = ('<div style="margin-top:6px;background:#0f1720;border-left:3px solid #66d9e8;'
+         'border-radius:6px;padding:6px 8px;">'
+         '<div style="font-size:11px;color:#66d9e8;line-height:1.6;">竞价解读'
+         '<span style="color:#5c6675;"> · 消息对不上这条线就直说</span></div>'
+         '<div style="font-size:12.5px;color:#dfe4ee;line-height:1.76;margin-top:2px;">%s</div></div>'
+         % ''.join(S))
+    _AU_BID_READ_CACHE[_k] = h
+    return h
+
+
 def _open_brief(s_, i, mine=None, heat=None):
     """速览：标题+真实量价(含现价)+一段操盘手大白话解读+标签。模型不可用才退回数据行。"""
     code = str(s_.get('code') or '')
@@ -27329,6 +27455,8 @@ def _open_brief(s_, i, mine=None, heat=None):
     _tags_html = ''.join('<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 6px;margin-right:5px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
+    _tgr = _ths_reason_get(code) or ('', '', [], [])
+    _read = _au_bid_read(code, name, (_tgr[1] or _lab), (heat or _zt_heat()), pct, f, _tgr[0])
     if _dig:
         _body = ('<div style="font-size:13.5px;color:#dfe4ee;line-height:1.78;margin-top:6px;">%s</div>' % _dig)
     else:
@@ -27353,7 +27481,7 @@ def _open_brief(s_, i, mine=None, heat=None):
             '纪律：回踩现价下 2%% 到 3%% 接，跌破买入价 5%% 走。</div>'
             '<div style="margin-top:5px;">%s</div></div>'
             % (GOLD, GOLD, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _body + _ths, _tags_html))
+               GREY, _meta, _read + _body + _ths, _tags_html))
 
 
 def _au_block(s_, i, mine=None, heat=None, no_llm=False):
@@ -27371,6 +27499,8 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
     _tags_html = ''.join('<span style="color:%s;font-size:12.5px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 7px;margin-right:6px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
+    _tgr = _ths_reason_get(code) or ('', '', [], [])
+    _read = _au_bid_read(code, name, (_tgr[1] or _lab), (heat or _zt_heat()), pct, f, _tgr[0])
     # —— v47 同花顺式异动解读：标签标题 + 行业原因(真实快讯) + 公司原因(公告/主营)，禁 F10 概念理由 ——
     _biz_items, _zt = [], []   # 只放同花顺原文，不再为主营构成额外取数
     # 同花顺原文已在 _dig；查不到时才用公告兜底
@@ -27396,7 +27526,7 @@ def _au_block(s_, i, mine=None, heat=None, no_llm=False):
             '%s'
             '<div style="margin-top:6px;">%s</div></div>'
             % (GREY, i, name, GREY, code, (RED if pct >= 0 else GREEN), pct,
-               GREY, _meta, _body + _zt_html + _zt_body, _tags_html))
+               GREY, _meta, _read + _body + _zt_html + _zt_body, _tags_html))
 
 
 def _open_logic_block(code, name, bid_pct, now_pct, extra_dark='', mine=None, show_levels=True, head=True, row=None,
