@@ -24979,6 +24979,11 @@ def _open_real(code, name, row=None):
                 o['to_hi'] = round((_hi / px - 1) * 100, 1)
             # 竞价量占昨日全天量：row['vol'] 单位是手，日K量也是手，同口径直接比
             _vq = float((row or {}).get('vol') or 0)
+            o['pct'] = float((row or {}).get('pct') or 0) or None
+            o['vol'] = _vq or None
+            o['pc'] = float(c[_yi]) if abs(_yi) <= len(c) and c[_yi] > 0 else None
+            if px and _vq > 0:
+                o['amt'] = round(px * _vq * 100 / 1e8, 2)
             if _vq > 0 and v[_yi] > 0:
                 o['vq'] = round(_vq / v[_yi] * 100, 1)
                 o['bid_wan'] = round(_vq / 10000.0, 1)
@@ -25495,20 +25500,30 @@ def _au_theme(code, name, ind='', heat=None, boards=None):
 
 
 def _au_meta(f):
-    """量价行重排：现价 + 今量/昨量 + 60日区间位置(带高低 wording) + 近5日 + 换手，口径写明白。"""
+    """竞价量价行：现价 / 竞涨幅 / 竞昨成交比 / 竞价量 / 竞价换手 / 竞价金额 / 量比。
+    涨幅优先用快照自带涨幅（重放历史快照也准），量价项算不出就不出现，不摆 0。"""
+    _bid = bool(f.get('is_bid'))
+    _v = '竞价' if _bid else '当日'
     bits = []
     if f.get('px'):
         bits.append('现价 %.2f' % f['px'])
+    _pct = f.get('pct')
+    if _pct is None and f.get('px') and f.get('pc'):
+        _pct = (f['px'] / f['pc'] - 1) * 100
+    if _pct is not None:
+        bits.append('竞涨幅 %+.2f%%' % _pct)
     if f.get('vq') is not None:
-        bits.append('%s/昨量 %.0f%%' % ('竞价量' if f.get('is_bid') else '今量', f['vq']))
-    if f.get('pos60') is not None:
-        p = f['pos60']
-        band = '低位' if p <= 30 else ('中位' if p <= 60 else ('中高' if p <= 80 else '高位'))
-        bits.append('60日区间 %.0f%%·%s' % (p, band))
-    if f.get('chg5') is not None:
-        bits.append('近5日 %+.1f%%' % f['chg5'])
+        bits.append('竞昨成交比 %.0f%%' % f['vq'])
+    if f.get('vol'):
+        _vt = f['vol'] / 10000.0
+        bits.append('%s量 %.2f万手' % (_v, _vt) if _vt >= 0.01 else '%s量 %d手' % (_v, int(f['vol'])))
     if f.get('turn'):
-        bits.append('换手 %.2f%%' % f['turn'])
+        bits.append('%s换手 %.2f%%' % (_v, f['turn']))
+    if f.get('amt'):
+        bits.append('%s金额 %.2f亿' % (_v, f['amt']) if f['amt'] >= 0.01
+                    else '%s金额 %d万' % (_v, int(f['amt'] * 10000)))
+    if f.get('lb'):
+        bits.append('量比 %.2f' % f['lb'])
     return '　'.join(bits) or '行情未取到'
 
 
@@ -27169,26 +27184,28 @@ def _ths_reason_get(code):
 def _ths_plain(tag, ind, comp):
     """把异动解读长文脱水成四段：炒什么 / 行业为什么点火 / 公司这一头 / 硬业务是什么。
     全部来自原文句子，只做删减和拼接，不新增任何事实；抽不出就少一段，不拿别的话凑。"""
-    def _short(x, n=130):
-        x = re.sub(r'^据[^，。]{0,26}(?:报道|消息|公告|显示|数据|披露|介绍)[，,：:]?', '', x)
-        x = re.sub(r'^据\d{4}年\d{1,2}月\d{1,2}日[^，。]{0,24}[，,：:]?', '', x)
-        x = re.sub(r'^\d{1,2}月\d{1,2}日[，,：:]?', '', x)
-        x = re.sub(r'^\d{4}年\d{1,2}月\d{1,2}日[，,：:]?', '', x)
-        x = x.strip('，,。；;、 ')
+    def _short(x, n=160):
+        def _strip(y):
+            y = re.sub(r'^据[^，。]{0,26}(?:报道|消息|公告|显示|数据|披露|介绍)[，,：:]?', '', y)
+            y = re.sub(r'^据\d{4}年\d{1,2}月\d{1,2}日[^，。]{0,24}[，,：:]?', '', y)
+            y = re.sub(r'^\d{1,2}月\d{1,2}日[，,：:]?', '', y)
+            y = re.sub(r'^\d{4}年\d{1,2}月\d{1,2}日[，,：:]?', '', y)
+            return y.strip('，,。；;、 ')
+        x = _strip(x)
         if len(x) <= n:
             return x
         sents = [y for y in re.split(r'。', x) if len(y) >= 8]
         cand = [y for y in sents if '公司' in y] or sents
         if cand:
-            x = max(cand, key=len)
+            x = _strip(max(cand, key=len))
             if len(x) <= n:
                 return x
         cut = x[:n]
-        for sep in ('。', '；'):
+        for sep in ('。', '；', '，'):
             p = cut.rfind(sep)
-            if p >= 40:
+            if p >= 60:
                 return cut[:p]
-        return cut.rstrip('，、；') + '…'
+        return cut.rstrip('，、；')
 
     AWAY = ('美国', '美股', '美方', '海外', '全球', '亚太', '隔夜', '纳指')
     SOFT = ('尚未', '未签署', '不确定', '存在风险', '可能会')
@@ -27220,13 +27237,15 @@ def _ths_plain(tag, ind, comp):
                         '订单', '市占', '毛利', '出货', '交付', '并网', '投产', '万吨'],
                  skip=burn)
     seg = []
-    if tag:
-        seg.append('炒的是 %s' % _short(tag, 26))
     if fire:
         seg.append('行业点火是 %s' % _short(fire))
     if burn:
-        seg.append(('这一头是 %s' if burn.startswith(('公司', '本公司')) else '公司这一头是 %s')
-                   % _short(burn))
+        _bs = _short(burn)
+        for _p in ('本公司', '公司'):
+            if _bs.startswith(_p):
+                _bs = _bs[len(_p):].lstrip('，,：: ')
+                break
+        seg.append('公司这一头是 %s' % _bs)
     if real:
         seg.append('硬业务是 %s' % _short(real))
     if not seg:
@@ -27265,18 +27284,32 @@ def _ths_reason_html(code, pct=None, is_today_zt=False):
     _pl = _ths_plain(tag, ind, comp)
     if _pl:
         h.append(_pl)
-    def _clip(x, n=64):
-        return x if len(x) <= n else x[:n].rstrip('，、；') + '…'
+    _tw = [w for w in re.split(r'[+＋、/,，]', str(tag or '')) if len(w) >= 2]
+
+    def _hl(x):
+        """原文整句照贴，只给题材词和数据上色；不删字、不改写。"""
+        import html as _h
+        t = _h.escape(str(x or ''))
+        ws = set(_tw)
+        pats = [re.escape(w) for w in sorted(ws, key=len, reverse=True)]
+        pats.append(r'\d+(?:\.\d+)?(?:亿元|亿|万元|万|%|吨|片|台|家|倍|个)')
+        rx = re.compile('(' + '|'.join(pats) + ')')
+        def _rp(m):
+            g = m.group(1)
+            if g in ws:
+                return '<b style="color:#e9d18a;">%s</b>' % g
+            return '<span style="color:#66d9e8;">%s</span>' % g
+        return rx.sub(_rp, t)
     if ind:
         h.append('<div style="font-size:11.5px;color:#8a93a3;margin-top:4px;">行业原因：</div>')
-        for i, x in enumerate(ind[:2], 1):
-            h.append('<div style="font-size:12px;color:#c9d1e0;line-height:1.65;">'
-                     '%d、%s</div>' % (i, _clip(x)))
+        for i, x in enumerate(ind, 1):
+            h.append('<div style="font-size:12px;color:#c9d1e0;line-height:1.72;">'
+                     '<span style="color:#7f8a9c;">%d、</span>%s</div>' % (i, _hl(x)))
     if comp:
         h.append('<div style="font-size:11.5px;color:#8a93a3;margin-top:4px;">公司原因：</div>')
-        for i, x in enumerate(comp[:3], 1):
-            h.append('<div style="font-size:12px;color:#c9d1e0;line-height:1.65;">'
-                     '%d、%s</div>' % (i, _clip(x)))
+        for i, x in enumerate(comp, 1):
+            h.append('<div style="font-size:12px;color:#c9d1e0;line-height:1.72;">'
+                     '<span style="color:#7f8a9c;">%d、</span>%s</div>' % (i, _hl(x)))
     h.append('</div>')
     return ''.join(h)
 
