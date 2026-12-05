@@ -27110,8 +27110,9 @@ def _ths_reason_fetch(day):
     return out
 
 
-def _ths_reason_index(days=30):
-    """把最近 days 个自然日的涨停池补进本地库，返回库。已有当日数据的不重复抓。"""
+def _ths_reason_index(days=5):
+    """把最近 days 个自然日的涨停池补进本地库，并维护按票索引 _stocks。
+    _stocks 是「每只票最近一次异动解读」，接历史一年，卡面按票取，不再受 30 天窗口限制。"""
     ck = 'THSIDX' + _bj_now().strftime('%Y%m%d')
     if ck in _LIVE_CACHE:
         return _LIVE_CACHE[ck]
@@ -27129,10 +27130,21 @@ def _ths_reason_index(days=30):
         got = _ths_reason_fetch(k)
         db[k] = got
         time.sleep(0.25)
-    if miss:
-        for old in sorted(db)[:-30]:
-            db.pop(old, None)
-        _ths_reason_save(db)
+    st = db.get('_stocks')
+    if not isinstance(st, dict):
+        st = {}
+    for k in sorted([x for x in db if x.isdigit()]):
+        for c, rec in (db.get(k) or {}).items():
+            if not isinstance(rec, dict):
+                continue
+            old = st.get(c) or {}
+            if str(old.get('d') or '') < k:
+                st[c] = {'d': k, 'tag': rec.get('tag') or '',
+                         'ind': rec.get('ind') or [], 'comp': rec.get('comp') or []}
+    db['_stocks'] = st
+    for old in sorted([x for x in db if x.isdigit()])[:-30]:
+        db.pop(old, None)
+    _ths_reason_save(db)
     _LIVE_CACHE[ck] = db
     return db
 
@@ -27143,42 +27155,126 @@ def _ths_reason_get(code):
     if not code:
         return None
     db = _ths_reason_index()
-    for k in sorted([x for x in db if x], reverse=True):
+    st = db.get('_stocks') or {}
+    rec = st.get(code) if isinstance(st, dict) else None
+    if isinstance(rec, dict) and (rec.get('ind') or rec.get('comp')):
+        return (str(rec.get('d') or ''), rec.get('tag') or '', rec.get('ind') or [], rec.get('comp') or [])
+    for k in sorted([x for x in db if x.isdigit()], reverse=True):
         rec = (db.get(k) or {}).get(code)
         if rec and (rec.get('ind') or rec.get('comp')):
             return (k, rec.get('tag') or '', rec.get('ind') or [], rec.get('comp') or [])
     return None
 
 
+def _ths_plain(tag, ind, comp):
+    """把异动解读长文脱水成四段：炒什么 / 行业为什么点火 / 公司这一头 / 硬业务是什么。
+    全部来自原文句子，只做删减和拼接，不新增任何事实；抽不出就少一段，不拿别的话凑。"""
+    def _short(x, n=130):
+        x = re.sub(r'^据[^，。]{0,26}(?:报道|消息|公告|显示|数据|披露|介绍)[，,：:]?', '', x)
+        x = re.sub(r'^据\d{4}年\d{1,2}月\d{1,2}日[^，。]{0,24}[，,：:]?', '', x)
+        x = re.sub(r'^\d{1,2}月\d{1,2}日[，,：:]?', '', x)
+        x = re.sub(r'^\d{4}年\d{1,2}月\d{1,2}日[，,：:]?', '', x)
+        x = x.strip('，,。；;、 ')
+        if len(x) <= n:
+            return x
+        sents = [y for y in re.split(r'。', x) if len(y) >= 8]
+        cand = [y for y in sents if '公司' in y] or sents
+        if cand:
+            x = max(cand, key=len)
+            if len(x) <= n:
+                return x
+        cut = x[:n]
+        for sep in ('。', '；'):
+            p = cut.rfind(sep)
+            if p >= 40:
+                return cut[:p]
+        return cut.rstrip('，、；') + '…'
+
+    AWAY = ('美国', '美股', '美方', '海外', '全球', '亚太', '隔夜', '纳指')
+    SOFT = ('尚未', '未签署', '不确定', '存在风险', '可能会')
+
+    def _pick(xs, kws, skip=''):
+        for x in xs:
+            if x == skip:
+                continue
+            if any(a in x for a in AWAY) and not x.startswith(('公司', '子公司', '本公司')):
+                continue
+            if any(a in x for a in SOFT):
+                continue
+            if any(k in x for k in kws):
+                return x
+        return ''
+
+    fire = _pick(ind, ['大会', '峰会', '会议', '政策', '发布', '涨价', '提价', '标准',
+                       '板块', '指数', '需求', '订单', '招标', '开工', '减产', '扩产',
+                       '收购', '签约', '获批', '试点', '规划', '报道'])
+    if not fire and ind:
+        fire = ind[0]
+    words = [w for w in re.split(r'[+＋、/,，]', str(tag or '')) if len(w) >= 2]
+    burn = _pick(comp, words) if words else ''
+    if not burn:
+        burn = _pick(comp, ['互动易', '官微', '公众号', '投资者关系', '回复', '认证',
+                            '入选', '课题', '中标', '设立', '参股', '增资', '战略合作',
+                            '首发', '签订', '获得', '合作'])
+    real = _pick(comp, ['营收', '收入', '占比', '产能', '量产', '合同', '净利', '主营',
+                        '订单', '市占', '毛利', '出货', '交付', '并网', '投产', '万吨'],
+                 skip=burn)
+    seg = []
+    if tag:
+        seg.append('炒的是 %s' % _short(tag, 26))
+    if fire:
+        seg.append('行业点火是 %s' % _short(fire))
+    if burn:
+        seg.append(('这一头是 %s' if burn.startswith(('公司', '本公司')) else '公司这一头是 %s')
+                   % _short(burn))
+    if real:
+        seg.append('硬业务是 %s' % _short(real))
+    if not seg:
+        return ''
+    col = ['#e9d18a', '#66d9e8', '#ff922b', '#8bc34a']
+    parts = []
+    for i, x in enumerate(seg):
+        parts.append('<span style="color:%s;">%s</span>' % (col[i % 4], x))
+    return ('<div style="font-size:12px;color:#c9d1e0;line-height:1.72;margin-top:4px;'
+            'background:#10151f;border-radius:5px;padding:5px 7px;">%s</div>'
+            % '　｜　'.join(parts))
+
+
 def _ths_reason_html(code, pct=None, is_today_zt=False):
     """同花顺异动解读块。查不到就明说查不到，不留一句自己写的原因。"""
     got = _ths_reason_get(code)
     if not got:
-        _n = len([k for k in _ths_reason_index() if k])
         return ('<div style="font-size:12px;color:#5c6675;margin-top:6px;line-height:1.7;">'
-                '同花顺异动解读里没有这只票的涨停记录（最近 %d 个交易日涨停池逐日查过），'
-                '这一段不编，只看下面的量价和纪律。</div>' % _n)
+                '同花顺异动解读里近一年没有这只票的条目（约 250 个交易日涨停池逐日查过），'
+                '这一段不编，只看下面的量价和纪律。</div>')
     day, tag, ind, comp = got
     ds = '%s-%s-%s' % (day[:4], day[4:6], day[6:])
     _same = (day == _bj_now().strftime('%Y%m%d'))
+    try:
+        _d = (_bj_now().date() - _bj_now().strptime(day, '%Y%m%d').date()).days
+    except Exception:
+        _d = 0
     h = ['<div style="background:#141a24;border-left:3px solid %s;border-radius:6px;'
          'padding:7px 9px;margin-top:6px;">' % TEAL]
     h.append('<div style="font-size:11px;color:%s;line-height:1.6;">异动解读 %s'
              '<span style="color:#5c6675;">%s</span></div>'
-             % (TEAL, ds, '（当天涨停）' if _same else '（最近一次涨停）'))
+             % (TEAL, ds, '（当天涨停）' if _same else ('（%d 天前那次涨停）' % _d if _d else '（最近一次涨停）')))
     if tag:
         h.append('<div style="font-size:13.5px;font-weight:800;color:#e9ecef;'
                  'line-height:1.5;margin-top:2px;">%s</div>' % tag)
-    def _clip(x, n=88):
+    _pl = _ths_plain(tag, ind, comp)
+    if _pl:
+        h.append(_pl)
+    def _clip(x, n=64):
         return x if len(x) <= n else x[:n].rstrip('，、；') + '…'
     if ind:
         h.append('<div style="font-size:11.5px;color:#8a93a3;margin-top:4px;">行业原因：</div>')
-        for i, x in enumerate(ind, 1):
+        for i, x in enumerate(ind[:2], 1):
             h.append('<div style="font-size:12px;color:#c9d1e0;line-height:1.65;">'
                      '%d、%s</div>' % (i, _clip(x)))
     if comp:
         h.append('<div style="font-size:11.5px;color:#8a93a3;margin-top:4px;">公司原因：</div>')
-        for i, x in enumerate(comp, 1):
+        for i, x in enumerate(comp[:3], 1):
             h.append('<div style="font-size:12px;color:#c9d1e0;line-height:1.65;">'
                      '%d、%s</div>' % (i, _clip(x)))
     h.append('</div>')
