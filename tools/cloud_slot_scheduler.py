@@ -1044,18 +1044,25 @@ def main() -> int:
         day_key = bj.strftime('%Y-%m-%d')
         seg = f'weekend-{day_key}-2100'
         target = bj.replace(hour=21, minute=0, second=0, microsecond=0)
+        # 2026-12-06 修复「周末全天汇总没推」：原来「距 21:00 超过 5 小时就秒退」，
+        # 秒退的 run 跑不够 600 秒且零槽落地 → 被 workflow 的「空转不接力」挡回 → 16:00 之后
+        # 没有任何一棒活着，21:00 只能赌 cron；当天 cron 只命中 00:24 与 14:57 两次，直接漏推。
+        # 改法：白天（08:00 起）启动的棒一律守满 min(21:00, +5h)，守不满就把棒交出去
+        # （DRIVE_SEC 远超 600，接力必触发），链条一棒接一棒守到 21:00；凌晨不常驻，交给白天第一棒。
         if bj >= target:
-            if bj.hour >= 23:
-                log('已过 23:00，本日休市汇总不再补推')
+            if (bj - target).total_seconds() > 3 * 3600:
+                log('已跨到次日（21:00 后超过 3 小时），本日休市汇总不再补推')
                 return finish('weekend-end')
             end = bj + datetime.timedelta(minutes=20)
         else:
-            # 守到 21:00，最长 5 小时（与工作日滚动段一致）；更早启动的棒守不到就退出，由接力接着守
             end = min(target, bj + datetime.timedelta(minutes=300))
             if end < target:
-                log(f'距 21:00 尚有 {int((target - bj).total_seconds() // 60)} 分钟，本棒守不满 5 小时，'
-                    '交给下一棒继续守')
-                return finish('weekend-end')
+                if bj.hour < 8:
+                    log(f'距 21:00 尚有 {int((target - bj).total_seconds() // 60)} 分钟，'
+                        '凌晨不常驻，交给白天第一棒')
+                    return finish('weekend-end')
+                log(f'距 21:00 尚有 {int((target - bj).total_seconds() // 60)} 分钟，'
+                    f'本棒守到 {end:%H:%M} 后交棒，靠接力接到 21:00')
         if not acquire_segment(bj, seg, end):
             log(f'周末 {seg} 段已有存活调度器，本 run 让位退出')
             return finish('weekend-busy')
