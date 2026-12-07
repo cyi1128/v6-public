@@ -5269,3 +5269,10 @@
 02:43:23 [llm] 两波并发均无返回 purpose=break
 02:43:23 [ask_deepseek] 首轮无返回即止损 purpose=break
 02:43:23 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
+02:54:16 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+02:54:16 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+02:54:17 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+02:54:18 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+02:55:23 [llm] OK purpose=break len=2
+02:56:02 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=stop
+02:56:34 [llm] OK purpose=break len=520
