@@ -552,3 +552,13 @@
 12-07 10:45:04 >>> 计划槽时刻 1045（去重键按此生成，防补跑重复推）
 12-07 10:45:04 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-07 10:45:29     flow| SLOT flow PUSH True 执行成功
+12-07 10:45:31 持久化(flow)：已推送
+12-07 10:45:31 <<< 完成槽位 flow，用时 26.2s
+12-07 10:45:31 >>> 执行槽位 watch @ 10:45:31
+12-07 10:45:31 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-07 10:46:40     watch| [stock_f10] conception 失败: 603169 Expecting value: line 1 column 1 (char 0)
+12-07 10:46:40     watch| [stock_f10] conception 失败: 000995 Expecting value: line 1 column 1 (char 0)
+12-07 10:46:40     watch| [stock_f10] conception 失败: 605488 Expecting value: line 1 column 1 (char 0)
+12-07 10:46:40     watch| [stock_f10] conception 失败: 002745 Expecting value: line 1 column 1 (char 0)
+12-07 10:46:40     watch| SLOT watch PUSH True 执行成功
+12-07 10:46:40     watch| [radar] 今日雷达扫描已推过，跳过
