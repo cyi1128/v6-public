@@ -1229,7 +1229,7 @@
   "name": "常山北明",
   "close": 24.19,
   "pct": 8.18,
-  "next_open_pct": null
+  "next_open_pct": -3.017775940471268
  },
  {
   "date": "2026-12-04",
@@ -1237,7 +1237,7 @@
   "name": "中洲特材",
   "close": 10.49,
   "pct": 15.02,
-  "next_open_pct": null
+  "next_open_pct": -3.717826501429944
  },
  {
   "date": "2026-12-04",
@@ -1245,7 +1245,7 @@
   "name": "ST东时",
   "close": 2.77,
   "pct": 9.92,
-  "next_open_pct": null
+  "next_open_pct": -2.166064981949456
  },
  {
   "date": "2026-12-04",
@@ -1253,7 +1253,7 @@
   "name": "恒宝股份",
   "close": 10.23,
   "pct": 8.03,
-  "next_open_pct": null
+  "next_open_pct": -3.128054740957964
  },
  {
   "date": "2026-12-04",
@@ -1261,7 +1261,7 @@
   "name": "国芯科技",
   "close": 32.05,
   "pct": 7.95,
-  "next_open_pct": null
+  "next_open_pct": 4.5241809672387
  },
  {
   "date": "2026-12-04",
@@ -1269,6 +1269,6 @@
   "name": "荣联科技",
   "close": 13.77,
   "pct": 9.29,
-  "next_open_pct": null
+  "next_open_pct": -3.703703703703698
  }
 ]
