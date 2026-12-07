@@ -5320,3 +5320,8 @@
 05:54:43 [llm] OK purpose=break len=2
 05:55:35 [llm] OK purpose=break len=2
 06:03:56 [llm] OK purpose=link_confirm len=104
+06:08:58 [llm] OK purpose=break len=2
+06:09:27 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=stop
+06:10:33 [反模板放行:break] 凭什么
+06:10:34 [llm] OK purpose=break len=882
+06:12:08 [llm] OK purpose=break len=394
