@@ -764,3 +764,13 @@
 12-07 14:30:03 >>> 计划槽时刻 1430（去重键按此生成，防补跑重复推）
 12-07 14:30:03 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
 12-07 14:30:41     preclose| SLOT preclose PUSH True 执行成功
+12-07 14:30:42 持久化(preclose)：已推送
+12-07 14:30:42 <<< 完成槽位 preclose，用时 39.1s
+12-07 14:30:42 >>> 执行槽位 watch @ 14:30:42
+12-07 14:30:42 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-07 14:32:00     watch| [stock_f10] conception 失败: 002453 Expecting value: line 1 column 1 (char 0)
+12-07 14:32:00     watch| [stock_f10] conception 失败: 600156 Expecting value: line 1 column 1 (char 0)
+12-07 14:32:00     watch| [stock_f10] conception 失败: 002718 Expecting value: line 1 column 1 (char 0)
+12-07 14:32:00     watch| [stock_f10] survey 失败: 000011 Expecting value: line 1 column 1 (char 0)
+12-07 14:32:00     watch| SLOT watch PUSH True 执行成功; 执行成功
+12-07 14:32:00     watch| [radar] 今日雷达扫描已推过，跳过
