@@ -1,4 +1,98 @@
 {
+ "2026-12-07": {
+  "装修建材": {
+   "leaders": [
+    "华立股份",
+    "伟星新材",
+    "北新建材"
+   ],
+   "reason": "4只涨停·龙头华立股份",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 92502,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "神州信息",
+    "岩山科技",
+    "竞业达"
+   ],
+   "reason": "3只涨停·龙头神州信息",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 93003,
+   "divergence": false
+  },
+  "通用设备": {
+   "leaders": [
+    "昆船智能",
+    "恒而达",
+    "夏厦精密"
+   ],
+   "reason": "3只涨停·龙头昆船智能",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 94921,
+   "divergence": false
+  },
+  "非白酒": {
+   "leaders": [
+    "会稽山",
+    "百润股份",
+    "古越龙山"
+   ],
+   "reason": "3只涨停·龙头会稽山",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 95500,
+   "divergence": false
+  },
+  "家居用品": {
+   "leaders": [
+    "四通股份",
+    "麒盛科技"
+   ],
+   "reason": "2只涨停·龙头四通股份",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 92502,
+   "divergence": false
+  },
+  "白色家电": {
+   "leaders": [
+    "长虹美菱",
+    "惠而浦"
+   ],
+   "reason": "2只涨停·龙头长虹美菱",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 93039,
+   "divergence": false
+  },
+  "其他电子": {
+   "leaders": [
+    "远 望 谷",
+    "深圳华强"
+   ],
+   "reason": "2只涨停·龙头远 望 谷",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93230,
+   "divergence": false
+  },
+  "造纸": {
+   "leaders": [
+    "恒丰纸业",
+    "民丰特纸"
+   ],
+   "reason": "2只涨停·龙头恒丰纸业",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93411,
+   "divergence": false
+  }
+ },
  "2026-12-04": {
   "IT服务Ⅱ": {
    "leaders": [
@@ -828,104 +922,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93057,
-   "divergence": false
-  }
- },
- "2026-11-23": {
-  "汽车零部": {
-   "leaders": [
-    "克来机电",
-    "长华集团",
-    "光洋股份"
-   ],
-   "reason": "23只涨停·龙头克来机电",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "通用设备": {
-   "leaders": [
-    "冰山冷热",
-    "宁波东力",
-    "锋龙股份"
-   ],
-   "reason": "15只涨停·龙头冰山冷热",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 135918,
-   "divergence": false
-  },
-  "元件": {
-   "leaders": [
-    "中京电子",
-    "东晶电子",
-    "崇达技术"
-   ],
-   "reason": "7只涨停·龙头中京电子",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 93051,
-   "divergence": false
-  },
-  "专用设备": {
-   "leaders": [
-    "天奇股份",
-    "北矿科技",
-    "南矿集团"
-   ],
-   "reason": "7只涨停·龙头天奇股份",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 100248,
-   "divergence": false
-  },
-  "自动化设": {
-   "leaders": [
-    "亿嘉和",
-    "凯迪股份",
-    "宏英智能"
-   ],
-   "reason": "6只涨停·龙头亿嘉和",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 94544,
-   "divergence": false
-  },
-  "IT服务Ⅱ": {
-   "leaders": [
-    "真视通",
-    "荣联科技",
-    "新炬网络"
-   ],
-   "reason": "5只涨停·龙头真视通",
-   "strength": 10,
-   "max_lbc": 5,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "化学制品": {
-   "leaders": [
-    "鼎龙科技",
-    "金丹科技",
-    "兴欣新材"
-   ],
-   "reason": "5只涨停·龙头鼎龙科技",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 112954,
-   "divergence": false
-  },
-  "计算机设": {
-   "leaders": [
-    "魅视科技",
-    "维海德",
-    "淳中科技"
-   ],
-   "reason": "4只涨停·龙头魅视科技",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 93015,
    "divergence": false
   }
  }
