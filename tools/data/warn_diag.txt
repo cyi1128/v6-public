@@ -5292,3 +5292,9 @@
 03:28:08 [llm] 两波并发均无返回 purpose=break
 03:28:08 [ask_deepseek] 首轮无返回即止损 purpose=break
 03:28:08 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
+03:31:57 [llm] OK purpose=noon_extra_dark len=1303
+03:33:23 [llm] OK purpose=mf_dark len=942
+03:34:36 [llm] OK purpose=noon_v4 len=222
+03:36:33 [llm] OK purpose=noon_dark len=839
+03:37:55 [llm] OK purpose=event_dark len=529
+03:39:01 [llm] OK purpose=health_dark len=203
