@@ -5303,3 +5303,10 @@
 05:09:01 [llm] OK purpose=break len=2
 05:10:23 [llm] OK purpose=break len=256
 05:17:19 [llm] OK purpose=link_confirm len=107
+05:24:16 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:24:16 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+05:24:16 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+05:24:17 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:24:38 [llm] OK purpose=break len=2
+05:25:40 [llm] OK purpose=break len=2
+05:26:49 [llm] OK purpose=break len=340
