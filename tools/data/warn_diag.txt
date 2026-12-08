@@ -5378,3 +5378,4 @@
 02:29:30 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
 02:29:32 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 02:29:36 [llm] OK purpose=break len=2
+02:31:57 [llm] OK purpose=warn_news_ds len=2670
