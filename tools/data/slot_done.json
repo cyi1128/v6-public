@@ -805,5 +805,6 @@
  "hourly|2026-12-08|14": true,
  "idx30|2026-12-08|1408": true,
  "break|2026-12-08|1422": true,
- "preclose|2026-12-08": true
+ "preclose|2026-12-08": true,
+ "break|2026-12-08|1437": true
 }
