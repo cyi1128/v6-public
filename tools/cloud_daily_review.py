@@ -518,6 +518,20 @@ AUCTION_SHOW_ALL = True     # True=全列；False=退回旧口径（仅备查，
 AUCTION_DIG_MAX = 0         # 逐只公司逻辑最多展开几只，0=不设上限
 AUCTION_DIG_BUDGET = 150.0  # 展开耗时上限（秒）；超时的票在卡面写明未展开，不静默省略
                           #   前 3 只做重点深挖，第 4-10 只做备选（带触发位），两段不重复
+# ===== 2026-12-08 用户指令：集合竞价闸门（严格按这 7 条） =====
+AU_PCT_MIN = -2.0        # ① 竞价涨幅 -2% ~ 7.5%
+AU_PCT_MAX = 7.5
+AU_LB_MIN = 1.0          # ② 量比 > 1
+AU_TURN_MIN = 0.3        # ③ 竞价换手 0.3% ~ 4.0%
+AU_TURN_MAX = 4.0
+AU_VQ_MIN = 4.5          # ⑦ 竞价量/昨日量 > 4.5%（公式已修正为手/手直算百分数）
+AU_AUX_RATIO_MIN = 0.10  # ④ 竞昨成交比 = 竞价额/昨日成交额 > 0.10%
+AU_LEGACY_GATES = False  # 旧闸门（次新<365天 / 竞价额≥1000万 / 总市值30~800亿 / 近5日涨幅≤25%）默认关闭
+AU_CLIST_MAX_PAGE = 12   # 东财涨幅榜最多 12 页（1200 只）
+AU_CLIST_TAIL_PCT = -2.0 # 榜尾涨幅落到 -2% 即认为已覆盖筛选窗口下沿
+AU_ALT_MAX_PAGE = 8
+AU_ALT_TURN_PAGE = 8     # 新浪涨幅榜最多 15 页（1500 只）
+AU_ALT_PCT_FLOOR = -3.0  # 新浪补池涨幅地板（留 1 个点余量）
 TRACK_POOL_N = 6           # 收盘可跟踪池数量（可配置）
 FOCUS_N = 6                # 盘前重点个股数（可配置）
 
@@ -3465,7 +3479,7 @@ def _clist_gainers():
     _CLIST_PAGES = 0
     for scheme in ('https', 'http'):
         merged = []
-        for pn in (1, 2, 3):
+        for pn in range(1, AU_CLIST_MAX_PAGE + 1):
             url = (scheme + '://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
                    '&fid=f3&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
                    '&fields=f2,f3,f5,f6,f8,f10,f12,f14,f15,f16,f18,f20,f21,f26,f127') % pn
@@ -3500,6 +3514,12 @@ def _clist_gainers():
             if _rows:
                 merged.extend(_rows)
                 _CLIST_PAGES += 1
+                try:
+                    _tail = min(float(x.get('f3') or 0) for x in _rows)
+                except Exception:
+                    _tail = 0.0
+                if _tail <= AU_CLIST_TAIL_PCT:
+                    break                            # 榜尾已落到筛选窗口下沿，深度够了
             else:
                 break                                # 某页连续失败即停（避免拿不全的降级数据）
         if not merged:
@@ -3555,11 +3575,40 @@ def _clist_gainers():
                       % (len(rows) - _add, _add, len(rows)))
         except Exception as _pe:
             print('[auction] 池子补全失败:', repr(_pe)[:50])
+    # 2026-12-08 新增：换手率榜必须单独取一路。涨幅榜前 N 全是中大盘高涨幅票，
+    # 竞价换手 0.3%+ 的活跃小票排不进去（实测 316 只过闸门样本首根竞价换手最大 0.070%）。
+    try:
+        _th = _clist_gainers_alt(sort='turnoverratio', npages=AU_ALT_TURN_PAGE) or []
+        if _th:
+            _have2 = set(str(x.get('code') or '') for x in rows)
+            _addn = 0
+            for x in _th:
+                _c = str(x.get('code') or '')
+                if _c and _c not in _have2:
+                    _have2.add(_c)
+                    rows.append(x)
+                    _addn += 1
+            print('[auction] 换手路取到 %d 只，补入新增 %d 只，池子 %d 只' % (len(_th), _addn, len(rows)))
+    except Exception as _te:
+        print('[auction] 换手路异常:', repr(_te)[:50])
+    try:
+        _au_fill_qt(rows)
+    except Exception as _fq:
+        print('[auction] 补缺字段异常:', repr(_fq)[:50])
     for x in rows:
         if x.get('industry') and x['industry'] != '其他':
             _IND_CACHE[str(x['code'])] = x['industry']
     if _IND_CACHE:
         _ind_cache_save()
+    if rows:
+        try:
+            _p0 = min(float(x.get('pct') or 0) for x in rows)
+            _p1 = max(float(x.get('pct') or 0) for x in rows)
+            print('[auction] 取数深度：%d 只（东财 %d 页），涨幅 %.2f%% ~ %.2f%%，窗口内 %d 只'
+                  % (len(rows), _CLIST_PAGES, _p0, _p1,
+                     sum(1 for x in rows if AU_PCT_MIN <= float(x.get('pct') or 0) <= AU_PCT_MAX)))
+        except Exception:
+            pass
     return rows
 
 
@@ -3621,20 +3670,20 @@ def _clist_early():
     return rows
 
 
-def _clist_gainers_alt():
+def _clist_gainers_alt(sort='changepercent', npages=None):
     """东财 clist 不可用（收盘后/断连）时的当日盘面替代源：新浪 hs_a 涨幅排行 + 腾讯批量补量比。
     字段对齐 _clist_gainers：code/name/price/pct/vol(手)/amount/turn/lb/high/low/prev/industry/list_date。
     收盘后当日涨幅榜语义 = 「当日涨幅」（非竞价高开），调用方需在卡片标注数据时点。失败返回 []。"""
     rows = []
     try:
-        for pn in (1, 2, 3):
+        for pn in range(1, (npages or AU_ALT_MAX_PAGE) + 1):
             url = ('https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/'
-                   'Market_Center.getHQNodeData?page=%d&num=100&sort=changepercent&asc=0&node=hs_a'
-                   '&symbol=&_s_r_a=page') % pn
-            txt, ok = _getm(url, 'clist_alt_p%d' % pn)
+                   'Market_Center.getHQNodeData?page=%d&num=100&sort=%s&asc=0&node=hs_a'
+                   '&symbol=&_s_r_a=page') % (pn, sort)
+            txt, ok = _getm(url, ('clist_alt_p%d' % pn) if sort == 'changepercent' else ('clist_turn_p%d' % pn))
             if not ok or not txt:
                 continue
-            d = json.loads(txt)
+            d = json.loads(txt) or []
             for x in d:
                 code = str(x.get('code') or '').strip()
                 name = str(x.get('name') or '').strip()
@@ -3645,7 +3694,7 @@ def _clist_gainers_alt():
                     continue
                 try:
                     pct = float(x.get('changepercent') or 0)
-                    if pct < 0:
+                    if sort == 'changepercent' and pct < AU_ALT_PCT_FLOOR:
                         continue
                 except Exception:
                     continue
@@ -3667,7 +3716,13 @@ def _clist_gainers_alt():
                     })
                 except Exception:
                     continue
-            if len(rows) >= 100:
+            if d and len(d) < 100:
+                break
+            try:
+                _atail = min(float(x.get('changepercent') or 0) for x in d) if d else 0.0
+            except Exception:
+                _atail = 0.0
+            if sort == 'changepercent' and _atail <= AU_CLIST_TAIL_PCT:
                 break
     except Exception as e:
         print('[auction] 替代源拉取失败:', e)
@@ -3686,7 +3741,7 @@ def _clist_gainers_alt():
                     f = line.split('~')
                     try:
                         # 腾讯批量 f[2] 即完整代码（6位，如 600519），不要切前缀
-                        _lbq[f[2]] = float(f[43] or 0)
+                        _lbq[f[2]] = float(f[49] or 0)   # 量比=f49；f43 是振幅，旧代码取错了
                     except Exception:
                         pass
             except Exception:
@@ -3823,11 +3878,16 @@ def _au_klines(sym, n):
 
 
 def _auction_cheap_pass(s, today):
-    """本地粗滤（零网络）：板块/ST/次新/高开区间/换手区间，与 _auction_filter 同一口径。"""
+    """本地粗滤（零网络）：严格按 2026-12-08 用户给定的集合竞价 7 条口径。
+    ① 竞价涨幅 -2%~7.5%   ② 量比 >1   ③ 竞价换手 0.3%~4.0%
+    ⑥ 仅沪深主板+创业板（剔科创/北交所）   ⑤ 剔 ST/退
+    ⑦ 竞价量/昨量 >4.5% 与 ④ 竞昨成交比 >0.10% 需要昨量，放在 _auction_filter（有日K）里判。
+    旧闸门（次新<365天 / 竞价额≥1000万 / 总市值30~800亿 / 近5日涨幅>25%）由 AU_LEGACY_GATES 控制，默认关闭。
+    """
     code, name = s.get('code'), s.get('name')
     if not code or not name:
         return False
-    # 板块：仅沪深主板 + 创业板（688/689/8xx/4xx/920=科创/北交所 剔除）
+    # ⑥ 板块：仅沪深主板 + 创业板（688/689/8xx/4xx/920=科创/北交所 剔除）
     if code.startswith(('688', '689', '8', '4', '920', '92')):
         return False
     if code.startswith('6'):
@@ -3838,35 +3898,33 @@ def _auction_cheap_pass(s, today):
         s['board'] = 'gem'
     else:
         return False
-    # ST / 退市
+    # ⑤ ST / 退市
     if 'ST' in name.upper() or '退' in name:
         return False
-    # 次新：上市 < 365 天剔除
-    if s.get('list_date') and len(s['list_date']) == 8 and today:
-        try:
-            from datetime import date as _d
-            ld = _d(int(s['list_date'][:4]), int(s['list_date'][4:6]), int(s['list_date'][6:8]))
-            if (today - ld).days < 365:
-                return False
-        except Exception:
-            pass
-    # 2026-12-05 用户指令：闸门改成同花顺「动态选股」竞价字段组，阈值取既定口径
-    # ① 竞价涨幅 2.5%~7.5%（两板统一，相对昨收）
-    if not (2.5 <= s['pct'] <= 7.5):
+    # ① 竞价涨幅 -2% ~ 7.5%
+    if not (AU_PCT_MIN <= s['pct'] <= AU_PCT_MAX):
         return False
-    # ② 换手率 0.5%~30%
-    if not (0.5 <= s['turn'] <= 30.0):
+    # ② 量比 > 1
+    if float(s.get('lb') or 0) <= AU_LB_MIN:
         return False
-    # ③ 量比 ≥1.5（取不到按未取得剔除，不猜）
-    if float(s.get('lb') or 0) < 1.5:
+    # ③ 竞价换手 0.3% ~ 4.0%
+    if not (AU_TURN_MIN <= s['turn'] <= AU_TURN_MAX):
         return False
-    # ④ 竞价成交额 ≥1000万
-    if float(s.get('amount') or 0) < 1.0e7:
-        return False
-    # ⑤ 总市值 30~800亿（cap 单位亿；该源未带市值字段时放行，卡面注明）
-    _cap = float(s.get('cap') or 0)
-    if _cap > 0 and not (30.0 <= _cap <= 800.0):
-        return False
+    # 旧闸门（默认关闭，AU_LEGACY_GATES=True 才生效）
+    if AU_LEGACY_GATES:
+        if s.get('list_date') and len(s['list_date']) == 8 and today:
+            try:
+                from datetime import date as _d
+                ld = _d(int(s['list_date'][:4]), int(s['list_date'][4:6]), int(s['list_date'][6:8]))
+                if (today - ld).days < 365:
+                    return False
+            except Exception:
+                pass
+        if float(s.get('amount') or 0) < 1.0e7:
+            return False
+        _cap = float(s.get('cap') or 0)
+        if _cap > 0 and not (30.0 <= _cap <= 800.0):
+            return False
     return True
 
 
@@ -3973,10 +4031,60 @@ def _au_batch_cap(codes):
     return out
 
 
+def _au_fill_qt(rows):
+    """腾讯批量补东财/新浪缺失的字段：量比 f49 / 换手 f38 / 成交量 f6(手) / 成交额 f37(万) / 总市值 f45(亿)。
+    只补“空/0”的字段，不覆盖已有值。返回补齐的行数。"""
+    if not rows:
+        return 0
+    need = [r for r in rows
+            if float(r.get('lb') or 0) <= 0 or float(r.get('turn') or 0) <= 0
+            or float(r.get('vol') or 0) <= 0 or float(r.get('amount') or 0) <= 0]
+    if not need:
+        return 0
+    cs = [('sh' if str(r.get('code')).startswith('6') else 'sz') + str(r['code']) for r in need]
+    idx = {str(r['code']): r for r in need}
+    hit = 0
+    for i in range(0, len(cs), 60):
+        try:
+            txt, ok = _getm('http://qt.gtimg.cn/q=' + ','.join(cs[i:i + 60]), 'au_fill', encoding='gbk')
+            if not ok or not txt:
+                continue
+            for line in txt.strip().split(';'):
+                if '~' not in line:
+                    continue
+                f = line.split('~')
+                if len(f) < 50:
+                    continue
+                r = idx.get(str(f[2]))
+                if not r:
+                    continue
+                try:
+                    if float(r.get('lb') or 0) <= 0 and float(f[49] or 0) > 0:
+                        r['lb'] = float(f[49])
+                    if float(r.get('turn') or 0) <= 0 and float(f[38] or 0) > 0:
+                        r['turn'] = float(f[38])
+                    if float(r.get('vol') or 0) <= 0 and float(f[6] or 0) > 0:
+                        r['vol'] = float(f[6])
+                    if float(r.get('amount') or 0) <= 0 and float(f[37] or 0) > 0:
+                        r['amount'] = float(f[37]) * 1e4
+                    if float(r.get('cap') or 0) <= 0 and float(f[45] or 0) > 0:
+                        r['cap'] = float(f[45])
+                    hit += 1
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    if hit:
+        print('[auction] 腾讯补缺字段 %d/%d 只' % (hit, len(need)))
+    return hit
+
+
 def _auction_filter(rows, zt_lbc=None):
-    """硬过滤：仅沪深主板+创业板；剔除ST/退市、次新(<365天)、高开/换手区间外、
-    竞价量/昨量不足（主板<8%/创业<12%）、近5日累计涨幅>25%（连板龙头除外）。
-    不设市值限制、不设均线（MA20）硬限制（用户指令：早盘/尾盘竞价取消市值与MA20限制）。"""
+    """硬过滤第 2 层（需要日K/昨量）：
+    ⑦ 竞价量/昨日量 >4.5%（手/手直算百分数，公式单位已修正）
+    ④ 竞昨成交比 = 竞价成交额 / 昨日成交额 >0.10%（昨日成交额按 昨收×昨量 估算）
+    旧闸门「近5日累计涨幅>25%（连板≥2豁免）」只在 AU_LEGACY_GATES=True 时生效。
+    """
     out = []
     try:
         from datetime import date
@@ -3984,51 +4092,104 @@ def _auction_filter(rows, zt_lbc=None):
         today = date(yy, mm, dd)
     except Exception:
         today = None
-    # 2026-12-05：市值条件兜底——东财 clist 没带 f20 时批量走腾讯补，
-    # 否则「总市值30~800亿」这条对全池空转，卡面写着筛了其实没筛。
-    try:
-        _noc = [str(x.get('code') or '') for x in rows
-                if x.get('code') and _auction_cheap_pass(x, today) and float(x.get('cap') or 0) <= 0]
-        if _noc:
-            _cm = _au_batch_cap(_noc)
-            _hit = 0
-            for x in rows:
-                if float(x.get('cap') or 0) <= 0:
-                    _v = _cm.get(str(x.get('code') or ''))
-                    if _v:
-                        x['cap'] = _v
-                        _hit += 1
-            print('[auction] 市值兜底 %d/%d 只' % (_hit, len(_noc)))
-    except Exception as _me:
-        print('[auction] 市值兜底异常', repr(_me)[:50])
+    if AU_LEGACY_GATES:
+        try:
+            _noc = [str(x.get('code') or '') for x in rows
+                    if x.get('code') and _auction_cheap_pass(x, today) and float(x.get('cap') or 0) <= 0]
+            if _noc:
+                _cm = _au_batch_cap(_noc)
+                _hit = 0
+                for x in rows:
+                    if float(x.get('cap') or 0) <= 0:
+                        _v = _cm.get(str(x.get('code') or ''))
+                        if _v:
+                            x['cap'] = _v
+                            _hit += 1
+                print('[auction] 市值兜底 %d/%d 只' % (_hit, len(_noc)))
+        except Exception as _me:
+            print('[auction] 市值兜底异常', repr(_me)[:50])
     for s in rows:
         if not _auction_cheap_pass(s, today):
             continue
         code = s['code']
         sym = ('sh' if code.startswith('6') else 'sz') + code
-        # 竞价量/昨量：主板≥8%，创业板≥12%（K线失败放行）
+        # ⑦ 竞价量/昨日量 >4.5%  ＋  ④ 竞昨成交比 >0.10%
         try:
             arr = _au_klines(sym, 2)
             if len(arr) >= 2 and float(arr[-2][5]) > 0:
-                vq = (s['vol'] * 100) / float(arr[-2][5]) * 100
-                # 显示用同口径换算成真实占比%（原式把「手/手」又乘了 100，是真实值的 100 倍；闸门判定不动）
-                s['_vqr'] = round(vq / 100.0, 2)
-                vq_min = 4.5   # 2026-12-05 同花顺「竞价比」口径：竞价量/昨日量 ≥4.5%
-                if vq < vq_min:
+                vq = float(s.get('vol') or 0) / float(arr[-2][5]) * 100.0   # 手 / 手 → 百分数
+                s['_vqr'] = round(vq, 2)
+                if vq <= AU_VQ_MIN:
                     continue
+                _pa = float(arr[-2][2]) * float(arr[-2][5]) * 100.0          # 昨收 × 昨量(手→股) ≈ 昨日成交额
+                if _pa > 0:
+                    _ar = float(s.get('amount') or 0) / _pa * 100.0
+                    s['_arr'] = round(_ar, 4)
+                    if _ar <= AU_AUX_RATIO_MIN:
+                        continue
         except Exception:
             pass
-        # 近5日累计涨幅>25% 剔除（连板龙头除外：今日涨停池内且连板≥2）
-        try:
-            arr = _au_klines(sym, 6)
-            if len(arr) >= 6 and float(arr[-6][2]) > 0:
-                chg5 = (float(arr[-1][2]) / float(arr[-6][2]) - 1) * 100
-                if chg5 > 25 and not (zt_lbc and zt_lbc.get(code, 0) >= 2):
-                    continue
-        except Exception:
-            pass
+        # 旧闸门：近5日涨幅
+        if AU_LEGACY_GATES:
+            try:
+                arr = _au_klines(sym, 6)
+                if len(arr) >= 6 and float(arr[-6][2]) > 0:
+                    chg5 = (float(arr[-1][2]) / float(arr[-6][2]) - 1) * 100
+                    if chg5 > 25 and not (zt_lbc and zt_lbc.get(code, 0) >= 2):
+                        continue
+            except Exception:
+                pass
         out.append(s)
     return out
+
+
+def _au_funnel(rows, today):
+    """只读漏斗统计：按闸门顺序逐条统计剩余数，给卡面和日志用。返回 dict。"""
+    d = {'sample': len(rows or []), 'board': 0, 'st': 0, 'pct': 0, 'lb': 0, 'turn': 0,
+         'vq': 0, 'aux': 0, 'final': 0}
+    if not rows:
+        return d
+    for s in rows:
+        code, name = s.get('code'), s.get('name')
+        if not code or not name:
+            continue
+        if code.startswith(('688', '689', '8', '4', '920', '92')):
+            continue
+        if not (code.startswith('6') or code.startswith(('000', '001', '002', '003', '300', '301'))):
+            continue
+        d['board'] += 1
+        if 'ST' in name.upper() or '退' in name:
+            continue
+        d['st'] += 1
+        if not (AU_PCT_MIN <= float(s.get('pct') or 0) <= AU_PCT_MAX):
+            continue
+        d['pct'] += 1
+        if float(s.get('lb') or 0) <= AU_LB_MIN:
+            continue
+        d['lb'] += 1
+        if not (AU_TURN_MIN <= float(s.get('turn') or 0) <= AU_TURN_MAX):
+            continue
+        d['turn'] += 1
+        sym = ('sh' if code.startswith('6') else 'sz') + code
+        try:
+            arr = _au_klines(sym, 2)
+            if len(arr) >= 2 and float(arr[-2][5]) > 0:
+                if float(s.get('vol') or 0) / float(arr[-2][5]) * 100.0 <= AU_VQ_MIN:
+                    continue
+        except Exception:
+            pass
+        d['vq'] += 1
+        try:
+            arr = _au_klines(sym, 2)
+            if len(arr) >= 2 and float(arr[-2][5]) > 0:
+                _pa = float(arr[-2][2]) * float(arr[-2][5]) * 100.0
+                if _pa > 0 and float(s.get('amount') or 0) / _pa * 100.0 <= AU_AUX_RATIO_MIN:
+                    continue
+        except Exception:
+            pass
+        d['aux'] += 1
+        d['final'] += 1
+    return d
 
 
 _IND_CACHE = {}
@@ -8671,6 +8832,14 @@ def build_auction(title='竞价观察'):
     _n_cheap = len(_cheap)
     cands = _auction_filter(rows_all, zt_lbc)
     _n_cands = len(cands)
+    try:
+        _funnel = _au_funnel(rows_all, _today)
+        print('[auction][漏斗] 样本 %d → 板块 %d → 非ST %d → 涨幅 %d → 量比 %d → 换手 %d → 竞价比 %d → 竞昨比 %d → 最终 %d'
+              % (_funnel['sample'], _funnel['board'], _funnel['st'], _funnel['pct'], _funnel['lb'],
+                 _funnel['turn'], _funnel['vq'], _funnel['aux'], _funnel['final']))
+    except Exception as _fe:
+        _funnel = {}
+        print('[auction] 漏斗统计异常', repr(_fe)[:50])
     heat, cnt = _theme_heat(cands)
     # v80-A36：弱共振剔除已取消（这条会把「同题材只有它一家、题材还没热」的独苗启动票砍掉，
     # 而那恰恰是竞价最好做的形态）。热度/家数只作为加分项参与打分，不再一票否决。
@@ -8834,8 +9003,10 @@ def build_auction(title='竞价观察'):
         _lb5 = float(s.get('lb') or 0)
         _lbt5 = ('%.2f' % _lb5) if _lb5 > 0 else '未就绪'
         _vq5 = float(s.get('_vqr') or 0)
-        _vq5_html = ('<div style="color:%s;font-size:12px;margin-top:2px;">竞价量/昨日全天量 %s</div>'
-                     % (GREY, ('%.2f%%' % _vq5) if _vq5 else '未取得'))
+        _ar5 = float(s.get('_arr') or 0)
+        _vq5_html = ('<div style="color:%s;font-size:12px;margin-top:2px;">竞价量/昨日全天量 %s　竞昨成交比 %s</div>'
+                     % (GREY, ('%.2f%%' % _vq5) if _vq5 else '未取得',
+                        ('%.4f%%' % _ar5) if _ar5 else '未取得'))
         _tier_html = ''
         _pc5 = float(s.get('pct') or 0)
         _pos5 = _au_pos_of(str(s.get('code') or ''), float(s.get('price') or 0))
@@ -9072,11 +9243,22 @@ def build_auction(title='竞价观察'):
         _cap_n = sum(1 for _s9 in rows_all if float(_s9.get('cap') or 0) > 0)
     except Exception:
         _cap_n = 0
+    _fn_txt = ''
+    try:
+        if _funnel:
+            _fn_txt = ('<br>本轮漏斗：样本 %d → 板块 %d → 非ST %d → 涨幅 %d → 量比 %d → 换手 %d → 竞价比 %d → 竞昨比 %d → 最终 %d'
+                       % (_funnel.get('sample', 0), _funnel.get('board', 0), _funnel.get('st', 0),
+                          _funnel.get('pct', 0), _funnel.get('lb', 0), _funnel.get('turn', 0),
+                          _funnel.get('vq', 0), _funnel.get('aux', 0), _funnel.get('final', 0)))
+    except Exception:
+        _fn_txt = ''
     _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#8a93a3;line-height:1.7;">'
-                  '筛选口径（同花顺动态选股·竞价）：竞价涨幅 2.5~7.5% · 量比 ≥1.5 · 换手 0.5~30% · '
-                  '竞价额 ≥1000万 · 竞价量/昨量 ≥4.5% · 总市值 30~800亿 · 主板/创业板、非ST、上市满1年'
-                  '<br>委比：本数据源不提供竞价委比，该条不设，不拿别的指标冒充。'
-                  + ('' if _cap_n else '<br>市值：本次数据源未带总市值，30~800亿这条未生效，不假装筛过。')
+                  '筛选口径（2026-12-08 定版・集合竞价 7 条）：竞价涨幅 -2~7.5% · 量比 >1 · '
+                  '竞价换手 0.3~4.0% · 竞昨成交比 >0.10%（竞价额/昨日成交额）· 剔除 ST · '
+                  '仅沪深主板+创业板（剔科创/北交所）· 竞价量/昨量 >4.5%'
+                  '<br>旧闸门（次新满1年、竞价额≥1000万、总市值30~800亿、近5日涨幅≤25%）本版已关闭，'
+                  '要加回来改 AU_LEGACY_GATES=True 一处即可。'
+                  + _fn_txt
                   + '</div>')
     # —— 前三只速览 ——
     _brief = []
@@ -29915,7 +30097,7 @@ def _pulse_emotion():
             'lu': lu, 'zb': zb, 'dt': dt, 'max_lbc': max_lbc, 'zbr': zbr}
 
 
-def _pulse_news_hit(names, news, n_try=30):
+def _pulse_news_hit(names, news, n_try=30, title_only=False):
     """在快讯里为板块/个股找具体催化：返回 (标题, 命中词)；找不到返回 ('','')。
     口径：只认快讯原文命中，绝不臆造催化。"""
     if not news:
@@ -29931,7 +30113,7 @@ def _pulse_news_hit(names, news, n_try=30):
         if len(s) >= 2:
             keys.append(s)
     for nw in (news or [])[:n_try]:
-        t = (nw.get('title') or '') + ' ' + (nw.get('summary') or '')
+        t = (nw.get('title') or '') if title_only else ((nw.get('title') or '') + ' ' + (nw.get('summary') or ''))
         for k in keys:
             if k and k in t:
                 return (nw.get('title') or '').strip(), k
@@ -30005,6 +30187,166 @@ def _pulse_hy_first(block, n=62):
         if len(s) >= 6:
             return s[:n]
     return ''
+
+
+# —— 涨停题材归类规则（按同花顺异动解读 reason_type 原词命中，一股可落多类）——
+_PULSE_THEME_RULES = (
+    ('量子/后量子密码', ('量子', '后量子', '抗量子', '商用密码')),
+    ('脑机接口', ('脑机', '脑电')),
+    ('机器人/丝杠', ('人形机器人', '丝杠', '滚柱', '滚珠', '减速器', '机器人')),
+    ('AI算力/液冷', ('算力', '智算', '数据中心', '液冷', '大模型', '交换机', '光模块',
+                    '光通信', '服务器', '算电', 'GPU')),
+    ('华为/鸿蒙', ('华为', '鸿蒙', '昇腾', '海思', '欧拉')),
+    ('烟草/新型烟草', ('烟草', '加热卷烟', '香精', '调香')),
+    ('消费电子/面板', ('消费电子', '折叠屏', '结构件', '面板')),
+    ('医美/胶原蛋白', ('胶原蛋白', '医美', '美容护理')),
+    ('小金属/新材料', ('铟', '靶材', '小金属', '高纯')),
+    ('大消费/白酒', ('白酒', '大消费', '老字号', '家电')),
+    ('重组/资产注入', ('资产重组', '并购重组', '重大资产重组', '资产注入', '收购', '股权转让', '出表')),
+)
+
+
+def _pulse_src_tag(t):
+    """识别异动解读原文里引用的证据类型（纯字符串识别，不改写原文）。"""
+    x = str(t or '')
+    for kw, tag in (('投资者关系活动', '机构调研'), ('调研', '机构调研'),
+                    ('投资者关系管理信息', '投关问答'), ('互动易', '互动易问答'),
+                    ('证券时报', '媒体报道'), ('上海证券报', '媒体报道'),
+                    ('中国证券报', '媒体报道'), ('财联社', '媒体报道'), ('报道', '媒体报道'),
+                    ('研报', '券商研报'), ('证券指出', '券商研报'), ('证券认为', '券商研报'),
+                    ('公告', '公司公告')):
+        if kw in x:
+            return tag
+    return '异动解读'
+
+
+def _pulse_hy_txt(txt, n=58):
+    """从 reason_info 原文抽「行业原因」首句（真实原文，不改写）。"""
+    t = str(txt or '')
+    if '行业原因' not in t:
+        return ''
+    seg = t.split('行业原因')[-1].split('公司原因')[0]
+    seg = re.sub(r'（免责声明.*', '', seg)
+    seg = re.sub(r'^\\s*\\d+[、.．]', '', seg.strip(), flags=re.M)
+    seg = re.sub(r'\\s+', ' ', seg).strip(' :：\\n')
+    p = re.split(r'[。；]', seg)
+    x = (p[0] if p else seg).strip()
+    return x[:n] if len(x) >= 6 else ''
+
+
+_PULSE_EV_NEG = ('下降', '下滑', '亏损', '减持', '预亏', '同比减少', '风险提示',
+                 '立案', '处罚', '退市', '商誉减值', '占比较小', '占比不足', '占比不高',
+                 '不涉及', '无实质', '尚未形成规模')
+
+
+def _pulse_ev_score(sent, where):
+    """证据句打分：公司原因优先，负向表述降权，100天内日期加分（不做任何改写）。"""
+    sc = 0
+    if where == '公司原因':
+        sc += 3
+    if not any(w in sent for w in _PULSE_EV_NEG):
+        sc += 2
+    m = re.search(r'(20\d\d)年(\d{1,2})月(\d{1,2})日', sent)
+    if m:
+        try:
+            today = _bj_now().date()
+            d = type(today)(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            if 0 <= (today - d).days <= 100:
+                sc += 2
+        except Exception:
+            pass
+    return sc
+
+
+def _pulse_pick_ev(txt, kws, n=110):
+    """从异动解读原文里挑与该题材词实文匹配的句子，返回 [(score,句子,段名)]。
+    匹配不到返回 []；禁止拿无关段落充证据（如把烟草标准挂到AI算力）。"""
+    t = str(txt or '')
+    segs = []
+    if '行业原因' in t:
+        segs.append(('行业原因', t.split('行业原因')[-1].split('公司原因')[0]))
+    if '公司原因' in t:
+        segs.append(('公司原因', t.split('公司原因')[-1]))
+    if not segs:
+        segs.append(('异动解读', t))
+    out = []
+    for where, seg in segs:
+        seg = re.sub(r'（免责声明.*', '', seg)
+        seg = re.sub(r'^\s*\d+[、.．]', '', seg.strip(), flags=re.M)
+        seg = re.sub(r'\s+', ' ', seg).strip()
+        for sent in re.split(r'[。；]', seg):
+            sent = sent.strip(' :：、')
+            # SKIP_QUOTE_V4：只描述"板块反弹/个股涨停"的句子不含任何原因，不能当证据
+            if (lv := sent) and (('涨停' in lv and ('板块' in lv or '震荡' in lv or '拉升' in lv))
+                                 or ('涨幅榜' in lv)):
+                continue
+            if len(sent) >= 8 and any(k in sent for k in kws):
+                out.append((_pulse_ev_score(sent, where), sent[:n], where))
+    return out
+
+
+def _pulse_theme_stats(all_blocks, lu_names=None):
+    """POOL_FIRST_V3：以涨停池为全量分母，同花顺 reason_type 归大类。
+    lu_names: {code: (name, 连板数)}；返回 (rows, n_tagged, miss, n_total)。"""
+    tagmap = {}
+    for b in (all_blocks or []):
+        for st in (b.get('list') or []):
+            c = str(st.get('code') or '')
+            if not c or c in tagmap:
+                continue
+            try:
+                cn = int(st.get('continue_num') or 0)
+            except Exception:
+                cn = 0
+            tagmap[c] = (str(st.get('reason_type') or ''), str(st.get('reason_info') or ''), cn)
+    base = {}
+    order = 0
+    for c, v in (lu_names or {}).items():
+        order += 1
+        if isinstance(v, (tuple, list)):
+            nm, cn0 = re.sub(r'\s+', '', str(v[0] or '')), int(v[1] if len(v) > 1 else 0)
+        else:
+            nm, cn0 = str(v or ''), 0
+        tg, tx, cn = tagmap.get(c, ('', '', 0))
+        base[c] = {'code': c, 'name': nm, 'tag': tg, 'txt': tx,
+                   'cn': max(cn, cn0), 'order': order}
+    if not base:
+        for c, (tg, tx, cn) in tagmap.items():
+            order += 1
+            base[c] = {'code': c, 'name': '', 'tag': tg, 'txt': tx, 'cn': cn, 'order': order}
+    rows = []
+    used_ev = set()
+    for th, kws in _PULSE_THEME_RULES:
+        hit = [x for x in base.values() if x['tag'] and any(k in x['tag'] for k in kws)]
+        if not hit:
+            continue
+        hit.sort(key=lambda x: (-x['cn'], x['order']))
+        cands = []
+        for _i, x in enumerate(hit):
+            for _sc, _seg, _wh in _pulse_pick_ev(x['txt'], kws):
+                cands.append((_sc, -_i, x, _seg, _wh))
+        cands.sort(key=lambda c: (-c[0], -c[1]))
+        pick = None
+        for c in cands:
+            if c[3] not in used_ev:
+                pick = c
+                break
+        if pick is None and cands:
+            pick = cands[0]
+        ev = evsrc = evstk = evtag = ''
+        neg = False
+        if pick:
+            _sc, _ii, x, seg, where = pick
+            used_ev.add(seg)
+            ev, evsrc, evstk, evtag = seg, where, x['name'], _pulse_src_tag(seg)
+            neg = any(w in seg for w in _PULSE_EV_NEG)
+        rows.append({'theme': th, 'n': len(hit), 'cn2': sum(1 for x in hit if x['cn'] >= 2),
+                     'neg': neg, 'maxcn': max(x['cn'] for x in hit),
+                     'stocks': [x['name'] + ('(%d板)' % x['cn'] if x['cn'] >= 2 else '') for x in hit],
+                     'ev': ev, 'evsrc': evsrc, 'evstk': evstk, 'evtag': evtag})
+    rows.sort(key=lambda r: (-r['n'], -r['maxcn'], r['theme']))
+    miss = [v['name'] for v in base.values() if not v['tag'] and v['name']]
+    return rows, sum(1 for v in base.values() if v['tag']), miss, len(base)
 
 
 def _pulse_worst_inds(losers, n=2):
@@ -30774,13 +31116,32 @@ def build_pulse():
         news = []
 
     # 涨停原因索引：code → 原因原文/所属板块（同花顺涨停板块榜 stock_list 自带 reason_info）
+    _blk_lu = {}
+    for b in (_PULSE_BOARDS_ALL or boards):
+        _blk_lu[b.get('name') or ''] = int(b.get('lu') or 0)
     _idx = {}
     for b in (_PULSE_BOARDS_ALL or boards):
         for st in (b.get('list') or []):
             c = str(st.get('code') or '')
-            if c:
+            if not c:
+                continue
+            _r0 = _idx.get(c)
+            _bn = b.get('name') or ''
+            if _r0 is None:
                 _idx[c] = {'name': str(st.get('name') or ''), 'reason': st.get('reason_info') or '',
-                           'block': b.get('name') or ''}
+                           'block': _bn, 'blocks': [_bn] if _bn else []}
+            else:
+                if _bn and _bn not in _r0['blocks']:
+                    _r0['blocks'].append(_bn)
+                if not _r0['reason'] and st.get('reason_info'):
+                    _r0['reason'] = st.get('reason_info')
+
+    def _blk_best(code):
+        """个股同时挂在多个同花顺板块时，取涨停家数最多的那个（避免挂到"西部大开发"这类宽泛题材）。"""
+        _bs = (_idx.get(str(code)) or {}).get('blocks') or []
+        if not _bs:
+            return ''
+        return sorted(_bs, key=lambda x: -_blk_lu.get(x, 0))[0]
 
     parts = []
 
@@ -30812,12 +31173,16 @@ def build_pulse():
 
     def _why_lead(b):
         """领涨/抗跌原因：快讯原文 → 行业面原文 → 结构与资金推演。禁写“无催化/纯情绪”。"""
-        t, _k = _pulse_news_hit(_block_names(b), news)
-        if t:
+        t, _k = _pulse_news_hit(_block_names(b), news, title_only=True)
+        # NO_LOOP_V5：标题只描述"板块异动/个股涨停"时不含原因，不能当催化
+        if t and not ('涨停' in t and ('异动' in t or '板块' in t)):
             return f'受「{t[:44]}」催化，资金抢筹'
         hy = _pulse_hy_first(b)
+        # HY_CHECK_V6：行业原因必须覆盖板块内涨停股的共同题材词，否则不算板块催化
         if hy:
-            return hy
+            _w, _n = _pulse_dark_from_reason(b)
+            if _w and _w in hy:
+                return hy
         chg = float(b.get('change') or 0)
         lu = int(b.get('lu') or 0)
         ld = b.get('leader') or '龙头'
@@ -30832,8 +31197,8 @@ def build_pulse():
 
     def _why_lead_dn(b):
         """领跌原因：快讯利空 → 成分结构推演。"""
-        t, _k = _pulse_news_hit(_block_names(b), news)
-        if t:
+        t, _k = _pulse_news_hit(_block_names(b), news, title_only=True)
+        if t and not ('涨停' in t and ('异动' in t or '板块' in t)):
             return f'受「{t[:44]}」压制'
         chg = float(b.get('change') or 0)
         lu = int(b.get('lu') or 0)
@@ -30850,7 +31215,7 @@ def build_pulse():
             return rs
         pct = float(s.get('pct') or 0)
         lb = float(s.get('lb') or 0)
-        blk = (_idx.get(code) or {}).get('block') or str(s.get('industry') or '')
+        blk = _blk_best(code) or str(s.get('industry') or '')
         if blk and blk not in ('其他', '—', '-'):
             return f'卡位{blk}方向身位，量比{lb:.1f}爆量拉{pct:+.2f}%，资金主动抢筹'
         return f'涨幅榜前排、量比{lb:.1f}，{_cyc}里资金做局部进攻，属弱市里的强票博弈'
@@ -30864,7 +31229,7 @@ def build_pulse():
             return f'受「{t[:44]}」压制'
         pct = float(s.get('pct') or 0)
         code = str(s.get('code') or '')
-        blk = (_idx.get(code) or {}).get('block') or ''
+        blk = _blk_best(code) or ''
         is20 = code.startswith(('30', '68'))
         if pct <= -19.8:
             return '20cm跌停，高位流动性挤兑，资金夺路而出'
@@ -30940,7 +31305,73 @@ def build_pulse():
         m2.append(_r('<span style="color:%s;">涨跌榜没取到，这一段留空</span>' % GREY))
     parts.append(''.join(m2))
 
-    # —— ③ 池（5日线附近 / 技术池）——
+    # —— ③ 涨停题材分布（同花顺异动解读归类 + 原文证据）——
+    m3t = [_h('③ 涨停题材分布')]
+    _lu_names = {}
+    try:
+        _dp = get_pools()
+        for _sec, _arr in (_dp.get('sectors') or {}).items():
+            for _x in (_arr or []):
+                _c = str(_x.get('code') or _x.get('c') or '')
+                if _c:
+                    try:
+                        _cb = int(_x.get('lbc') or _x.get('continue_num') or 0)
+                    except Exception:
+                        _cb = 0
+                    _lu_names[_c] = (str(_x.get('name') or _x.get('n') or ''), _cb)
+        _lu_tot = len(_lu_names)
+    except Exception:
+        _lu_tot = 0
+    _TOP = 99   # FULL_LIST_V2：类别不折叠
+    _rows, _ntag, _miss, _lu_tot2 = _pulse_theme_stats(_PULSE_BOARDS_ALL or boards, _lu_names)
+    if _lu_tot2:
+        _lu_tot = _lu_tot2
+    _bk = [b for b in (_PULSE_BOARDS_ALL or boards) if int(b.get('lu') or 0) >= 5]
+    if _rows:
+        _head = '%d 家涨停｜同花顺异动解读有原文 %d 家' % (_lu_tot or _ntag, _ntag)
+        _mn = len(_miss)
+        if _mn:
+            _head += '，%d 家无原文只计数不归类：%s' % (_mn, '、'.join(_miss))
+        m3t.append(_r('<span style="color:#adb5bd;">%s</span>' % _head))
+        if _bk:
+            m3t.append(_r('<span style="color:#adb5bd;">板块口径：%s</span>'
+                          % '、'.join('%s%d' % (b['name'], int(b.get('lu') or 0))
+                                      for b in sorted(_bk, key=lambda x: -int(x.get('lu') or 0))[:7])))
+        for _row in _rows[:_TOP]:
+            _news_t = ''
+            for _kw in _row['theme'].split('/') + _row['stocks']:
+                _t1, _k1 = _pulse_news_hit([_kw], news, 40, title_only=True)
+                # NO_LOOP_V7：只描述"板块异动/个股涨停"的快讯不作题材催化
+                if _t1 and not ('涨停' in _t1 and ('异动' in _t1 or '板块' in _t1)):
+                    _news_t = _t1
+                    break
+            _sub = '%d家' % _row['n']
+            if _row['cn2']:
+                _sub += '·2板%d家' % _row['cn2']
+            m3t.append(_r('🔥 <b>%s</b> <span style="color:%s;">%s</span> '
+                          '<span style="color:#adb5bd;">｜%s</span>'
+                          % (_row['theme'], RED, _sub, '／'.join(_row['stocks']))))
+            if _row['ev']:
+                _lb = [_x for _x in (_row['evsrc'], _row['evtag'])
+                       if _x and _x not in ('异动解读',)]
+                _lb = list(dict.fromkeys(_lb))
+                if _row.get('neg'):
+                    _lb.append('澄清口径')
+                m3t.append(_r('<span style="color:#adb5bd;">　└ %s（%s）：%s</span>'
+                              % (_row['evstk'], '·'.join(_lb) or '原文', _cl(_row['ev'], 110))))
+            else:
+                m3t.append(_r('<span style="color:%s;">　└ 该类今日原文里没有可引用的催化，不补写</span>' % GREY))
+            if _news_t:
+                m3t.append(_r('<span style="color:%s;">　└ 当日快讯点名：%s</span>'
+                              % (GOLD, _cl(_news_t, 34))))
+        if len(_rows) > _TOP:
+            m3t.append(_r('<span style="color:#adb5bd;">其余 %d 类：%s</span>'
+                          % (len(_rows) - _TOP, '、'.join('%s%d' % (r['theme'], r['n']) for r in _rows[_TOP:]))))
+    else:
+        m3t.append(_r('<span style="color:%s;">涨停题材没取到，这一段留空</span>' % GREY))
+    parts.append(''.join(m3t))
+
+    # —— ④ 池（5日线附近 / 技术池）——
     _chgs = [float(b.get('change') or 0) for b in boards] if boards else []
     _allneg = bool(_chgs) and all(c < 0 for c in _chgs)
     _mid = sorted(_chgs)[len(_chgs) // 2] if _chgs else 0.0
@@ -30997,8 +31428,8 @@ def build_pulse():
         m3.append(_r('<span style="color:%s;">技术池今天没有达标票，不硬凑</span>' % GREY))
     parts.append(''.join(m3))
 
-    # —— ④ 暗线（板块 / 个股预期差）——
-    m4 = [_h('④ 暗线')]
+    # —— ⑤ 暗线（板块 / 个股预期差）——
+    m4 = [_h('⑤ 暗线')]
     b0 = sorted(boards, key=lambda b: -int(b.get('lu') or 0))[0] if boards else None
     if b0:
         _w, _n = _pulse_dark_from_reason(b0)
@@ -31021,7 +31452,7 @@ def build_pulse():
     if s0:
         code0 = str(s0.get('code') or '')
         _rec = _idx.get(code0) or {}
-        _blk0 = _rec.get('block') or str(s0.get('industry') or '') or '今日强势方向'
+        _blk0 = _blk_best(code0) or str(s0.get('industry') or '') or '今日强势方向'
         rs0 = _pulse_reason_first(_rec.get('reason') or '', 60)
         _fact = '' if rs0 else _dark_fact(code0, s0.get('name'))
         _txt0 = rs0 or _fact
@@ -31037,12 +31468,14 @@ def build_pulse():
 
     if not any(parts):
         return None
-    inner = ('<div style="color:%s;font-size:13px;font-weight:700;">⚡️ %s 四览</div>'
-             '<div style="color:%s;font-size:10.5px;margin:1px 0 4px;">定调／涨跌／池／暗线 · 北京 %s</div>'
-             % (RED, bj.strftime('%H:%M'), GREY, bj.strftime('%m/%d'))
+    inner = ('<div style="color:%s;font-size:13px;font-weight:700;">⚡️ 五览</div>'
+             '<div style="color:%s;font-size:10.5px;margin:1px 0 4px;">定调／涨跌／题材／池／暗线</div>'
+             % (RED, GREY)
              + ''.join(parts)
              + '<div style="color:#5c6773;font-size:10.5px;margin-top:5px;">'
-               '口径：均线状态按板块当日涨跌+涨停家数推演（板块K线本机无稳定源）；原因取涨停原因库/快讯原文</div>')
+               '口径：均线状态按板块当日涨跌+涨停家数推演（板块K线本机无稳定源）；'
+               '原因取涨停原因库/快讯原文；题材归类按同花顺异动解读 reason_type 原词命中（一股可落多类），'
+               '证据取该类代表股原文，取不到即标注不补写</div>')
     return _wrap(inner, '⚡️', '盘中硬核内参', disclaimer=True)
 
 
