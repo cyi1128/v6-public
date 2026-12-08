@@ -3549,6 +3549,7 @@ def _clist_gainers():
                     'industry': _safe_industry(x.get('f127')),
                     'cap': _mv_yi(x.get('f20')),    # 总市值(亿)
                     'fcap': _mv_yi(x.get('f21')),   # 流通市值(亿)
+                    'fcap': _mv_yi(x.get('f21')),   # 流通市值(亿)
                 })
             except Exception:
                 continue
@@ -3712,6 +3713,8 @@ def _clist_gainers_alt(sort='changepercent', npages=None):
                         'low': float(x.get('low') or 0),
                         'prev': float(x.get('settlement') or 0),
                         'list_date': '',   # 新浪无上市日期 → 跳过次新过滤（非竞价时段可接受）
+                        'cap': 0.0,        # 新浪无市值 → 腾讯批量补
+                        'fcap': 0.0,
                         'industry': _IND_CACHE.get(code, '其他'),
                     })
                 except Exception:
@@ -3907,8 +3910,21 @@ def _auction_cheap_pass(s, today):
     # ② 量比 > 1
     if float(s.get('lb') or 0) <= AU_LB_MIN:
         return False
-    # ③ 竞价换手 0.3% ~ 4.0%
-    if not (AU_TURN_MIN <= s['turn'] <= AU_TURN_MAX):
+    # ③ 竞价换手 0.3% ~ 4.0%：优先自算 = 竞价量 ÷ 流通股本（与同花顺竞价换手率同定义），
+    # 不依赖数据源 turn 字段（09:25 时新浪 turnoverratio 常仍是昨日全天换手，会把活跃小票全砍）
+    _turn = float(s.get('turn') or 0)
+    try:
+        _px = float(s.get('price') or 0)
+        _vl = float(s.get('vol') or 0)
+        _fc = float(s.get('fcap') or 0) or float(s.get('cap') or 0)
+        if _fc > 0 and _px > 0 and _vl > 0:
+            _turn = _vl * 100.0 / (_fc * 1e8 / _px) * 100.0
+            s['turn_calc'] = round(_turn, 3)
+        else:
+            s['turn_calc'] = round(_turn, 3)
+    except Exception:
+        s['turn_calc'] = round(_turn, 3)
+    if not (AU_TURN_MIN <= _turn <= AU_TURN_MAX):
         return False
     # 旧闸门（默认关闭，AU_LEGACY_GATES=True 才生效）
     if AU_LEGACY_GATES:
@@ -4038,7 +4054,8 @@ def _au_fill_qt(rows):
         return 0
     need = [r for r in rows
             if float(r.get('lb') or 0) <= 0 or float(r.get('turn') or 0) <= 0
-            or float(r.get('vol') or 0) <= 0 or float(r.get('amount') or 0) <= 0]
+            or float(r.get('vol') or 0) <= 0 or float(r.get('amount') or 0) <= 0
+            or float(r.get('fcap') or 0) <= 0]
     if not need:
         return 0
     cs = [('sh' if str(r.get('code')).startswith('6') else 'sz') + str(r['code']) for r in need]
@@ -4069,6 +4086,8 @@ def _au_fill_qt(rows):
                         r['amount'] = float(f[37]) * 1e4
                     if float(r.get('cap') or 0) <= 0 and float(f[45] or 0) > 0:
                         r['cap'] = float(f[45])
+                    if float(r.get('fcap') or 0) <= 0 and float(f[44] or 0) > 0:
+                        r['fcap'] = float(f[44])
                     hit += 1
                 except Exception:
                     continue
