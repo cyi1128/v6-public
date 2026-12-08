@@ -1140,3 +1140,13 @@
 12-08 10:00:00 >>> 计划槽时刻 1000（去重键按此生成，防补跑重复推）
 12-08 10:00:00 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-08 10:00:50     hourly| SLOT hourly PUSH True 执行成功
+12-08 10:00:52 持久化(hourly)：已推送
+12-08 10:00:52 <<< 完成槽位 hourly，用时 52.1s
+12-08 10:00:52 >>> 执行槽位 watch @ 10:00:52
+12-08 10:00:52 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-08 10:02:23     watch| [stock_f10] survey 失败: 688795 Expecting value: line 1 column 1 (char 0)
+12-08 10:02:23     watch| [stock_f10] conception 失败: 000526 Expecting value: line 1 column 1 (char 0)
+12-08 10:02:23     watch| [stock_f10] conception 失败: 688795 Expecting value: line 1 column 1 (char 0)
+12-08 10:02:23     watch| [stock_f10] conception 失败: 300237 Expecting value: line 1 column 1 (char 0)
+12-08 10:02:23     watch| SLOT watch PUSH True 执行成功
+12-08 10:02:23     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
