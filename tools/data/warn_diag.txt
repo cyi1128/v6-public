@@ -5404,3 +5404,10 @@
 03:37:35 [llm] OK purpose=event_dark len=408
 03:40:47 [llm] OK purpose=health_dark len=242
 03:43:47 [llm] OK purpose=event_dark len=618
+05:08:20 [llm] OK purpose=break len=389
+05:09:34 [llm] OK purpose=break len=2
+05:11:35 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:11:35 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+05:11:35 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+05:11:36 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:12:20 [llm] OK purpose=break len=2
