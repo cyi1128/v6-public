@@ -5388,3 +5388,6 @@
 02:41:25 [llm] OK purpose=break len=2
 02:48:16 [llm] OK purpose=link_confirm len=135
 02:51:23 [llm] OK purpose=radar_ds len=409
+02:53:31 [llm] OK purpose=break len=329
+02:54:18 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=stop
+02:54:31 [llm] OK purpose=break len=360
