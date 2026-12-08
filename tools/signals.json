@@ -1318,5 +1318,53 @@
   "close": 15.32,
   "pct": 11.42,
   "next_open_pct": 0.9791122715404832
+ },
+ {
+  "date": "2026-12-08",
+  "code": "688290",
+  "name": "景业智能",
+  "close": 51.78,
+  "pct": 18.38,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-08",
+  "code": "688510",
+  "name": "航亚科技",
+  "close": 18.62,
+  "pct": 17.33,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-08",
+  "code": "300963",
+  "name": "中洲特材",
+  "close": 11.3,
+  "pct": 15.19,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-08",
+  "code": "300749",
+  "name": "顶固集创",
+  "close": 21.0,
+  "pct": 16.67,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-08",
+  "code": "300892",
+  "name": "品渥食品",
+  "close": 21.49,
+  "pct": 13.7,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-08",
+  "code": "301119",
+  "name": "正强股份",
+  "close": 26.29,
+  "pct": 14.4,
+  "next_open_pct": null
  }
 ]
