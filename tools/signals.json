@@ -1277,7 +1277,7 @@
   "name": "兴图新科",
   "close": 28.52,
   "pct": 13.08,
-  "next_open_pct": null
+  "next_open_pct": -10.939691444600285
  },
  {
   "date": "2026-12-07",
@@ -1285,7 +1285,7 @@
   "name": "匠心家居",
   "close": 51.6,
   "pct": 19.06,
-  "next_open_pct": null
+  "next_open_pct": -0.13565891472868685
  },
  {
   "date": "2026-12-07",
@@ -1293,7 +1293,7 @@
   "name": "嘉亨家化",
   "close": 24.92,
   "pct": 10.36,
-  "next_open_pct": null
+  "next_open_pct": -0.040128410914930246
  },
  {
   "date": "2026-12-07",
@@ -1301,7 +1301,7 @@
   "name": "朗姿股份",
   "close": 16.63,
   "pct": 9.19,
-  "next_open_pct": null
+  "next_open_pct": -0.48105832832230355
  },
  {
   "date": "2026-12-07",
@@ -1309,7 +1309,7 @@
   "name": "邦基科技",
   "close": 19.76,
   "pct": 9.05,
-  "next_open_pct": null
+  "next_open_pct": 0.05060728744938903
  },
  {
   "date": "2026-12-07",
@@ -1317,6 +1317,6 @@
   "name": "智动力",
   "close": 15.32,
   "pct": 11.42,
-  "next_open_pct": null
+  "next_open_pct": 0.9791122715404832
  }
 ]
