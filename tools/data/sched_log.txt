@@ -1077,3 +1077,14 @@
 12-08 09:30:05 退出原因：roll-end
 12-08 09:30:05 已过窗槽位全部已落地（无漏推）；还没到点的 58 个：09:45stage、09:32w2s、09:35open、10:00hourly、10:20pulse、10:30newsfire、10:35risk、10:45flow
 12-08 09:30:37 启动调度器 v6，当前北京时间 2026-12-08 09:30:37 星期二
+12-08 09:30:40 持久化(sched-active)：已推送
+12-08 09:30:40 已占用 2026-12-08 roll-0930 段调度权（至 14:50）
+12-08 09:30:40 滚动段 roll-0930 调度至 14:50，共可覆盖约 320 分钟
+12-08 09:30:40 >>> 执行槽位 watch @ 09:30:40
+12-08 09:30:40 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-08 09:32:20     watch| [stock_f10] conception 失败: 600356 Expecting value: line 1 column 1 (char 0)
+12-08 09:32:20     watch| [stock_f10] conception 失败: 000889 Expecting value: line 1 column 1 (char 0)
+12-08 09:32:20     watch| [push] EXCEPTION title=异动提醒 09:31 err=HTTP Error 502: Bad Gateway （不再重试告警，避免循环）
+12-08 09:32:20     watch| [push] 第 1/1 条失败，继续发后续段（不中断）
+12-08 09:32:20     watch| SLOT watch PUSH False HTTP Error 502: Bad Gateway
+12-08 09:32:20     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
