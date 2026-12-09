@@ -2142,3 +2142,9 @@
 12-09 20:05:00 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-09 20:05:36     notice| [ann_prof] conception 失败 603050 JSONDecodeError('Expecting value: line 1 column 1
 12-09 20:05:36     notice| SLOT notice PUSH True 执行成功
+12-09 20:05:37 持久化(notice)：已推送
+12-09 20:05:37 <<< 完成槽位 notice，用时 37.1s
+12-09 20:05:37 本段剩余时间内已无待跑槽位，提前让位退出
+12-09 20:05:37 滚动段调度结束（20:05），退出
+12-09 20:05:37 退出原因：roll-end
+12-09 20:05:37 今日已过窗未推 16 个槽：09:32w2s、09:35open、10:35risk、10:45flow、14:50tail3、15:10news、09:37break、10:22break、11:22break、13:07break、13:22break、13:52break、14:07break、14:22break、14:37break、14:52break
