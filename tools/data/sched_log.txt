@@ -1960,3 +1960,9 @@
 12-09 13:43:39     buypoint| [push] 第 4/4 条失败，继续发后续段（不中断）
 12-09 13:43:39     buypoint| [push] 首轮分页有失败，按 12000 保守值重拆补发 title=盘中买点 12/09 13:43
 12-09 13:43:39     buypoint| SLOT buypoint PUSH True 执行成功; 执行成功; 执行成功; 服务端验证错误
+12-09 13:43:41 持久化(buypoint)：已推送
+12-09 13:43:41 <<< 完成槽位 buypoint，用时 65.2s
+12-09 13:45:11 >>> 执行槽位 watch @ 13:45:11
+12-09 13:45:11 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-09 13:52:03     watch| [stock_f10] conception 失败: 603929 Expecting value: line 1 column 1 (char 0)
+12-09 13:52:03     watch| SLOT watch: 无异动或构建失败，不推送

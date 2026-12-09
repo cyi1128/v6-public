@@ -5527,3 +5527,7 @@
 05:38:23 [llm] OK purpose=break len=442
 05:39:20 [llm] OK purpose=break len=2
 05:40:01 [llm] OK purpose=break len=2
+05:48:46 [llm] OK purpose=board_deep len=1939
+05:49:36 [llm] OK purpose=board_why len=321
+05:51:08 [llm] OK purpose=board_watch len=2090
+05:51:08 [board_watch_ds] JSON 解析失败: Expecting value: line 1 column 1 (char 0 原文前80=一、当前时间与数据可信度 当前数据采集于盘中实时状态，市场情绪分 48.0 分，标签显示快速轮动，芯片概念板块内 6 只个股涨停，候选池中有 3 只个股涨幅在 
