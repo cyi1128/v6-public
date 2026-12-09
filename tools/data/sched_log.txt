@@ -1869,3 +1869,9 @@
 12-09 11:40:14     noon| [noon] 梯队暗线异常: JSONDecodeError('Expecting value: line 1 column 1 (char 0)')
 12-09 11:40:14     noon| [build] exception: 1
 12-09 11:40:14     noon| SLOT noon PUSH True 执行成功
+12-09 11:40:16 持久化(noon)：已推送
+12-09 11:40:16 <<< 完成槽位 noon，用时 601.1s
+12-09 11:40:16 >>> 执行槽位 news @ 11:40:16
+12-09 11:40:16 >>> 计划槽时刻 1140（去重键按此生成，防补跑重复推）
+12-09 11:40:16 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-09 11:43:20     news| SLOT news PUSH True 执行成功
