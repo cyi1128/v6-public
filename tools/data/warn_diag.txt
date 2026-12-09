@@ -5510,3 +5510,13 @@
 03:37:20 [llm] OK purpose=event_dark len=433
 03:38:38 [llm] OK purpose=health_dark len=229
 03:41:29 [llm] OK purpose=event_dark len=467
+05:08:01 [llm] OK purpose=break len=2
+05:08:24 [llm] OK purpose=break len=2
+05:10:24 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+05:10:25 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:10:25 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+05:10:26 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:12:26 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-Flash-Next tag=timeout
+05:12:26 [llm] 两波并发均无返回 purpose=break
+05:12:26 [ask_deepseek] 首轮无返回即止损 purpose=break
+05:12:26 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
