@@ -1366,5 +1366,53 @@
   "close": 26.29,
   "pct": 14.4,
   "next_open_pct": -2.5104602510460206
+ },
+ {
+  "date": "2026-12-09",
+  "code": "300427",
+  "name": "红相股份",
+  "close": 5.04,
+  "pct": 10.77,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-09",
+  "code": "301596",
+  "name": "瑞迪智驱",
+  "close": 52.87,
+  "pct": 12.13,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-09",
+  "code": "300302",
+  "name": "同有科技",
+  "close": 24.6,
+  "pct": 12.02,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-09",
+  "code": "300100",
+  "name": "双林股份",
+  "close": 21.07,
+  "pct": 8.83,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-09",
+  "code": "603270",
+  "name": "金帝股份",
+  "close": 32.22,
+  "pct": 9.89,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-09",
+  "code": "300300",
+  "name": "海峡创新",
+  "close": 9.01,
+  "pct": 10.15,
+  "next_open_pct": null
  }
 ]
