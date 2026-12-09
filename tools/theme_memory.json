@@ -1,4 +1,98 @@
 {
+ "2026-12-09": {
+  "汽车零部": {
+   "leaders": [
+    "新坐标",
+    "友升股份",
+    "新泉股份"
+   ],
+   "reason": "4只涨停·龙头新坐标",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 95756,
+   "divergence": false
+  },
+  "计算机设": {
+   "leaders": [
+    "电科网安",
+    "中国长城",
+    "飞天诚信"
+   ],
+   "reason": "3只涨停·龙头电科网安",
+   "strength": 10,
+   "max_lbc": 5,
+   "fbt": 93448,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "中科金财",
+    "竞业达",
+    "神州信息"
+   ],
+   "reason": "3只涨停·龙头中科金财",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 93527,
+   "divergence": false
+  },
+  "自动化设": {
+   "leaders": [
+    "快克智能",
+    "伟创电气",
+    "大豪科技"
+   ],
+   "reason": "3只涨停·龙头快克智能",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 94202,
+   "divergence": false
+  },
+  "酒店餐饮": {
+   "leaders": [
+    "西安饮食",
+    "华天酒店"
+   ],
+   "reason": "2只涨停·龙头西安饮食",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "中安科",
+    "吉大正元"
+   ],
+   "reason": "2只涨停·龙头中安科",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93113,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "大唐电信",
+    "东信和平"
+   ],
+   "reason": "2只涨停·龙头大唐电信",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93416,
+   "divergence": false
+  },
+  "照明设备": {
+   "leaders": [
+    "星光股份",
+    "海洋王"
+   ],
+   "reason": "2只涨停·龙头星光股份",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93821,
+   "divergence": false
+  }
+ },
  "2026-12-08": {
   "通用设备": {
    "leaders": [
@@ -834,99 +928,6 @@
    "strength": 10,
    "max_lbc": 2,
    "fbt": 101952,
-   "divergence": false
-  }
- },
- "2026-11-25": {
-  "化学制药": {
-   "leaders": [
-    "天圣制药",
-    "石药景峰",
-    "亨迪药业"
-   ],
-   "reason": "8只涨停·龙头天圣制药",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "一般零售": {
-   "leaders": [
-    "杭州解百",
-    "中央商场",
-    "家家悦"
-   ],
-   "reason": "4只涨停·龙头杭州解百",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 93003,
-   "divergence": false
-  },
-  "中药Ⅱ": {
-   "leaders": [
-    "特一药业",
-    "盘龙药业",
-    "桂林三金"
-   ],
-   "reason": "3只涨停·龙头特一药业",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93133,
-   "divergence": false
-  },
-  "通用设备": {
-   "leaders": [
-    "汇洲智能",
-    "宁波东力"
-   ],
-   "reason": "2只涨停·龙头汇洲智能",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "饲料": {
-   "leaders": [
-    "金新农",
-    "正虹科技"
-   ],
-   "reason": "2只涨停·龙头金新农",
-   "strength": 10,
-   "max_lbc": 4,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "汽车零部": {
-   "leaders": [
-    "克来机电",
-    "铁流股份"
-   ],
-   "reason": "2只涨停·龙头克来机电",
-   "strength": 10,
-   "max_lbc": 4,
-   "fbt": 92501,
-   "divergence": false
-  },
-  "化学原料": {
-   "leaders": [
-    "金牛化工",
-    "钛能化学"
-   ],
-   "reason": "2只涨停·龙头金牛化工",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 133626,
-   "divergence": false
-  },
-  "渔业": {
-   "leaders": [
-    "好当家",
-    "獐子岛"
-   ],
-   "reason": "2只涨停·龙头好当家",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93133,
    "divergence": false
   }
  }
