@@ -5482,3 +5482,10 @@
 02:29:37 [llm] OK purpose=break len=2
 02:32:12 [llm] OK purpose=warn_news_ds len=801
 02:33:26 [llm] OK purpose=news_dark len=331
+02:38:35 [llm] OK purpose=break len=2
+02:39:33 [llm] OK purpose=break len=2
+02:39:35 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_429
+02:41:34 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+02:41:34 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+02:41:36 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+02:42:17 [llm] OK purpose=break len=488
