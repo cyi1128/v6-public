@@ -1826,3 +1826,9 @@
 12-09 10:51:59     watch| [stock_f10] conception 失败: 301252 Expecting value: line 1 column 1 (char 0)
 12-09 10:51:59     watch| SLOT watch PUSH True 执行成功; 执行成功
 12-09 10:51:59     watch| SLOT radar PUSH True 执行成功
+12-09 10:52:00 持久化(watch)：已推送
+12-09 10:52:00 <<< 完成槽位 watch，用时 372.7s
+12-09 10:52:00 >>> 执行槽位 break @ 10:52:00
+12-09 10:52:00 >>> 计划槽时刻 1052（去重键按此生成，防补跑重复推）
+12-09 10:52:00 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-09 10:57:05     break| SLOT break PUSH True 执行成功
