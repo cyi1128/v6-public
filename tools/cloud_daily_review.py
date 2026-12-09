@@ -526,7 +526,11 @@ AU_TURN_MIN = 0.3        # ③ 竞价换手 0.3% ~ 4.0%
 AU_TURN_MAX = 4.0
 AU_VQ_MIN = 4.5          # ⑦ 竞价量/昨日量 > 4.5%（公式已修正为手/手直算百分数）
 AU_AUX_RATIO_MIN = 0.10  # ④ 竞昨成交比 = 竞价额/昨日成交额 > 0.10%
-AU_LEGACY_GATES = False  # 旧闸门（次新<365天 / 竞价额≥1000万 / 总市值30~800亿 / 近5日涨幅≤25%）默认关闭
+AU_LEGACY_GATES = False
+# 2026-12-09：字段可用性开关（由 build_auction 每轮按非零率重算；不可用则该条不设，卡面标注）
+_AU_LB_OK = True
+_AU_TURN_OK = True
+_AU_VOL_OK = True  # 旧闸门（次新<365天 / 竞价额≥1000万 / 总市值30~800亿 / 近5日涨幅≤25%）默认关闭
 AU_CLIST_MAX_PAGE = 12   # 东财涨幅榜最多 12 页（1200 只）
 AU_CLIST_TAIL_PCT = -2.0 # 榜尾涨幅落到 -2% 即认为已覆盖筛选窗口下沿
 AU_ALT_MAX_PAGE = 8
@@ -3907,8 +3911,8 @@ def _auction_cheap_pass(s, today):
     # ① 竞价涨幅 -2% ~ 7.5%
     if not (AU_PCT_MIN <= s['pct'] <= AU_PCT_MAX):
         return False
-    # ② 量比 > 1
-    if float(s.get('lb') or 0) <= AU_LB_MIN:
+    # ② 量比 > 1（本轮量比字段不可用时不设，卡面会写明）
+    if _AU_LB_OK and float(s.get('lb') or 0) <= AU_LB_MIN:
         return False
     # ③ 竞价换手 0.3% ~ 4.0%：优先自算 = 竞价量 ÷ 流通股本（与同花顺竞价换手率同定义），
     # 不依赖数据源 turn 字段（09:25 时新浪 turnoverratio 常仍是昨日全天换手，会把活跃小票全砍）
@@ -3924,7 +3928,7 @@ def _auction_cheap_pass(s, today):
             s['turn_calc'] = round(_turn, 3)
     except Exception:
         s['turn_calc'] = round(_turn, 3)
-    if not (AU_TURN_MIN <= _turn <= AU_TURN_MAX):
+    if _AU_TURN_OK and not (AU_TURN_MIN <= _turn <= AU_TURN_MAX):
         return False
     # 旧闸门（默认关闭，AU_LEGACY_GATES=True 才生效）
     if AU_LEGACY_GATES:
@@ -4138,13 +4142,13 @@ def _auction_filter(rows, zt_lbc=None):
             if len(arr) >= 2 and float(arr[-2][5]) > 0:
                 vq = float(s.get('vol') or 0) / float(arr[-2][5]) * 100.0   # 手 / 手 → 百分数
                 s['_vqr'] = round(vq, 2)
-                if vq <= AU_VQ_MIN:
+                if _AU_VOL_OK and vq <= AU_VQ_MIN:
                     continue
                 _pa = float(arr[-2][2]) * float(arr[-2][5]) * 100.0          # 昨收 × 昨量(手→股) ≈ 昨日成交额
                 if _pa > 0:
                     _ar = float(s.get('amount') or 0) / _pa * 100.0
                     s['_arr'] = round(_ar, 4)
-                    if _ar <= AU_AUX_RATIO_MIN:
+                    if _AU_VOL_OK and _ar <= AU_AUX_RATIO_MIN:
                         continue
         except Exception:
             pass
@@ -4160,6 +4164,69 @@ def _auction_filter(rows, zt_lbc=None):
                 pass
         out.append(s)
     return out
+
+
+def _auction_base_pass(s, today=None):
+    """兜底档（只在七条全过 0 只时启用）：只看 ① 涨幅 -2~7.5 + ② 量比>1 + ⑤ 非ST + ⑥ 主板创业板。
+    去掉 ③ 竞价换手 / ④ 竞昨成交比 / ⑦ 竞价量·昨量 三条依赖竞价量字段的条件 ——
+    竞价量在 09:25 若未刷新，这三条必然为 0，会把整张卡打成空白。"""
+    code, name = s.get('code'), s.get('name')
+    if not code or not name:
+        return False
+    if code.startswith(('688', '689', '8', '4', '920', '92')):
+        return False
+    if not (code.startswith('6') or code.startswith(('000', '001', '002', '003', '300', '301'))):
+        return False
+    if 'ST' in name.upper() or '退' in name:
+        return False
+    if not (AU_PCT_MIN <= float(s.get('pct') or 0) <= AU_PCT_MAX):
+        return False
+    if float(s.get('lb') or 0) <= AU_LB_MIN:
+        return False
+    return True
+
+
+def _au_diag_record(rows, funnel, cands, n_all, n_cheap):
+    """把竞价轮的可观测量落盘，供事后定位。失败不影响主卡。"""
+    try:
+        _day = _bj_now().strftime('%Y%m%d')
+        _p = os.path.join(os.path.dirname(AUCTION_POOL_PATH), 'au_diag_%s.json' % _day)
+        _arr = []
+        for s_ in rows:
+            try:
+                _arr.append((float(s_.get('turn_calc') or s_.get('turn') or 0), float(s_.get('lb') or 0)))
+            except Exception:
+                pass
+
+        def _q(a, p):
+            if not a:
+                return 0.0
+            a = sorted(a)
+            return round(a[min(len(a) - 1, int(len(a) * p))], 4)
+
+        _tc = [x[0] for x in _arr]
+        _lb = [x[1] for x in _arr]
+        rec = {
+            't': _bj_now().strftime('%H:%M:%S'),
+            'n_all': n_all,
+            'n_cheap': n_cheap,
+            'n_cands': len(cands),
+            'fallback': sum(1 for s_ in cands if s_.get('_fallback')),
+            'gates': {'lb': _AU_LB_OK, 'turn': _AU_TURN_OK, 'vol': _AU_VOL_OK},
+            'funnel': dict(funnel or {}),
+            'nonzero': {
+                'vol': sum(1 for s_ in rows if float(s_.get('vol') or 0) > 0),
+                'turn': sum(1 for s_ in rows if float(s_.get('turn') or 0) > 0),
+                'lb': sum(1 for s_ in rows if float(s_.get('lb') or 0) > 0),
+                'pct': sum(1 for s_ in rows if abs(float(s_.get('pct') or 0)) > 0.001),
+            },
+            'turn_q': {'p10': _q(_tc, .1), 'p50': _q(_tc, .5), 'p90': _q(_tc, .9), 'max': max(_tc) if _tc else 0.0},
+            'lb_q': {'p10': _q(_lb, .1), 'p50': _q(_lb, .5), 'p90': _q(_lb, .9)},
+        }
+        json.dump(rec, open(_p, 'w', encoding='utf-8'), ensure_ascii=False)
+        print('[auction] 诊断落盘 %s' % os.path.basename(_p))
+    except Exception as e:
+        print('[auction] 诊断落盘异常', repr(e)[:40])
 
 
 def _au_funnel(rows, today):
@@ -8845,6 +8912,20 @@ def build_auction(title='竞价观察'):
         _today = _dt_date(_yy, _mm, _dd)
     except Exception:
         _today = None
+    # —— 2026-12-09：先判字段可用性，再跑闸门。数据源没刷新时不能把池子静默砍空 ——
+    global _AU_LB_OK, _AU_TURN_OK, _AU_VOL_OK
+    try:
+        _nn = max(1, len(rows_all))
+        _c_lb = sum(1 for s in rows_all if float(s.get('lb') or 0) > 0)
+        _c_vol = sum(1 for s in rows_all if float(s.get('vol') or 0) > 0)
+        _c_cap = sum(1 for s in rows_all if float(s.get('fcap') or 0) > 0 or float(s.get('cap') or 0) > 0)
+        _AU_LB_OK = _c_lb >= max(20, int(_nn * 0.3))
+        _AU_VOL_OK = _c_vol >= max(20, int(_nn * 0.3)) and _c_cap >= max(20, int(_nn * 0.5))
+        _AU_TURN_OK = _AU_VOL_OK
+        print('[auction] 字段可用性 lb %d/%d vol %d/%d cap %d/%d → 闸门 量比=%s 换手=%s 竞价比=%s'
+              % (_c_lb, _nn, _c_vol, _nn, _c_cap, _nn, _AU_LB_OK, _AU_TURN_OK, _AU_VOL_OK))
+    except Exception as _fld:
+        print('[auction] 字段可用性判断异常', repr(_fld)[:40])
     _cheap = [s for s in rows_all if _auction_cheap_pass(s, _today)]
     _au_prefetch(_cheap)
     _n_all = len(rows_all)
@@ -8856,9 +8937,30 @@ def build_auction(title='竞价观察'):
         print('[auction][漏斗] 样本 %d → 板块 %d → 非ST %d → 涨幅 %d → 量比 %d → 换手 %d → 竞价比 %d → 竞昨比 %d → 最终 %d'
               % (_funnel['sample'], _funnel['board'], _funnel['st'], _funnel['pct'], _funnel['lb'],
                  _funnel['turn'], _funnel['vq'], _funnel['aux'], _funnel['final']))
-    except Exception as _fe:
+    except Exception as _fexp:
         _funnel = {}
-        print('[auction] 漏斗统计异常', repr(_fe)[:50])
+        print('[auction] 漏斗统计异常', repr(_fexp)[:50])
+    # —— 2026-12-09 强制恢复：七条全过 0 只时走兜底档，不交白卷；同时把诊断落盘 ——
+    _fb_note = ''
+    if not cands:
+        try:
+            _fb = [s for s in rows_all if _auction_base_pass(s, _today)]
+            print('[auction] 七条全过 0 只，兜底档候选 %d 只' % len(_fb))
+            if _fb:
+                _fb.sort(key=lambda x: -float(x.get('pct') or 0))
+                cands = _fb[:AUCTION_TOP_N]
+                for s in cands:
+                    s['_fallback'] = True
+                _fb_note = ('<div style="color:#e6a23c;font-size:12px;margin-top:6px;line-height:1.7;">'
+                            '⚠️ 七条全过 <b>0 只</b>。以下 %d 只是<b>兜底档</b>：去掉「竞价换手 / 竞价量·昨量 / '
+                            '竞昨成交比」三条依赖竞价量的条件，只按「涨幅 -2~7.5 + 量比>1 + 主板创业板 + 非ST」筛，'
+                            '不是七条口径的合格票，别当原口径看。</div>' % len(cands))
+        except Exception as _fbe:
+            print('[auction] 兜底档异常', repr(_fbe)[:50])
+    try:
+        _au_diag_record(rows_all, _funnel, cands, _n_all, _n_cheap)
+    except Exception as _dge:
+        print('[auction] 诊断落盘异常', repr(_dge)[:40])
     heat, cnt = _theme_heat(cands)
     # v80-A36：弱共振剔除已取消（这条会把「同题材只有它一家、题材还没热」的独苗启动票砍掉，
     # 而那恰恰是竞价最好做的形态）。热度/家数只作为加分项参与打分，不再一票否决。
@@ -9271,6 +9373,16 @@ def build_auction(title='竞价观察'):
                           _funnel.get('vq', 0), _funnel.get('aux', 0), _funnel.get('final', 0)))
     except Exception:
         _fn_txt = ''
+    _au_off = []
+    if not _AU_LB_OK:
+        _au_off.append('量比>1')
+    if not _AU_TURN_OK:
+        _au_off.append('竞价换手 0.3~4.0%')
+    if not _AU_VOL_OK:
+        _au_off.append('竞价量/昨量>4.5%')
+        _au_off.append('竞昨成交比>0.10%')
+    _au_off_txt = ('<br><b style="color:#e6a23c;">⚠️ 本轮行情快照缺字段，以下条件未生效（不假装筛过）：'
+                   + ' / '.join(_au_off) + '</b>') if _au_off else ''
     _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#8a93a3;line-height:1.7;">'
                   '筛选口径（2026-12-08 定版・集合竞价 7 条）：竞价涨幅 -2~7.5% · 量比 >1 · '
                   '竞价换手 0.3~4.0% · 竞昨成交比 >0.10%（竞价额/昨日成交额）· 剔除 ST · '
@@ -9278,6 +9390,8 @@ def build_auction(title='竞价观察'):
                   '<br>旧闸门（次新满1年、竞价额≥1000万、总市值30~800亿、近5日涨幅≤25%）本版已关闭，'
                   '要加回来改 AU_LEGACY_GATES=True 一处即可。'
                   + _fn_txt
+                  + _au_off_txt
+                  + _fb_note
                   + '</div>')
     # —— 前三只速览 ——
     _brief = []
