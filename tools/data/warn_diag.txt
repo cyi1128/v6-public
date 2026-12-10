@@ -5626,3 +5626,10 @@
 03:10:24 [llm] OK purpose=break len=2
 03:11:26 [反模板放行:break] 管住手
 03:11:26 [llm] OK purpose=break len=406
+03:23:44 [llm] OK purpose=break len=2
+03:25:44 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+03:25:45 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+03:25:45 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+03:25:46 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+03:26:34 [llm] OK purpose=break len=2
+03:27:14 [llm] OK purpose=break len=2
