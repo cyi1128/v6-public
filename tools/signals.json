@@ -1373,7 +1373,7 @@
   "name": "红相股份",
   "close": 5.04,
   "pct": 10.77,
-  "next_open_pct": null
+  "next_open_pct": -1.388888888888895
  },
  {
   "date": "2026-12-09",
@@ -1381,7 +1381,7 @@
   "name": "瑞迪智驱",
   "close": 52.87,
   "pct": 12.13,
-  "next_open_pct": null
+  "next_open_pct": 0.4161149990542956
  },
  {
   "date": "2026-12-09",
@@ -1389,7 +1389,7 @@
   "name": "同有科技",
   "close": 24.6,
   "pct": 12.02,
-  "next_open_pct": null
+  "next_open_pct": 1.5853658536585158
  },
  {
   "date": "2026-12-09",
@@ -1397,7 +1397,7 @@
   "name": "双林股份",
   "close": 21.07,
   "pct": 8.83,
-  "next_open_pct": null
+  "next_open_pct": -0.37968675842431354
  },
  {
   "date": "2026-12-09",
@@ -1405,7 +1405,7 @@
   "name": "金帝股份",
   "close": 32.22,
   "pct": 9.89,
-  "next_open_pct": null
+  "next_open_pct": -1.4276846679081245
  },
  {
   "date": "2026-12-09",
@@ -1413,6 +1413,6 @@
   "name": "海峡创新",
   "close": 9.01,
   "pct": 10.15,
-  "next_open_pct": null
+  "next_open_pct": -4.439511653718098
  }
 ]
