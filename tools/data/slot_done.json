@@ -876,5 +876,6 @@
  "hourly|2026-12-10|10": true,
  "break|2026-12-10|1007": true,
  "idx30|2026-12-10|1008": true,
- "newsfire|2026-12-10": true
+ "newsfire|2026-12-10": true,
+ "break|2026-12-10|1037": true
 }
