@@ -1414,5 +1414,53 @@
   "close": 9.01,
   "pct": 10.15,
   "next_open_pct": -4.439511653718098
+ },
+ {
+  "date": "2026-12-10",
+  "code": "301120",
+  "name": "新特电气",
+  "close": 12.0,
+  "pct": 11.52,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-10",
+  "code": "301203",
+  "name": "国泰环保",
+  "close": 29.91,
+  "pct": 10.13,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-10",
+  "code": "300789",
+  "name": "唐源电气",
+  "close": 14.75,
+  "pct": 11.91,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-10",
+  "code": "301078",
+  "name": "孩子王",
+  "close": 6.95,
+  "pct": 12.82,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-10",
+  "code": "603662",
+  "name": "柯力传感",
+  "close": 60.24,
+  "pct": 10.01,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-10",
+  "code": "301583",
+  "name": "托伦斯",
+  "close": 120.0,
+  "pct": 14.08,
+  "next_open_pct": null
  }
 ]
