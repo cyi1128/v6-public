@@ -794,3 +794,11 @@
 12-10 15:33:03 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-10 15:39:17     cycle| [tail] v7过滤：进 375（A低吸 336 / B二波 39）/ 待判 412（剔除双高超限/近5日超限/K线失败）
 12-10 15:39:17     cycle| SLOT cycle PUSH True 执行成功
+12-10 15:39:19 持久化(cycle)：已推送
+12-10 15:39:19 <<< 完成槽位 cycle，用时 376.1s
+12-10 15:40:04 >>> 执行槽位 pool @ 15:40:04
+12-10 15:40:04 >>> 计划槽时刻 1540（去重键按此生成，防补跑重复推）
+12-10 15:40:04 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+12-10 15:47:28     pool| [stock_f10] conception 失败: 002268 Expecting value: line 1 column 1 (char 0)
+12-10 15:47:28     pool| [stock_f10] conception 失败: 600356 Expecting value: line 1 column 1 (char 0)
+12-10 15:47:28     pool| SLOT pool PUSH True 执行成功; 执行成功
