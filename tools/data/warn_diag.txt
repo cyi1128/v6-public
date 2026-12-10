@@ -5647,3 +5647,4 @@
 05:09:47 [llm] OK purpose=break len=2
 05:10:39 [反模板放行:break] 管住手
 05:10:39 [llm] OK purpose=break len=323
+05:25:24 [llm] 全局预算用尽 used=609s purpose=radar_ds
