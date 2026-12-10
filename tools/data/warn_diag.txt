@@ -5633,3 +5633,8 @@
 03:25:46 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 03:26:34 [llm] OK purpose=break len=2
 03:27:14 [llm] OK purpose=break len=2
+03:31:48 [llm] OK purpose=noon_extra_dark len=1690
+03:33:35 [llm] OK purpose=mf_dark len=1067
+03:35:04 [llm] OK purpose=noon_v4 len=316
+03:36:37 [llm] OK purpose=event_dark len=665
+03:39:32 [llm] OK purpose=health_dark len=231
