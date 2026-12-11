@@ -5764,3 +5764,18 @@
 05:39:19 [反模板放行:break] 管住手
 05:39:20 [llm] OK purpose=break len=397
 05:39:48 [llm] OK purpose=break len=2
+05:56:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+05:56:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+05:56:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:56:59 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:58:59 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-Flash-Next tag=timeout
+05:58:59 [llm] 两波并发均无返回 purpose=break
+05:58:59 [ask_deepseek] 首轮无返回即止损 purpose=break
+05:58:59 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
+06:01:00 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:01:00 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+06:01:00 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+06:01:02 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+06:01:10 [llm] OK purpose=break len=2
+06:02:08 [反模板放行:break] 管住手
+06:02:08 [llm] OK purpose=break len=344
