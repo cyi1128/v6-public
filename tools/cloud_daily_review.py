@@ -20114,6 +20114,9 @@ def build_notice():
                 _thl = '/'.join([x for x in re.split(r'[/、]', _th0) if x][:3])
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
                            '异动题材 · %s</div>' % _thl)
+            _ad, _ah, _am, _at = ('', '', False, '')
+            if _grade in ('chain', 'theme') and _dir:
+                _ad, _ah, _am, _at = _ann_ths(c6, _dir)
             if _grade == 'chain':
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
                            + (_LAB % ('#2b2410', '#ffd43b', '暗线 · 第二曲线'))
@@ -20122,6 +20125,15 @@ def build_notice():
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#c4b5e8;line-height:1.55;">'
                            + (_LAB % ('#241d33', '#a78bfa', '暗线 · 题材挂靠'))
                            + '%s —— %s</div>' % (_dir, _why))
+            if _ah and _am:
+                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#6f7887;line-height:1.5;">'
+                           '同花顺异动解读 · %s-%s-%s 那次涨停的原文，跟这条暗线是一路的</div>'
+                           % (_ad[:4], _ad[4:6], _ad[6:]))
+                blk.append(_ah)
+            elif _at:
+                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#6f7887;line-height:1.5;">'
+                           '同花顺异动解读 · 它 %s-%s-%s 那次涨停的题材是「%s」，跟今晚这条不是一回事，'
+                           '只当背景看</div>' % (_ad[:4], _ad[4:6], _ad[6:], _at[:26]))
             elif _grade == 'hard':
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
                            + (_LAB % ('#2b2410', '#ffd43b', '暗线')) + '%s</div>' % _land)
@@ -28071,6 +28083,30 @@ def _ths_plain(tag, ind, comp):
     return ('<div style="font-size:12px;color:#c9d1e0;line-height:1.72;margin-top:4px;'
             'background:#10151f;border-radius:5px;padding:5px 7px;">%s</div>'
             % '　｜　'.join(parts))
+
+
+def _ann_ths(code, dir_text=''):
+    """晚报暗线的加厚层：取同花顺异动解读原文（行业原因/公司原因）。
+    返回 (日期, HTML块, 是否与本条暗线同向, 那次的题材标签)；查不到返回 ('','',False,'')。"""
+    try:
+        got = _ths_reason_get(code)
+    except Exception as e:
+        print('[ann_ths] %s 取数失败 %s' % (code, repr(e)[:50]))
+        return '', '', False, ''
+    if not got:
+        return '', '', False, ''
+    day, tag, ind, comp = got
+    kws = []
+    for w in re.split(r'[/、]', str(dir_text or '')):
+        w = re.sub(r'(板块|概念|产业链|方向|链)$', '', w.strip())
+        if len(w) >= 2:
+            kws.append(w)
+    blob = ' '.join([str(tag or '')] + list(ind) + list(comp))
+    matched = bool(kws) and any(w in blob for w in kws)
+    htm = _ths_plain(tag, ind, comp)
+    if not htm:
+        return day, '', False, str(tag or '')
+    return day, htm, matched, str(tag or '')
 
 
 def _ths_reason_html(code, pct=None, is_today_zt=False):
