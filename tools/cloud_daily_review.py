@@ -19943,7 +19943,7 @@ def build_notice():
                        and any(w in (_ppx.get(x[0]) or '') for w in _dk)]
                 if _byk:
                     _cmp = _KIND_CMP.get(_kk, '同一类事件，不同行业')
-                    _pt += ('；它发的是%s公告，跟它这个行业没关系，%s' % (_KIND_CN.get(_kk, _kk), _cmp))
+                    _pt += ('；它发的是%s公告，跟它不在一个细分里，%s' % (_KIND_CN.get(_kk, _kk), _cmp))
                 elif _dir and _sp:
                     _pt += ('；%s的产品都落在 %s 这条线上，跟它是同一段，抢的是同一批客户和订单，谁先出量谁先被认'
                             % (_they, _dir))
