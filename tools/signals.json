@@ -1462,5 +1462,53 @@
   "close": 120.0,
   "pct": 14.08,
   "next_open_pct": -4.1666666666666625
+ },
+ {
+  "date": "2026-12-11",
+  "code": "300577",
+  "name": "开润股份",
+  "close": 23.66,
+  "pct": 15.53,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-11",
+  "code": "300146",
+  "name": "汤臣倍健",
+  "close": 11.6,
+  "pct": 8.92,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-11",
+  "code": "600537",
+  "name": "*ST亿晶",
+  "close": 0.89,
+  "pct": 9.88,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-11",
+  "code": "300880",
+  "name": "迦南智能",
+  "close": 15.5,
+  "pct": 10.01,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-11",
+  "code": "603825",
+  "name": "ST华扬",
+  "close": 6.6,
+  "pct": 10.0,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-11",
+  "code": "301222",
+  "name": "浙江恒威",
+  "close": 24.2,
+  "pct": 14.37,
+  "next_open_pct": null
  }
 ]
