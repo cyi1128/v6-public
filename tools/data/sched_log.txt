@@ -1408,3 +1408,14 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-11 15:28:03 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-11 15:33:35     cycle| [tail] v7过滤：进 201（A低吸 164 / B二波 37）/ 待判 254（剔除双高超限/近5日超限/K线失败）
 12-11 15:33:35     cycle| SLOT cycle PUSH True 执行成功
+12-11 15:33:36 持久化(cycle)：已推送
+12-11 15:33:36 <<< 完成槽位 cycle，用时 333.3s
+12-11 15:40:07 >>> 执行槽位 pool @ 15:40:07
+12-11 15:40:07 >>> 计划槽时刻 1540（去重键按此生成，防补跑重复推）
+12-11 15:40:07 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+12-11 15:46:00     pool| [stock_f10] conception 失败: 002268 Expecting value: line 1 column 1 (char 0)
+12-11 15:46:00     pool| [stock_f10] conception 失败: 002642 Expecting value: line 1 column 1 (char 0)
+12-11 15:46:00     pool| [stock_f10] survey 失败: 301391 Expecting value: line 1 column 1 (char 0)
+12-11 15:46:00     pool| [stock_f10] survey 失败: 603956 Expecting value: line 1 column 1 (char 0)
+12-11 15:46:00     pool| [stock_f10] conception 失败: 002164 Expecting value: line 1 column 1 (char 0)
+12-11 15:46:00     pool| SLOT pool PUSH True 执行成功; 执行成功
