@@ -1421,7 +1421,7 @@
   "name": "新特电气",
   "close": 12.0,
   "pct": 11.52,
-  "next_open_pct": null
+  "next_open_pct": -5.500000000000005
  },
  {
   "date": "2026-12-10",
@@ -1429,7 +1429,7 @@
   "name": "国泰环保",
   "close": 29.91,
   "pct": 10.13,
-  "next_open_pct": null
+  "next_open_pct": -0.10030090270812808
  },
  {
   "date": "2026-12-10",
@@ -1437,7 +1437,7 @@
   "name": "唐源电气",
   "close": 14.75,
   "pct": 11.91,
-  "next_open_pct": null
+  "next_open_pct": -0.3389830508474634
  },
  {
   "date": "2026-12-10",
@@ -1445,7 +1445,7 @@
   "name": "孩子王",
   "close": 6.95,
   "pct": 12.82,
-  "next_open_pct": null
+  "next_open_pct": -2.158273381294973
  },
  {
   "date": "2026-12-10",
@@ -1453,7 +1453,7 @@
   "name": "柯力传感",
   "close": 60.24,
   "pct": 10.01,
-  "next_open_pct": null
+  "next_open_pct": -2.8884462151394508
  },
  {
   "date": "2026-12-10",
@@ -1461,6 +1461,6 @@
   "name": "托伦斯",
   "close": 120.0,
   "pct": 14.08,
-  "next_open_pct": null
+  "next_open_pct": -4.1666666666666625
  }
 ]
