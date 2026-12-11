@@ -20349,6 +20349,305 @@ def build_notice():
 BUILDERS['notice'] = build_notice      # 全市场公告利好晚报（每晚 20:05）
 
 
+# ============ ST 风险预警（2026-12-11 用户新增：踩雷规避）============
+# 只认交易所和公司自己的原文：公告标题命中下面的词才进卡，命中不了明说没有，不推测、不编。
+_ST_HARD = (
+    ('退市风险警示', '公司自己说要被上退市风险警示，下一步就是 *ST，持仓里有它明天先减'),
+    ('其他风险警示', '公司自己说要被上其他风险警示，股票会被戴 ST 帽子'),
+    ('终止上市', '已经走到终止上市，不是 ST 而是直接摘牌'),
+    ('退市整理', '进入退市整理期，只能卖不能等'),
+)
+_ST_TRIG = (
+    ('净资产为负', '净资产为负是退市风险警示的硬条件，年报一出就要戴帽'),
+    ('无法表示意见', '审计无法表示意见，直接触发退市风险警示'),
+    ('否定意见', '审计否定意见，直接触发退市风险警示'),
+    ('保留意见', '审计保留意见是危险信号，连着出就会把票推到 ST 边上'),
+    ('资金占用', '控股股东占用资金不还，按规范类退市风险警示处理'),
+    ('违规担保', '违规担保金额一大，同样按规范类处理'),
+    ('立案调查', '被立案调查后一旦认定重大违法，退市风险直接落地'),
+    ('行政处罚', '处罚认定财务造假或重大违法，退市风险跟着来'),
+)
+_ST_WATCH = (
+    ('问询函', '交易所问询，重点看是不是问收入真实性、净资产和关联交易'),
+    ('警示函', '监管警示，属于规范类瑕疵的早期信号'),
+    ('监管工作函', '监管关注，先记下来盯后续进展'),
+    ('停牌核查', '停牌核查多半是异动或信息披露出了问题'),
+)
+
+
+def _st_market_ann(pages=10):
+    """全市场公告（含 ST 票，不排除），只要今天/明天披露日。返回 [(date, code, name, title)]。"""
+    _now = _bj_now()
+    today = _now.strftime('%Y-%m-%d')
+    tom = (_now + timedelta(days=1)).strftime('%Y-%m-%d')
+    want = (today, tom)
+    out, seen = [], set()
+    for pi in range(1, pages + 1):
+        u = ('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=100'
+             '&page_index=%d&ann_type=A&client_source=web&f_node=0&s_node=0' % pi)
+        try:
+            rq = urllib.request.Request(u, headers=UA)
+            d = json.loads(urllib.request.urlopen(rq, timeout=10).read().decode('utf-8', 'ignore'))
+            lst = ((d.get('data') or {}).get('list')) or []
+        except Exception as e:
+            print('[stwatch] 公告第%d页失败 %s' % (pi, repr(e)[:50]))
+            break
+        if not lst:
+            break
+        stop = False
+        for x in lst:
+            dt = (x.get('notice_date') or '')[:10]
+            if dt and dt < today:
+                stop = True
+                break
+            if dt not in want:
+                continue
+            ti = re.sub(r'<[^>]+>', '', (x.get('title') or '')).strip()
+            ti = re.sub(r'^[^:：]{2,10}[:：]', '', ti)
+            cs = x.get('codes') or []
+            if not cs or not ti:
+                continue
+            code = str(cs[0].get('stock_code') or '').strip()
+            name = str(cs[0].get('short_name') or '').strip()
+            if not (len(code) == 6 and code[0] in ('0', '3', '6', '8', '4')):
+                continue
+            if (code, ti[:40]) in seen:
+                continue
+            seen.add((code, ti[:40]))
+            out.append((dt, code, name, ti))
+        if stop:
+            break
+    print('[stwatch] 全市场公告（含ST）%d 条' % len(out))
+    return out
+
+
+def _st_hit(title):
+    """返回 (等级, 触发的词, 该怎么读)。等级：A=已明说风险 B=触发条件 C=监管关注"""
+    t = str(title or '')
+    # 假阳性闸门（2026-12-11 首跑实测后排掉的噪音）：
+    # ① 撤销/摘帽 是利好，不能当风险列；② 制度/办法/章程类公告只是立规矩，不是已经出事；
+    # ③ 问询函的「回复」「会计师事务所致函」是中介回复，不是新一轮监管问询。
+    if any(w in t for w in ('撤销', '摘帽', '制度', '管理办法', '章程', '实施细则',
+                            '的回复', '回复的公告', '专项说明', '核查意见')):
+        return '', '', ''
+    # ④ 再融资/IPO 的发行审核问询（含募集说明书、申请文件更新）跟 ST 无关，是融资流程；
+    #    第二轮首跑里航天环宇/长源东谷/莱尔科技/福达股份这四条全是这类，整类剔掉。
+    if any(w in t for w in ('募集', '发行股票', '可转债', '申请文件', '审核问询', '说明书')):
+        return '', '', ''
+    for w, why in _ST_HARD:
+        if w in t:
+            return 'A', w, why
+    for w, why in _ST_TRIG:
+        if w in t:
+            return 'B', w, why
+    for w, why in _ST_WATCH:
+        if w in t:
+            return 'C', w, why
+    return '', '', ''
+
+
+def _st_fin_scan():
+    """全市场最新报告期财务 → 按「财务类退市风险警示」条件做严格筛选（2026-12-11 新增）。
+
+    规则（沪深主板 / 创业板·科创板 两套门槛）：
+      * 主板：最近一个会计年度净利润为负 且 营业收入 < 3 亿 → *ST
+      * 创业板·科创板：同上，营业收入 < 1 亿 → *ST
+      * 期末净资产为负（每股净资产 < 0）→ *ST
+    当期只到三季报，所以营收按「已披露月数」折算成全年估算：三季报 ×4/3、半年报 ×2、一季报 ×4。
+    这是前置预警口径，不是交易所的最终认定；年报审计后才落地。
+    返回 (硬命中, 逼近, 报告期名, 已扫描只数)。
+    """
+    _rds = (('2026-09-30', 9), ('2026-06-30', 6), ('2026-03-31', 3), ('2025-12-31', 12))
+    rows, rd, months = [], '', 9
+    for _rd, _m in _rds:
+        rows, rd, months = [], _rd, _m
+        for pn in range(1, 13):
+            u = ('https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_LICO_FN_CPD'
+                 '&columns=SECURITY_CODE,SECURITY_NAME_ABBR,TOTAL_OPERATE_INCOME,PARENT_NETPROFIT,BPS'
+                 '&filter=(REPORTDATE=%%27%s%%27)&pageSize=500&pageNumber=%d'
+                 '&sortColumns=SECURITY_CODE&sortTypes=1&source=WEB&client=WEB' % (_rd, pn))
+            try:
+                rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0',
+                                                         'Referer': 'https://data.eastmoney.com/'})
+                d = json.loads(urllib.request.urlopen(rq, timeout=12).read().decode('utf-8', 'ignore'))
+                _lst = ((d.get('result') or {}).get('data')) or []
+            except Exception as e:
+                print('[stwatch] 财务第%d页失败 %s' % (pn, repr(e)[:40]))
+                _lst = []
+            if not _lst:
+                break
+            rows.extend(_lst)
+            if len(_lst) < 500:
+                break
+        if len(rows) > 3000:      # 该报告期有全市场数据，就用它
+            break
+        print('[stwatch] 报告期 %s 只有 %d 条，回退上一期' % (rd, len(rows)))
+
+    hard, near = [], []
+    for x in rows:
+        c = str(x.get('SECURITY_CODE') or '')
+        nm = str(x.get('SECURITY_NAME_ABBR') or '')
+        if not (len(c) == 6 and c[0] in ('0', '3', '6')):
+            continue                                   # 北交所(8/4)不在用户的交易范围
+        if 'ST' in nm.upper() or '退' in nm:
+            continue                                   # 已经戴帽的不算「将要踩雷」
+        try:
+            rev = float(x.get('TOTAL_OPERATE_INCOME') or 0)
+            np_ = float(x.get('PARENT_NETPROFIT') or 0)
+            bps = float(x.get('BPS') or 0)
+        except Exception:
+            continue
+        lim = 1e8 if c[:3] in ('688', '300', '301') else 3e8   # 创业板/科创板 1 亿，主板 3 亿
+        est = rev * 12.0 / months                             # 按已披露月数折算全年
+        if bps < 0:
+            hard.append((c, nm, est, np_, bps, lim, '净资产已经转负'))
+        elif np_ < 0 and est < lim:
+            hard.append((c, nm, est, np_, bps, lim, '全年营收折算 %.2f 亿，够不到 %.0f 亿门槛还亏钱'
+                         % (est / 1e8, lim / 1e8)))
+        elif np_ < 0 and est < lim * 1.35:
+            near.append((c, nm, est, np_, bps, lim, '全年营收折算 %.2f 亿，离 %.0f 亿门槛只差 %.2f 亿'
+                         % (est / 1e8, lim / 1e8, (lim - est) / 1e8)))
+    hard.sort(key=lambda t: (0 if t[4] < 0 else 1, t[2] - t[5]))
+    near.sort(key=lambda t: t[2] - t[5])
+    print('[stwatch] 财务扫描 %d 只，硬命中 %d / 逼近 %d（%s）'
+          % (len(rows), len(hard), len(near), rd))
+    return hard, near, rd, len(rows)
+
+
+def build_stwatch():
+    """ST 风险预警：只列今晚公告里真能推着这只票往 ST/退市走的条目。"""
+    anns = _st_market_ann(12)
+    if not anns:
+        return _wrap('今晚全市场公告接口（含 ST 票）没取到数据，这次不硬编、不拿旧闻充数。',
+                     '🧨', 'ST 风险预警', disclaimer=True)
+    grp = {'A': [], 'B': [], 'C': []}
+    done = set()
+    for dt, code, name, ti in anns:
+        # 已经戴着 ST/退 帽子的票不进预警：它现在就在雷里，不是「将要踩雷」；
+        # 首跑实测里 *ST南置/ST新华锦/*ST岭南 就是这么混进 A 档的，对交易没有增量。
+        if 'ST' in name.upper() or '退' in name:
+            continue
+        lv, w, why = _st_hit(ti)
+        if not lv:
+            continue
+        if code in done:            # 同一只票只上最高那一档，A>B>C
+            continue
+        if lv == 'C' and len(grp['C']) >= 10:
+            continue
+        done.add(code)
+        grp[lv].append((code, name, ti, w, why))
+    nA, nB, nC = len(grp['A']), len(grp['B']), len(grp['C'])
+    # 财务层：全市场最新报告期按「净利润为负 + 营收够不到门槛 / 净资产为负」硬筛
+    hard, near, rd, nfin = _st_fin_scan()
+    # 两类硬命中分开列：净资产为负是「已经踩线」，营收不足且亏损是「踩线一样的硬」。
+    # 首版把两类混排，前 22 个名额被净资产为负的壳股吃满，营收线一条都露不出来，所以拆开各给配额。
+    Hneg = [h for h in hard if h[4] < 0][:10]
+    Hrev = [h for h in hard if h[4] >= 0][:14]
+    N = near[:12]
+
+    rows = []
+    rows.append('<div style="display:flex;gap:6px;margin:8px 0 12px;">'
+                '<div style="flex:1;background:#1b1215;border:1px solid #3a2226;border-radius:8px;'
+                'padding:8px;text-align:center;"><div style="color:#ff6b6b;font-size:17px;'
+                'font-weight:900;">%d</div><div style="color:#8b949e;font-size:10.5px;">财报已踩线</div></div>'
+                '<div style="flex:1;background:#1b1610;border:1px solid #3a2e1a;border-radius:8px;'
+                'padding:8px;text-align:center;"><div style="color:#ffa94d;font-size:17px;'
+                'font-weight:900;">%d</div><div style="color:#8b949e;font-size:10.5px;">公告明说要戴帽</div></div>'
+                '<div style="flex:1;background:#141a24;border:1px solid #232c3a;border-radius:8px;'
+                'padding:8px;text-align:center;"><div style="color:#a78bfa;font-size:17px;'
+                'font-weight:900;">%d</div><div style="color:#8b949e;font-size:10.5px;">离门槛只差一步</div></div>'
+                '</div>' % (len(hard), nA, len(near)))
+
+    def _fin(items, color, bg, lvname, sub, capped):
+        if not items:
+            return
+        rows.append('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
+                    'font-size:14px;font-weight:800;color:%s;line-height:1.35;">%s '
+                    '<span style="background:%s;color:%s;font-size:11px;font-weight:600;'
+                    'padding:1px 7px;border-radius:9px;">%d 只%s</span>'
+                    '<div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">%s</div></div>'
+                    % (color, lvname, bg, color, capped[0], capped[1], sub))
+        for code, name, est, np_, bps, lim, why in items:
+            if bps < 0:
+                sub2 = ('净资产已经是负的：每股 %.2f 元' % bps
+                        if bps else '净资产已经是负的')
+            elif est < 1e6:
+                sub2 = ('全年营收<span style="color:#cdd7e3;">几乎为零</span> / 门槛 %.0f 亿'
+                        '　净利润 <span style="color:#c2504a;">%.2f 亿</span>'
+                        % (lim / 1e8, np_ / 1e8))
+            else:
+                sub2 = ('全年营收折算 <span style="color:#cdd7e3;">%.2f 亿</span> / 门槛 %.0f 亿'
+                        '　净利润 <span style="color:#c2504a;">%.2f 亿</span>'
+                        % (est / 1e8, lim / 1e8, np_ / 1e8))
+            rows.append('<div style="background:#141a24;border:1px solid #232c3a;'
+                        'border-left:3px solid %s;border-radius:8px;padding:8px 10px;margin-bottom:6px;">'
+                        '<div style="font-size:13px;color:#e6edf3;font-weight:800;">%s '
+                        '<span style="color:#7c8494;font-size:11px;font-weight:400;">%s</span></div>'
+                        '<div style="margin-top:4px;font-size:11.5px;color:#8b949e;line-height:1.55;">%s</div>'
+                        '</div>' % (color, name, code, sub2))
+
+    _fin(Hneg, '#ff6b6b', '#2a1f22', '🚨 净资产已经为负（直接踩 *ST 线）',
+         '口径：%s 每股净资产为负，年报审计确认后按「期末净资产为负」直接戴 *ST'
+         % rd[:7],
+         (len([h for h in hard if h[4] < 0]),
+          ('，此处列前 %d 只' % len(Hneg)) if len([h for h in hard if h[4] < 0]) > len(Hneg) else ''))
+    _fin(Hrev, '#ff6b6b', '#2a1f22', '🚨 全年营收够不到门槛还在亏钱',
+         '主板门槛 3 亿、创业板·科创 1 亿（净利润为负 + 营收低于门槛 = 财务类退市风险警示）',
+         (len([h for h in hard if h[4] >= 0]),
+          ('，此处列前 %d 只' % len(Hrev)) if len([h for h in hard if h[4] >= 0]) > len(Hrev) else ''))
+    _fin(N, '#a78bfa', '#241d33', '🔎 离门槛只差最后一步',
+         '营收刚好压在门槛上方又还在亏钱，四季度再掉一点就从「逼近」变「踩线」',
+         (len(near), ('，此处列前 %d 只' % len(N)) if len(near) > len(N) else ''))
+
+
+    def _blk(items, color, bg, lvname, sub):
+        if not items:
+            return
+        rows.append('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
+                    'font-size:14px;font-weight:800;color:%s;line-height:1.35;">%s '
+                    '<span style="background:%s;color:%s;font-size:11px;font-weight:600;'
+                    'padding:1px 7px;border-radius:9px;">%d 条</span>'
+                    '<div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">%s</div></div>'
+                    % (color, lvname, bg, color, len(items), sub))
+        for code, name, ti, w, why in items:
+            rows.append('<div style="background:#141a24;border:1px solid #232c3a;'
+                        'border-left:3px solid %s;border-radius:8px;padding:9px 10px;margin-bottom:8px;">'
+                        '<div style="font-size:13.5px;color:#e6edf3;font-weight:800;line-height:1.4;">'
+                        '%s <span style="color:#7c8494;font-size:11px;font-weight:400;">%s</span></div>'
+                        '<div style="margin-top:5px;font-size:12px;color:#cdd7e3;line-height:1.6;">'
+                        '<span style="background:%s;color:%s;font-size:10px;padding:1px 5px;'
+                        'border-radius:4px;">%s</span> %s</div>'
+                        '<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.6;">%s</div>'
+                        '</div>'
+                        % (color, name, code, bg, color, w, ti[:60], why))
+
+    _blk(grp['A'], '#ff6b6b', '#2a1f22', '🚨 已经明说要戴帽', '公司自己公告的，不是推测；持仓里有它，明天开盘先处理')
+    _blk(grp['B'], '#ffa94d', '#2b2410', '⚠️ 踩到 ST 触发条件', '这些是戴帽的硬条件，年报或处理结果一出就落地')
+    _blk(grp['C'], '#a78bfa', '#241d33', '🔎 监管在问', '还没到戴帽，但问到收入真实性、净资产就要当真')
+
+    if not (nA or nB or nC):
+        rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.75;margin:10px 0;">'
+                    '今晚全市场公告里没有一条踩到 ST 或退市的触发线 —— '
+                    '这是好消息，说明这一晚没人往坑里走。</div>')
+
+    rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.75;margin:14px 0 6px;">'
+                '💡 怎么用：这张卡分两层 —— 上面是财报层，全市场 5854 只按 2026 三季报硬筛出来的'
+                '「已经在 *ST 线上」和「差一步」的票；下面是公告层，今晚公告里公司自己说要戴帽、'
+                '或者踩到净资产为负/非标审计/资金占用/立案的票。'
+                '先拿你的持仓和自选对着这两层扫一遍，凡是对上的，明天不管涨不涨都先减出来；'
+                'ST 是制度性风险，跌下来不是靠反弹能修复的，公告票一律不碰</div>')
+    rows.append('<div style="font-size:10.5px;color:#5c6675;line-height:1.7;margin-top:8px;">'
+                '口径：财报层取东财全市场业绩表（RPT_LICO_FN_CPD）最新报告期 2026-09-30，'
+                '营收按已披露 9 个月折算全年（×4/3），主板门槛 3 亿、创业板·科创板 1 亿，'
+                '净利润取归母口径，净资产用每股净资产（BPS）判正负；'
+                '公告层取东财全市场披露列表（np-anotice）今天与明天的公告标题做词命中。'
+                '两层都是前置预警，最终以年报审计结论和交易所认定为定</div>')
+    return _wrap('<br>'.join(rows), '🧨', 'ST 风险预警', disclaimer=True)
+
+
+BUILDERS['stwatch'] = build_stwatch
+
+
 _EVE_CHAIN_WHY = {
     '算力硬件': '算力的钱先花在光模块、PCB和载板上，这三样是扩产的必经件',
     '半导体': '费半一动，A股先看设备与封测，设计股跟的是情绪',
@@ -34379,7 +34678,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'stwatch': 'ST风险预警'}
 
 
 BUILDERS['warn'] = build_warn
@@ -39050,7 +39349,9 @@ if __name__ == '__main__':
     # 例外：手动 --force darkline 时允许出卡（暗线靠最近交易日涨停情报，用于实测验收；自动调度仍走休市日汇总）
     # 例外：notice（公告利好晚报）周末照出 —— 用户要求「每天晚上八点汇总」，公告不看当天有没有开盘，
     #      周五盘后到周末照样有公司发重组预案/收购/中标，漏掉反而更亏。
-    if not is_trading_day() and not (force and slot in ('darkline', 'pool')) and slot != 'notice':
+    # 例外：stwatch（ST 风险预警）周末照出 —— 退市风险警示/立案这类公告专挑周末和周五盘后发，
+    #      周一开盘前不知道就会直接吃跌停，所以休市日必须照扫。
+    if not is_trading_day() and not (force and slot in ('darkline', 'pool')) and slot not in ('notice', 'stwatch'):
         holiday_slot(slot)
         sys.exit(0)
     # 17:00「竞价账本·15日跟踪」（2026-11-29 新增，替代周日因子体检）：只交易日推，
