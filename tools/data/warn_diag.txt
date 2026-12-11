@@ -5802,3 +5802,10 @@
 06:56:11 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
 06:56:12 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 06:56:28 [llm] OK purpose=break len=2
+07:12:07 [反模板放行:theme_health_card] 管住手
+07:12:07 [llm] OK purpose=theme_health_card len=823
+07:13:18 [llm] OK purpose=signal_review len=150
+07:15:57 [llm] OK purpose=eod_review_ds len=1080
+07:16:46 [llm] OK purpose=eod len=669
+07:20:47 [llm] OK purpose=miss_deep len=469
+07:23:30 [llm] OK purpose=resonance_verdict len=197
