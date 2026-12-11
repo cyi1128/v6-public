@@ -20373,6 +20373,44 @@ _ST_WATCH = (
     ('监管工作函', '监管关注，先记下来盯后续进展'),
     ('停牌核查', '停牌核查多半是异动或信息披露出了问题'),
 )
+# 2026-12-11 用户追加：会把票推向 ST 的全部诱因 —— 造假、欠钱、官司、资产被冻、破产。
+# 这三张表全部按公告标题原文命中，不推测；每条都写清「为什么会变成 ST / 退市」。
+_ST_FRAUD = (
+    ('虚假记载', '信息披露存在虚假记载，属重大违法，可直接强制退市'),
+    ('财务造假', '财务造假一经认定即强制退市情形，没有翻身余地'),
+    ('欺诈发行', '欺诈发行本身就是强制退市情形'),
+    ('虚增', '虚增收入或利润，被认定就是造假'),
+    ('会计差错', '前期会计差错更正，往往是造假被查后的补救，盯后续处罚'),
+    ('重大缺陷', '内部控制被认定重大缺陷，直接触发其他风险警示（戴 ST）'),
+    ('非标', '内控或审计被出具非标意见，是最硬的戴帽条件之一'),
+)
+_ST_DEBT = (
+    ('债务逾期', '债务逾期就是违约，资金链断了，下一步债务重组或破产'),
+    ('逾期未偿还', '到期债务还不上，已经违约'),
+    ('无法偿还', '到期债务还不上，直接违约'),
+    ('失信被执行人', '被列为失信被执行人，融资和招投标渠道基本全断'),
+    ('限制高消费', '实控人被限制高消费，说明债务已经违约'),
+    ('被执行人', '被法院列为被执行人，账上资产随时被划走抵债'),
+    ('银行账号被冻结', '主要银行账号被冻结，是其他风险警示的硬条件'),
+    ('资产被冻结', '主要资产被冻结，生产经营直接受限'),
+    ('股份被冻结', '大股东股份被冻结，控制权有变更风险，也常是爆仓前兆'),
+    ('资产被查封', '主要资产被查封，等于主业被掐住'),
+    ('司法拍卖', '资产被司法拍卖，卖的是主业本身'),
+    ('破产重整', '进破产重整，股价先按重整预期走，不确定性极大'),
+    ('预重整', '启动预重整，离破产只有一步'),
+    ('破产清算', '破产清算，退市前奏'),
+    ('债务重组', '债务重组说明已经还不上钱，债权人开始接管条件'),
+)
+_ST_LAW = (
+    ('重大诉讼', '重大诉讼涉案金额大，败诉可能直接吃掉净资产'),
+    ('重大仲裁', '重大仲裁涉案金额大，输了要赔现金'),
+    ('终审判决', '终审判决出来，赔偿必须计提'),
+    ('一审判决', '一审判决出来，赔偿先按判决金额计提'),
+    ('败诉', '败诉要赔钱，金额大了就是净资产杀手'),
+    ('投资者索赔', '投资者索赔是造假或信披违规的连锁反应，越赔越重'),
+    ('被起诉', '被起诉，看涉案金额占净资产多少'),
+    ('诉讼进展', '诉讼有了实质进展，重点看判决或调解金额'),
+)
 
 
 def _st_market_ann(pages=10):
@@ -20437,9 +20475,31 @@ def _st_hit(title):
     for w, why in _ST_HARD:
         if w in t:
             return 'A', w, why
+    # D 造假/内控：比「触发条件」更硬，排在 B 前面。
+    # 「内部控制」单独限定：只收被出具否定/无法表示/重大缺陷/未有效运行的那几种，
+    # 否则每家公司一年一遍的「内部控制评价报告」会灌满整张卡。
+    for w, why in _ST_FRAUD:
+        if w == '非标':
+            if ('否定意见' in t or '无法表示意见' in t) and ('内控' in t or '内部控制' in t):
+                return 'D', w, why
+            continue
+        if w == '重大缺陷':
+            if '重大缺陷' in t:
+                return 'D', w, why
+            continue
+        if w in t:
+            return 'D', w, why
+    if '内部控制' in t and any(x in t for x in ('否定意见', '无法表示意见', '未有效运行', '失效')):
+        return 'D', '内控非标', '内部控制被出具否定或无法表示意见，直接触发其他风险警示（戴 ST）'
     for w, why in _ST_TRIG:
         if w in t:
             return 'B', w, why
+    for w, why in _ST_DEBT:
+        if w in t:
+            return 'E', w, why
+    for w, why in _ST_LAW:
+        if w in t:
+            return 'F', w, why
     for w, why in _ST_WATCH:
         if w in t:
             return 'C', w, why
@@ -20514,13 +20574,55 @@ def _st_fin_scan():
     return hard, near, rd, len(rows)
 
 
+def _st_flash(limit=6, skip_titles=(), names=()):
+    """快讯层：7×24 快讯里直接出现「造假/立案/违约/破产/失信/冻结」的条目。
+    公告还没挂网的雷，常常先在快讯里冒头；这里只给原文标题，不加工、不推断。
+
+    两道闸门（首跑实测踩出来的）：
+      ① 标题必须点到一只今晚在册的 A 股名字 —— 否则「名创优品荷兰公司破产」这种
+         海外主体的新闻会混进来，跟用户的 ST 避险毫无关系；
+      ② 撤销/摘帽/复牌/解除 是利好方向，不进「雷」这一层。
+    """
+    try:
+        news = _an_news_all() or []
+    except Exception as e:
+        print('[stwatch] 快讯失败 %s' % repr(e)[:40])
+        news = []
+    kws = ('财务造假', '造假', '虚增', '立案', '债务违约', '违约', '逾期', '破产',
+           '失信', '账户被冻结', '被冻结', '查封', '退市', '违规担保', '资金占用',
+           '被处罚', '虚报', '骗')
+    out, seen = [], set()
+    for x in news:
+        t = str(x.get('title') or '').strip()
+        if not t or not any(k in t for k in kws):
+            continue
+        if any(w in t for w in ('撤销', '摘帽', '复牌', '解除', '恢复正常')):
+            continue
+        if skip_titles and any(_ev_sim(t, s) >= 0.6 for s in skip_titles):
+            continue                                # 和公告层是同一条事，不重复贴一遍
+        if names and not any(nm and len(nm) >= 2 and nm in t for nm in names):
+            continue                                # 没点到 A 股具体票，不进
+        sig = t[:12]
+        if sig in seen:
+            continue
+        seen.add(sig)
+        ts = str(x.get('ts') or '')
+        out.append((ts[11:16] if len(ts) >= 16 else ts[-5:], t[:78]))
+        if len(out) >= limit:
+            break
+    print('[stwatch] 快讯命中 %d 条' % len(out))
+    return out
+
+
 def build_stwatch():
     """ST 风险预警：只列今晚公告里真能推着这只票往 ST/退市走的条目。"""
     anns = _st_market_ann(12)
     if not anns:
         return _wrap('今晚全市场公告接口（含 ST 票）没取到数据，这次不硬编、不拿旧闻充数。',
                      '🧨', 'ST 风险预警', disclaimer=True)
-    grp = {'A': [], 'B': [], 'C': []}
+    grp = {'A': [], 'D': [], 'B': [], 'E': [], 'F': [], 'C': []}
+    # 限条：造假/官司每天几十条诉讼进展，全列会把真信号埋掉；欠钱稍多给几个名额
+    CAPS = {'A': 99, 'D': 6, 'B': 99, 'E': 8, 'F': 6, 'C': 8}
     done = set()
     for dt, code, name, ti in anns:
         # 已经戴着 ST/退 帽子的票不进预警：它现在就在雷里，不是「将要踩雷」；
@@ -20530,13 +20632,13 @@ def build_stwatch():
         lv, w, why = _st_hit(ti)
         if not lv:
             continue
-        if code in done:            # 同一只票只上最高那一档，A>B>C
+        if code in done:            # 同一只票只上最高那一档，A>D>B>E>F>C
             continue
-        if lv == 'C' and len(grp['C']) >= 10:
+        if len(grp[lv]) >= CAPS[lv]:
             continue
         done.add(code)
         grp[lv].append((code, name, ti, w, why))
-    nA, nB, nC = len(grp['A']), len(grp['B']), len(grp['C'])
+    nA, nD, nB, nE, nF, nC = (len(grp[k]) for k in ('A', 'D', 'B', 'E', 'F', 'C'))
     # 财务层：全市场最新报告期按「净利润为负 + 营收够不到门槛 / 净资产为负」硬筛
     hard, near, rd, nfin = _st_fin_scan()
     # 两类硬命中分开列：净资产为负是「已经踩线」，营收不足且亏损是「踩线一样的硬」。
@@ -20622,26 +20724,61 @@ def build_stwatch():
                         % (color, name, code, bg, color, w, ti[:60], why))
 
     _blk(grp['A'], '#ff6b6b', '#2a1f22', '🚨 已经明说要戴帽', '公司自己公告的，不是推测；持仓里有它，明天开盘先处理')
+    _blk(grp['D'], '#ff4d6d', '#2a1f22', '💀 造假 / 内控被打不合格',
+         '这条线一旦落地不是戴 ST 而是重大违法强制退市，没有第二次机会')
     _blk(grp['B'], '#ffa94d', '#2b2410', '⚠️ 踩到 ST 触发条件', '这些是戴帽的硬条件，年报或处理结果一出就落地')
+    _blk(grp['E'], '#ff8a3d', '#2b2010', '💸 欠钱 / 资产被冻 / 破产',
+         '债务违约、资产被冻、破产重整，都会把票推到规范类或其他风险警示上')
+    _blk(grp['F'], '#c084fc', '#241d33', '⚖️ 官司 / 仲裁 / 索赔',
+         '败诉赔的钱直接从净资产里扣，赔到净资产转负就踩 ST 线')
     _blk(grp['C'], '#a78bfa', '#241d33', '🔎 监管在问', '还没到戴帽，但问到收入真实性、净资产就要当真')
 
-    if not (nA or nB or nC):
+    if not (nA or nD or nB or nE or nF or nC):
         rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.75;margin:10px 0;">'
                     '今晚全市场公告里没有一条踩到 ST 或退市的触发线 —— '
                     '这是好消息，说明这一晚没人往坑里走。</div>')
+    else:
+        rows.append('<div style="font-size:10.5px;color:#7c8494;line-height:1.6;margin:8px 0 0;">'
+                    '公告层计数：明说要戴帽 %d · 造假内控 %d · 触发条件 %d · 欠钱破产 %d · '
+                    '官司索赔 %d · 监管问询 %d（同一票只上最高一档：明说戴帽 > 造假内控 > '
+                    '触发条件 > 欠钱破产 > 官司索赔 > 监管问询，超出口径名额的已折叠）</div>'
+                    % (nA, nD, nB, nE, nF, nC))
+
+    # 快讯层：公告之外、快讯先冒头的雷
+    _nm_pool = [t[1] for v in grp.values() for t in v]
+    _nm_pool += [h[1] for h in hard] + [n[1] for n in near]
+    _nm_pool += [a[2] for a in anns if 'ST' not in str(a[2]).upper() and '退' not in str(a[2])]
+    fl = _st_flash(skip_titles=[t[2] for v in grp.values() for t in v], names=_nm_pool)
+    if fl:
+        rows.append('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
+                    'font-size:14px;font-weight:800;color:#7dd3fc;line-height:1.35;">'
+                    '📰 快讯里正在报的雷 '
+                    '<span style="background:#16232b;color:#7dd3fc;font-size:11px;font-weight:600;'
+                    'padding:1px 7px;border-radius:9px;">%d 条</span>'
+                    '<div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">'
+                    '公告还没正式挂网、快讯先报出来的，原文照录；同一只票的后续进展也在这里补最新一句</div></div>'
+                    % len(fl))
+        for ts, t in fl:
+            rows.append('<div style="font-size:11.5px;color:#cdd7e3;line-height:1.6;'
+                        'margin-bottom:4px;padding-left:6px;border-left:2px solid #7dd3fc;">'
+                        '<span style="color:#7c8494;font-size:10.5px;">%s</span> %s</div>' % (ts, t))
 
     rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.75;margin:14px 0 6px;">'
-                '💡 怎么用：这张卡分两层 —— 上面是财报层，全市场 5854 只按 2026 三季报硬筛出来的'
-                '「已经在 *ST 线上」和「差一步」的票；下面是公告层，今晚公告里公司自己说要戴帽、'
-                '或者踩到净资产为负/非标审计/资金占用/立案的票。'
-                '先拿你的持仓和自选对着这两层扫一遍，凡是对上的，明天不管涨不涨都先减出来；'
+                '💡 怎么用：这张卡分三层 —— 财报层（全市场 5854 只按 2026 三季报硬筛「已经在 *ST 线上」'
+                '和「差一步」）、公告层（今晚公告里明说戴帽、造假内控非标、踩到触发条件、'
+                '欠钱被冻破产、官司仲裁索赔、监管问询）、快讯层（公告还没挂网、快讯先报的雷）。'
+                '先拿你的持仓和自选对着这三层扫一遍，凡是对上的，明天不管涨不涨都先减出来；'
                 'ST 是制度性风险，跌下来不是靠反弹能修复的，公告票一律不碰</div>')
     rows.append('<div style="font-size:10.5px;color:#5c6675;line-height:1.7;margin-top:8px;">'
                 '口径：财报层取东财全市场业绩表（RPT_LICO_FN_CPD）最新报告期 2026-09-30，'
                 '营收按已披露 9 个月折算全年（×4/3），主板门槛 3 亿、创业板·科创板 1 亿，'
                 '净利润取归母口径，净资产用每股净资产（BPS）判正负；'
-                '公告层取东财全市场披露列表（np-anotice）今天与明天的公告标题做词命中。'
-                '两层都是前置预警，最终以年报审计结论和交易所认定为定</div>')
+                '公告层取东财全市场披露列表（np-anotice）今天与明天的公告标题做词命中，'
+                '覆盖虚假记载/财务造假/欺诈发行/虚增、内控否定或无法表示意见、净资产为负、'
+                '债务逾期/失信被执行/资产与账号被冻结/破产重整、重大诉讼与仲裁、'
+                '资金占用/违规担保/立案调查/行政处罚；'
+                '快讯层取东财 7×24 与新浪滚动快讯标题。三层都是前置预警，'
+                '最终以年报审计结论、处罚决定和交易所认定为定</div>')
     return _wrap('<br>'.join(rows), '🧨', 'ST 风险预警', disclaimer=True)
 
 
