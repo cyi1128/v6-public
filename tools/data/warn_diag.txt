@@ -5747,3 +5747,10 @@
 03:12:01 [llm] OK purpose=break len=2
 03:23:27 [llm] OK purpose=break len=2
 03:23:49 [llm] OK purpose=break len=2
+03:31:49 [llm] OK purpose=noon_extra_dark len=1348
+03:32:49 [llm] 未返回 purpose=mf_dark model=Qwen/Qwen3.5-122B-A10B tag=http_502
+03:33:54 [llm] OK purpose=mf_dark len=707
+03:35:19 [llm] OK purpose=noon_v4 len=274
+03:36:47 [llm] OK purpose=noon_dark len=935
+03:38:12 [llm] OK purpose=event_dark len=535
+03:38:57 [llm] OK purpose=health_dark len=196
