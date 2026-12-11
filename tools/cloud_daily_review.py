@@ -19368,6 +19368,44 @@ def _ma_target(t):
     return nm, (m.group(2) or '')
 
 
+_IND_MAP = {
+    '建筑': ('建筑', '施工', '房屋建设', '房建', '基建', '市政', '装修', '幕墙', '园林', '工程'),
+    '电缆': ('电缆', '电磁线', '线缆', '光缆'),
+    '医药': ('医药', '制剂', '原料药', '中药', '生物制品', '医疗器械', '血液制品', '药'),
+    '电力': ('电力', '发电', '电网', '燃气', '能源', '热电', '水电', '储能'),
+    '半导体': ('芯片', '集成电路', '半导体', '分立器件', '电子元器件', '显示', '光电'),
+    '化工': ('化工', '化学', '新材料', '树脂', '橡胶', '材料'),
+    '机械': ('机械', '机床', '装备', '输送机', '自动化', '机器人', '设备'),
+    '矿业': ('矿山', '采矿', '煤', '冶炼', '矿'),
+    '汽车': ('汽车', '整车', '零部件', '车载'),
+    '消费': ('食品', '饮料', '酒', '零售', '家电', '服装', '纺织', '养殖'),
+}
+
+
+def _ann_ind(prod):
+    """把主营构成归到一个粗行业，用来判断同类公告的两家是不是同一个行当。"""
+    prod = prod or ''
+    for k, ws in _IND_MAP.items():
+        if any(w in prod for w in ws):
+            return k
+    return ''
+
+
+def _ann_stage(kind, t):
+    """公告走到哪一步：hard=已经落到纸面能进表，soft=还停在流程里只算预期。"""
+    t = t or ''
+    if '临床' in t:
+        return 'soft'
+    if any(w in t for w in ('受理', '申请', '意向', '预案', '提示', '计划', '拟', '审核', '会议')):
+        return 'soft'
+    if any(w in t for w in ('中标', '签订', '签署', '投产', '并网', '交割', '过户', '完成',
+                            '获批', '批准', '注册证', '许可', '开工', '落地')):
+        return 'hard'
+    if kind in ('bid', 'order', 'cap', 'price'):
+        return 'hard'
+    return 'soft'
+
+
 def _ann_drug(t):
     """从标题里抠药名/品种名；抠不到就返回空串，不硬编一个名字。"""
     t = t or ''
@@ -19505,6 +19543,21 @@ def _ma_talk(t):
         return '注入的是资产，先看这资产有没有订单和毛利'
     return '标的质地没披露，先看对价和业绩承诺'
 
+
+_BET = {
+    'bid': '资金在这类单子上赌的是收入什么时候确认',
+    'order': '资金在这类订单上赌的是什么时候排产',
+    'cap': '资金在产能上赌的是什么时候满产',
+    'price': '资金在提价上赌的是能不能传到毛利',
+    'ma': '资金在这类标的上赌的是什么时候并表、业绩承诺能不能兑现',
+    'approve': '资金在批文上赌的是什么时候下来、能不能进医院和招标',
+    'clinic': '资金在临床进度上赌的是数据什么时候读出来',
+    'patent': '资金在专利上赌的是能不能真挡住同行',
+    'hold': '资金在增持上赌的是真金白银加多少',
+    'buyback': '资金在回购上赌的是到底买没买完',
+    'div': '资金在分红上赌的是除权后填不填权',
+    'intent': '资金在意向上赌的是什么时候变成正式合同',
+}
 
 _KIND_CMP = {
     'bid': '比的是谁的单子先确认成收入',
@@ -19915,96 +19968,86 @@ def build_notice():
             if _land:
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
                            + (_LAB % ('#16232e', '#7fb3d5', '本公司')) + '%s</div>' % _land)
+            _kk = _kinds.get(c6) or ''
             _grp, _src, _byk = [], '', False
             if _dir:
                 _grp = [x for x in (_chain.get(_dir) or []) if x[0] != c6]
                 _src = '这条链（%s）' % _dir
             if not _grp:
-                _kk = _kinds.get(c6) or ''
                 if _kk and _kk != 'other':
                     _grp = [x for x in (_kindmap.get(_kk) or []) if x[0] != c6]
                     _src = '同一类公告（%s）' % _KIND_CN.get(_kk, _kk)
                     _byk = True
-            # 回购/增持/分红是资金面动作，跟同业经营没关系，没有产品可比，不硬凑同行
             if _byk and _kk in ('hold', 'buyback', 'div'):
                 _grp, _src, _byk = [], '', False
-            _ppct = [qx[x[0]][1] for x in _grp if x[0] in qx]
-            _avg = (sum(_ppct) / len(_ppct)) if _ppct else None
+            _dk = [w for w in re.split(r'[/、]', _dir or '') if len(w) >= 2]
+            _sp = [x for x in _grp if (_dir and not _byk)
+                   and any(w in (_ppx.get(x[0]) or '') for w in _dk)]
+            _stg = _ann_stage(_kk, ti)
+            _selfp = re.sub(r'\d+(?:\.\d+)?\s*%', '', _prod or '').strip('＋+、 ,')
+            _hx = ('已经落到纸面、能进表' if _stg == 'hard' else '还停在流程里、没进表')
             if _grp:
-                _grpn = []
-                for _x in _grp[:3]:
-                    _pq = _ppx.get(_x[0]) or ''
-                    _grpn.append(('%s（主营 %s）' % (_x[1], _pq)) if _pq else _x[1])
-                _more = ('等 %d 只' % len(_grp)) if len(_grp) > 3 else ''
-                _pt = '今晚%s上还有 %d 只一起发：%s%s' % (_src, len(_grp), '、'.join(_grpn), _more)
-                _they = '它们' if len(_grp) > 1 else '它'
-                _dk = [w for w in re.split(r'[/、]', _dir or '') if len(w) >= 2]
-                _sp = [x for x in _grp if (_dir and not _byk)
-                       and any(w in (_ppx.get(x[0]) or '') for w in _dk)]
+                _gn = []
+                for _x in _grp[:2]:
+                    _pq = re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or '').strip('＋+、 ,')
+                    _gn.append(('%s（主营%s）' % (_x[1], _pq)) if _pq else _x[1])
+                _g2 = '、'.join(_gn)
                 if _byk:
-                    _cmp = _KIND_CMP.get(_kk, '同一类事件，不同行业')
-                    _pt += ('；它发的是%s公告，跟它不在一个细分里，%s' % (_KIND_CN.get(_kk, _kk), _cmp))
-                elif _dir and _sp:
-                    _pt += ('；%s的产品都落在 %s 这条线上，跟它是同一段，抢的是同一批客户和订单，谁先出量谁先被认'
-                            % (_they, _dir))
-                elif _dir:
-                    _pt += ('；%s主营跟它这条 %s 不在同一段，同题材不同受益顺序，别把同链当成同一个产品'
-                            % (_they, _dir))
-                if _avg is not None and _pc is not None:
-                    _sc = '链上' if (_dir and not _byk) else '这批公告'
-                    if _avg <= -1:
-                        _pt += ('；今天%s整体 %+.1f%% 还在跌，今晚是集体补理由，明天要先看到第一只放量拉起，板块才谈扩散' % (_sc, _avg))
-                    elif _avg >= 2:
-                        _pt += ('；今天%s整体 %+.1f%% 已经在动，明天看能不能出第二只跟风，只有它自己涨就是独苗' % (_sc, _avg))
-                    else:
-                        _pt += ('；今天%s整体 %+.1f%% 没大动，明天先看谁承接，第一个放量的才是这一组领头的' % (_sc, _avg))
-                _gc = _fc.get(c6) or 0.0
-                _pcs = [v for v in (_fc.get(x[0]) or 0.0 for x in _grp) if v > 0]
-                if _gc > 0 and _pcs:
-                    _med = sum(_pcs) / len(_pcs) if len(_pcs) <= 2 else sorted(_pcs)[len(_pcs) // 2]
-                    _rf = ('另一只 %.0f 亿' % _med) if len(_pcs) == 1 else \
-                          (('同组两只平均 %.0f 亿' % _med) if len(_pcs) == 2 else ('这组中位 %.0f 亿' % _med))
-                    if _gc < _med * 0.7:
-                        _pt += '；它流通 %.0f 亿，比%s小，同样的钱先撬得动它' % (_gc, _rf)
-                    elif _gc > _med * 1.5:
-                        _pt += '；它流通 %.0f 亿，比%s大，撬同样的涨幅要更多钱' % (_gc, _rf)
-                    else:
-                        _pt += '；它流通 %.0f 亿，跟%s差不多' % (_gc, _rf)
+                    _ia = _ann_ind(_selfp)
+                    _sm, _ot = [], []
+                    for _x in _grp[:2]:
+                        _ixp = _ann_ind(re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or ''))
+                        _row = ('%s（主营%s）' % (_x[1], re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or '').strip('＋+、 ,'))) \
+                            if _ppx.get(_x[0]) else _x[1]
+                        (_sm if (_ia and _ixp == _ia) else _ot).append(_row)
+                    _cmp = _KIND_CMP.get(_kk, '谁先落地')
+                    _s1 = ('%s跟它同一个行业，撞的是同一批标和客户，%s' % ('、'.join(_sm), _cmp)) if _sm else ''
+                    _s2 = ('%s做的是别的行当，同一天发同一类公告不等于同一条逻辑' % '、'.join(_ot)) if _ot else ''
+                    _pt = ('同一类%s公告，%s；它%s'
+                           % (_KIND_CN.get(_kk, _kk), '；'.join([x for x in (_s1, _s2) if x]), _hx))
+                elif _sp:
+                    _pt = ('这条 %s 上它和%s挤在同一个环节，同行做的是同一种东西，比的是谁先把订单兑现；它%s，在这条线里算正主'
+                           % (_dir, _g2, _hx))
+                else:
+                    _pt = ('这条 %s 上真正对得上的是%s，它自己主营%s，位置是被题材带着走的边缘，预期只能算跟风，弹性要看后面有没有真正贴这条线的公告'
+                           % (_dir, _g2, (_selfp or '原业务')))
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
-                           + (_LAB % ('#241d33', '#a78bfa', '同行')) + '%s</div>'
-                           % (_pt.rstrip('；，,') + '。'))
+                           + (_LAB % ('#241d33', '#a78bfa', '同行')) + '%s</div>' % _pt)
             elif _dir:
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
                            + (_LAB % ('#241d33', '#a78bfa', '同行'))
-                           + '今晚 %s 这条链只有它一只发公告，没有同伴一起动，明天全靠它自己带，板块不跟就是一日游</div>' % _dir)
-            if _pc is not None:
-                if _pc >= 9.5:
-                    _tp = '今天 %+.1f%%，已经封在板上，公告是盘后补的门票，明天开盘冲高就是兑现位' % _pc
-                elif _pc >= 5:
-                    _tp = '今天 %+.1f%%，公告前资金先动了一截，明天放量再上才算数，高开缩量就是出货' % _pc
-                elif _pc >= 1:
-                    _tp = '今天 %+.1f%%，只反应了一小截，明天能不能站稳今天的高点决定还有没有后手' % _pc
-                elif _pc > -1:
-                    _tp = '今天 %+.1f%%，价格基本没动，这条公告是明天的新变量' % _pc
-                elif _pc > -5:
-                    _tp = '今天 %+.1f%%，跌着出的公告，明天先看竞价有没有承接，砸出量来别抢' % _pc
+                           + '这条 %s 上没有同行一起动，它是唯一标的，预期只能靠自己，成不成看资金认不认这一家</div>' % _dir)
+            _pos = 'main' if _sp else ('edge' if _grp else 'solo')
+            _bet = _BET.get(_kk, '资金在等下一步实质动作')
+            if _kk == 'approve':
+                _what = ('这次受理' if '受理' in ti else
+                         ('这次临床批件' if '临床' in ti else
+                          ('这张注册证' if ('注册证' in ti or '许可' in ti) else '这张批件')))
+            elif _kk == 'bid':
+                _what = '这张中标单'
+            elif _kk == 'ma':
+                _what = '这笔交易'
+            elif _kk in ('hold', 'buyback', 'div'):
+                _what = '这次资金动作'
+            else:
+                _what = '这条公告'
+            if not _dir and not _grp:
+                _tp = '这条公告不挂任何产业链，也没有同行在同一逻辑里一起动，资金没有理由为它单独起一波，情绪只停在个股层面'
+            elif _stg == 'hard':
+                _tp = ('%s；%s把这件事往前推了一步，情绪是加分项，后面就看资金在这个位置还愿不愿意接着加，加不动就是一次性兑掉'
+                       % (_bet, _what))
+            else:
+                _tp = ('%s；%s只把流程往前挪了一格、没给出新东西，情绪的增量有限，真正的分歧还在落地那一步'
+                       % (_bet, _what))
+            if _dir:
+                if _pos == 'main':
+                    _tp += '；它是这条线里先拿到实质进展的那一只，资金要在这条线里选标的，先看它'
+                elif _pos == 'edge':
+                    _tp += '；它现在只是被这条线带着走，资金不会单独为它加仓'
                 else:
-                    _tp = '今天 %+.1f%%，公告压在大跌后面，先看明天能不能止跌，止不住不碰' % _pc
-                if _avg is not None and _pc is not None:
-                    if _grade == 'chain' and not _byk and _pc - _avg >= 2:
-                        _tp += '；它在链里今天最强，明天是这条线的主升第一棒，市场认不认这条链，先看它能不能续上'
-                    elif _grade == 'chain' and not _byk and _avg - _pc >= 2:
-                        _tp += '；它在链里今天偏弱，明天先当补涨看，它自己带不动板块'
-                    elif _grade == 'chain' and not _byk:
-                        _tp += '；它跟链上差不多，明天看板块整体，它只是其中一票'
-                    elif _pc - _avg >= 2:
-                        _tp += '；这批公告里今天它最强，明天看它能不能先被资金认'
-                    else:
-                        _tp += '；同批公告里它没跑在前面，明天先看别人给不给方向'
-                else:
-                    _tp += '；没同伴一起发，这条只作用在它自己身上，市场很难单独为它起一波'
-                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#e8d28a;line-height:1.55;">'
-                           + (_LAB % ('#2b2410', '#ffd43b', '市场·炒作')) + '%s</div>' % _tp)
+                    _tp += '；它自己是这条线唯一的标的，资金认不认只看它一家'
+            blk.append('<div style="margin-top:5px;font-size:11.5px;color:#e8d28a;line-height:1.55;">'
+                       + (_LAB % ('#2b2410', '#ffd43b', '市场·炒作')) + '%s</div>' % _tp)
             blk.append('</div>')
             out.append(''.join(blk))
         _shown += len(sel)
