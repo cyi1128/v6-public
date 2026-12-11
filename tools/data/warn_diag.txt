@@ -5813,3 +5813,7 @@
 08:27:13 [llm] OK purpose=darkline len=1442
 13:39:03 [llm] OK purpose=ext_window len=718
 14:39:15 [llm] OK purpose=ext_window len=543
+14:51:14 [反模板放行:evening] 管住手
+14:51:14 [llm] OK purpose=evening len=246
+14:52:33 [llm] OK purpose=holiday_ds len=1604
+14:53:35 [llm] OK purpose=holiday_ds len=1577
