@@ -20577,7 +20577,7 @@ def _st_item(code, name, fact, tag, color, bg, qm, thm):
           'border-radius:3px;">%s</span> ' % (bg, color, tag)) if tag else ''
     th = ('<div style="font-size:10px;color:#b1852e;margin-top:1px;">题材 %s</div>' % thm) if thm else ''
     return ('<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid %s;'
-            'border-radius:7px;padding:4px 9px;margin-bottom:3px;">'
+            'border-radius:7px;padding:4px 9px;margin-bottom:2px;">'
             '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;">'
             '<div style="font-size:13px;font-weight:800;color:#e6edf3;white-space:nowrap;">%s '
             '<span style="font-size:10.5px;color:#7c8494;font-weight:400;">%s</span></div>'
@@ -20702,7 +20702,7 @@ def build_stwatch():
                      '🧨', 'ST 风险预警', disclaimer=True)
     grp = {'A': [], 'D': [], 'B': [], 'E': [], 'F': [], 'C': []}
     # 限条：造假/官司每天几十条诉讼进展，全列会把真信号埋掉；欠钱稍多给几个名额
-    CAPS = {'A': 99, 'D': 6, 'B': 99, 'E': 8, 'F': 6, 'C': 8}
+    CAPS = {'A': 10 ** 6, 'D': 10 ** 6, 'B': 10 ** 6, 'E': 10 ** 6, 'F': 10 ** 6, 'C': 10 ** 6}  # 全列
     done = set()
     for dt, code, name, ti in anns:
         # 已经戴着 ST/退 帽子的票不进预警：它现在就在雷里，不是「将要踩雷」；
@@ -20723,9 +20723,10 @@ def build_stwatch():
     hard, near, rd, nfin = _st_fin_scan()
     # 两类硬命中分开列：净资产为负是「已经踩线」，营收不足且亏损是「踩线一样的硬」。
     # 首版把两类混排，前 22 个名额被净资产为负的壳股吃满，营收线一条都露不出来，所以拆开各给配额。
-    Hneg = [h for h in hard if h[4] < 0][:10]
-    Hrev = [h for h in hard if h[4] >= 0][:14]
-    N = near[:12]
+    # 2026-12-11 用户指令：所有问题的个股全列，不截断
+    Hneg = [h for h in hard if h[4] < 0]
+    Hrev = [h for h in hard if h[4] >= 0]
+    N = list(near)
     # 行情 + 暗线题材：只给真正上卡的票取，避免 130 只全打一遍 F10
     _AC = [t[0] for v in grp.values() for t in v] + [h[0] for h in Hneg + Hrev] + [n[0] for n in N]
     QM = _st_qt(_AC)
@@ -20771,14 +20772,14 @@ def build_stwatch():
          '口径：%s 每股净资产为负，年报审计确认后按「期末净资产为负」直接戴 *ST'
          % rd[:7],
          (len([h for h in hard if h[4] < 0]),
-          ('，此处列前 %d 只' % len(Hneg)) if len([h for h in hard if h[4] < 0]) > len(Hneg) else ''))
+          ''))
     _fin(Hrev, '#ff6b6b', '#2a1f22', '🚨 全年营收够不到门槛还在亏钱',
          '主板门槛 3 亿、创业板·科创 1 亿（净利润为负 + 营收低于门槛 = 财务类退市风险警示）',
          (len([h for h in hard if h[4] >= 0]),
-          ('，此处列前 %d 只' % len(Hrev)) if len([h for h in hard if h[4] >= 0]) > len(Hrev) else ''))
+          ''))
     _fin(N, '#a78bfa', '#241d33', '🔎 离门槛只差最后一步',
          '营收刚好压在门槛上方又还在亏钱，四季度再掉一点就从「逼近」变「踩线」',
-         (len(near), ('，此处列前 %d 只' % len(N)) if len(near) > len(N) else ''))
+         (len(near), ''))
 
 
     def _blk(items, color, bg, lvname, sub):
@@ -20851,7 +20852,7 @@ def build_stwatch():
                 '资金占用/违规担保/立案调查/行政处罚；'
                 '快讯层取东财 7×24 与新浪滚动快讯标题。三层都是前置预警，'
                 '最终以年报审计结论、处罚决定和交易所认定为定</div>')
-    return _wrap('<br>'.join(rows), '🧨', 'ST 风险预警', disclaimer=True)
+    return _wrap(''.join(rows), '🧨', 'ST 风险预警', disclaimer=True)
 
 
 BUILDERS['stwatch'] = build_stwatch
