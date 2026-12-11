@@ -19283,8 +19283,22 @@ def _ann_prof(c6):
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
             'Referer': 'https://emweb.securities.eastmoney.com/'})
         d = json.loads(urllib.request.urlopen(req, timeout=7).read().decode('utf-8', 'ignore'))
-        themes = '/'.join([str(r.get('KEYWORD') or '') for r in (d.get('hxtc') or [])
-                           if r.get('KEYWORD')][:4])
+        _bad_th = ('经营范围', '产品名称', '主营业务', '所属行业', '所属地区', '公司简介',
+                   '行业地位', '上市', '概念', '板块')
+        _ks = []
+        for r in (d.get('hxtc') or []):
+            _k = str(r.get('KEYWORD') or '').strip()
+            if not _k or _k in _bad_th or _k in _ks or len(_k) > 10:
+                continue
+            if any(w in _k for w in ('经营范围', '产品名称', '主营业务', '所属行业')):
+                continue
+            if any(w in _k for w in ('技术优势', '产品多样化', '运营管控', '战略前瞻',
+                                     '组织执行', '管理优势', '管控高效', '团队优势', '品牌优势')):
+                continue
+            if re.search(r'(优势|价值力|研究院|执行力|管控|多样化)$', _k):
+                continue
+            _ks.append(_k)
+        themes = '/'.join(_ks[:3])
     except Exception as e:  # noqa: BLE001
         print('[ann_prof] conception 失败', c6, repr(e)[:50])
     _ANN_PROF_CACHE[c6] = (prod, themes)
@@ -19410,17 +19424,20 @@ _ANN_LLM_CACHE = {}
 
 _ANN_LLM_SYS = (
     '你是做了二十年A股私募调研的操盘手，现在收盘后给实盘兄弟写公告晚报。'
-    '每只票我会给：公告标题原文、主营构成、它挂的产业链方向、这只票的新闻标题、今天同一逻辑上还有哪些票发了公告。'
+    '每只票我会给：公告标题原文、它挂的产业链方向、同花顺式的异动题材、这只票的新闻标题、今天同一逻辑上还有哪些票发了公告。'
     '只许用我给的材料判断。材料里没有的东西一律不许提：不许提机构调研、研报、行业数据、政策文号、订单金额，'
     '除非我给的材料里明明写着这些字。'
     '每只票写两行。'
     'impact：这次公告对市场、对这家公司、对外界（上下游和客户）分别有什么实际影响。'
     '第一句必须落到具体的人或账上——客户的成本、上下游的订单、它自己的收入和利润——然后说谁受益谁吃亏。'
     'impact 里不许写够格当主线、短期爆发点、撑不住这类结论词，结论只在 evi 里出现一次。'
-    'evi：从下面三种里挑一种，只写一种，不许三种都写。'
+    'evi：先判断这条逻辑现在有没有政策或快讯证据，从下面三种里挑一种，只写一种。'
     '一、公告标题或我给的新闻标题里确实出现政策、监管、部委、目录、补贴、招标这些字眼，点出是哪一条、撑的是哪一段。'
     '二、新闻标题里有具体行业事件（涨价、缺货、订单潮、新标准、开工），点出这条事件和这份公告的关系。'
-    '三、上面都没有，就写一句没有政策或快讯跟上、只能看公告本身，然后给结论：够格当主线、只能算短期爆发点、连短期都撑不住，选一个。'
+    '三、上面都没有，就写一句没有政策或快讯跟上、只能看公告本身。'
+    '三种选完之后，必须紧接着写一句这条对公司到底有什么帮助：落到具体的一块业务上——是拿到订单、是把产能变成收入、'
+    '是抬毛利、是把估值从题材变成业绩，还是只有短期情绪、对公司实际帮助有限。这句不许空泛，不许写利于发展、'
+    '增强竞争力、提升形象这种词。最后给结论：够格当主线、只能算短期爆发点、连短期都撑不住，选一个。'
     '禁止排比句，禁止未提、无数据、缺乏共振这类逐项否认，一段里最多出现一次没有。'
     '硬性写法：白话，结论先行，一行四十到七十字写完，不分点，不用破折号列举；'
     '禁止出现百分比、涨跌幅、市值、金额数字；禁止值得关注、需关注、可以留意、短期可期这类套话；'
@@ -19489,7 +19506,8 @@ def _ann_llm_rows(rows, purpose='ann_impact'):
             items.append({'i': j,
                           '名称': r.get('name') or '',
                           '公告标题': str(r.get('title') or '')[:70],
-                          '主营': str(r.get('prod') or '')[:60],
+                          '业务构成(不要写进文案)': str(r.get('prod') or '')[:60],
+                          '异动题材': str(r.get('theme') or '未标注')[:40],
                           '挂的产业链': str(r.get('dir') or '无')[:40],
                           '这只票的新闻标题': list(r.get('news') or [])[:3],
                           '今天同一逻辑上还有哪些票发了公告': list(r.get('peer') or [])[:3]})
@@ -20000,6 +20018,14 @@ def build_notice():
         _ppx[_c6] = _pd[0]
         if _pd[1]:
             _chain.setdefault(_pd[1], []).append((_c6, _r[1]))
+    # 异动题材（东财核心题材 KEYWORD，口径等同同花顺异动里的题材标签）：卡片暗线行前置展示
+    _thm = {}
+    for _r in _all_rows:
+        _c6t = str(_r[0])[-6:]
+        try:
+            _thm[_c6t] = (_ann_prof(_c6t)[1] or '')
+        except Exception:
+            _thm[_c6t] = ''
     # 同链成员流通市值（腾讯 f44，单位亿）：用来排「链内位次」，取不到就不写这一句
     _fc = {}
     try:
@@ -20043,7 +20069,7 @@ def build_notice():
                 _pp0 = [y[1] for y in _kindmap[_k0] if y[0] != _x0[0]][:3]
             _rows_in.append({'code': _x0[0], 'name': _x0[1], 'title': _x0[2],
                              'prod': ((_df0[0] if _df0 else '') or (_ppx.get(_x0[0]) or '')),
-                             'dir': _d0, 'peer': _pp0})
+                             'dir': _d0, 'peer': _pp0, 'theme': _thm.get(_x0[0]) or ''})
         try:
             _ann_llm_rows(_rows_in)
         except Exception as _e0:  # noqa: BLE001
@@ -20083,9 +20109,11 @@ def build_notice():
             blk.append('</tr></table>')
             blk.append('<div style="margin-top:7px;font-size:12.5px;color:#cdd7e3;line-height:1.6;">'
                        + (_LAB % ('#1d2b3a', '#5aa9e6', '事')) + _br + '</div>')
-            if _prod:
+            _th0 = _thm.get(c6) or ''
+            if _th0:
+                _thl = '/'.join([x for x in re.split(r'[/、]', _th0) if x][:3])
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
-                           '主营 · %s</div>' % _prod)
+                           '异动题材 · %s</div>' % _thl)
             if _grade == 'chain':
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
                            + (_LAB % ('#2b2410', '#ffd43b', '暗线 · 第二曲线'))
@@ -20236,9 +20264,11 @@ def build_notice():
                     _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#ff8787;line-height:1.55;">'
                                + (_HL % ('#2a1f22', '#ff6b6b', '留意'))
                                + '%s</div>' % _badl[0][3][:30])
-            if _prod:
+            _thh = _thm.get(_c6) or (_ann_prof(_c6)[1] or '')
+            if _thh:
                 _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
-                           '主营 · %s</div>' % _prod)
+                           '异动题材 · %s</div>'
+                           % '/'.join([x for x in re.split(r'[/、]', _thh) if x][:3]))
             if _grade == 'hard':
                 _hb.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
                            + (_HL % ('#2b2410', '#ffd43b', '暗线')) + '%s</div>' % _land)
