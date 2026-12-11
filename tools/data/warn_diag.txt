@@ -5811,3 +5811,4 @@
 07:23:30 [llm] OK purpose=resonance_verdict len=197
 07:29:58 [llm] OK purpose=cycle len=4373
 08:27:13 [llm] OK purpose=darkline len=1442
+13:39:03 [llm] OK purpose=ext_window len=718
