@@ -1271,3 +1271,8 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-11 13:42:36 >>> 计划槽时刻 1342（去重键按此生成，防补跑重复推）
 12-11 13:42:36 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-11 13:42:41     buypoint| SLOT buypoint 构建返回 None，不推送
+12-11 13:42:43 持久化(buypoint)：已推送
+12-11 13:42:43 <<< 完成槽位 buypoint，用时 7.4s
+12-11 13:45:13 >>> 执行槽位 watch @ 13:45:13
+12-11 13:45:13 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-11 13:49:36     watch| SLOT watch: 无异动或构建失败，不推送
