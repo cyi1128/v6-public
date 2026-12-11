@@ -19368,6 +19368,22 @@ def _ma_target(t):
     return nm, (m.group(2) or '')
 
 
+def _ann_drug(t):
+    """从标题里抠药名/品种名；抠不到就返回空串，不硬编一个名字。"""
+    t = t or ''
+    m = re.search(r'((?:注射用)?[\u4e00-\u9fa5A-Za-z0-9]{2,14}'
+                  r'(?:微球|注射液|胶囊|片剂|片|颗粒|口服液|滴眼液|喷雾剂|贴剂|疫苗|单抗|生物类似药))', t)
+    if not m:
+        return ''
+    s = m.group(1)
+    s = re.sub(r'^.*?(?:关于|对|就)', '', s)
+    for w in ('药业集团', '医药集团', '科技集团', '集团', '股份有限公司', '有限公司',
+              '控股子公司', '全资子公司', '子公司', '孙公司', '公司'):
+        s = s.replace(w, '')
+    s = s.strip('，、 。')
+    return s if len(s) >= 3 else ''
+
+
 def _imp_var(kind, t, prod):
     """按公告里的主体、数量、产品名把作用句写具体，避免同档十几条共用一句话。
     取不到细节时返回空串，交给 _ANN_IMPACT 的通用句兜底。"""
@@ -19426,6 +19442,13 @@ def _imp_var(kind, t, prod):
             tail = '金额没写，看后续有没有真买单'
         return '%s增持%s，%s' % (who, n or '', tail)
     if kind == 'approve':
+        _dn = _ann_drug(t)
+        if '临床' in t:
+            return ('%s临床获批只是允许开始做试验，离上市还要一二期，当期一分收入没有' % _dn) if _dn \
+                else '临床获批只是允许开始做试验，离上市还要一二期，当期一分收入没有'
+        if '受理' in t or '申请' in t:
+            return ('%s申报获受理只是进了审评队列，发补、核查都可能拖，批下来才谈卖' % _dn) if _dn \
+                else '申报获受理只是进了审评队列，发补、核查都可能拖，批下来才谈卖'
         if '注册证' in t and p1:
             return '批文对应的是%s，能不能卖动看医院准入和招标' % p1
         if '专利' in t and p1:
@@ -19650,7 +19673,7 @@ def _ann_deep(ti, c6='', name='', pct=None):
         if kind not in ('hold', 'buyback', 'div', 'approve', 'reg'):
             _extra = (_ma_talk(t) if kind == 'ma'
                       else _ANN_NOCHAIN.get(kind, '这条跟热链没关系，按它自己节奏看'))
-            if not (_extra and _extra[:6] in _land):
+            if not (_extra and (_extra[:6] in _land or any(d in _land and d in _extra for d in ('金额', '合同', '订单', '并表', '折旧', '产能', '毛利', '批文', '标的')))):
                 _land = '%s；%s' % (_land, _extra)
         return prod, '', _gap_tag(kind, t), _land, 'gap'
     return prod, dir_, why, _land, 'chain'
@@ -19778,6 +19801,37 @@ def build_notice():
         for _k, _v in (_qt_px_map([_code2qt(x[0]) for x in (_all_rows + _hrows)]) or {}).items():
             _px, _prev = _v
             qx[_k] = (_px, (float(_px) / float(_prev) - 1) * 100 if _prev else 0.0)
+    # 深挖预跑：一次算完每只的暗线与落地，卡片和「同链几只一起发」共用，不重复拉 F10
+    _deep = {}
+    _chain = {}
+    for _r in _all_rows:
+        _c6 = str(_r[0])[-6:]
+        _pv = qx.get(_c6)
+        try:
+            _pd = _ann_deep(_r[2], _c6, _r[1], _pv[1] if _pv else None)
+        except Exception:
+            _pd = ('', '', '', '', 'gap')
+        _deep[_c6] = _pd
+        if _pd[1]:
+            _chain.setdefault(_pd[1], []).append((_c6, _r[1]))
+    # 同链成员流通市值（腾讯 f44，单位亿）：用来排「链内位次」，取不到就不写这一句
+    _fc = {}
+    try:
+        for _k2, _v2 in (_qt_full_batch([_code2qt(x[0]) for x in _all_rows]) or {}).items():
+            _fc[str(_k2)[-6:]] = float(_v2.get('flowcap') or 0)
+    except Exception:
+        pass
+    # 同类公告分组：没有暗线方向的票（中标/增持/回购这类），同行对比退到「同类事件」上
+    _KIND_CN = {'bid': '中标', 'order': '订单', 'cap': '产能', 'ma': '并购', 'price': '涨价',
+                'hold': '增持', 'buyback': '回购', 'div': '分红', 'approve': '获批/审批',
+                'patent': '专利', 'clinic': '临床', 'intent': '意向', 'other': '流程进展'}
+    _kinds = {}
+    _kindmap = {}
+    for _r in _all_rows:
+        _c6k = str(_r[0])[-6:]
+        _kk = _ann_kind(_r[2])
+        _kinds[_c6k] = _kk
+        _kindmap.setdefault(_kk, []).append((_c6k, _r[1]))
 
     # 全量展示；极端日子（年报季回购能到几百条）用总上限兜底，超了就明说超了多少，不装作列全
     _CAP_TOTAL = 160
@@ -19811,7 +19865,7 @@ def build_notice():
                 _px, _pc = None, None
                 _pxh = '<span style="color:#6b7280;font-size:11.5px;">未取到行情</span>'
             _br = _ann_brief(ti, 44, name=name)
-            _prod, _dir, _why, _land, _grade = _ann_deep(ti, c6, name, _pc)
+            _prod, _dir, _why, _land, _grade = (_deep.get(c6) or _ann_deep(ti, c6, name, _pc))
             blk = []
             blk.append('<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid #ff922b;'
                        'border-radius:8px;padding:9px 10px;margin-bottom:9px;">')
@@ -19845,10 +19899,65 @@ def build_notice():
                 blk.append('<div style="margin-top:6px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
                            '无暗线 · %s</div>' % _why)
             if _land:
-                _tag = {'hard': '原文', 'chain': '落地',
-                        'theme': '落地', 'gap': '对它的作用'}.get(_grade, '对它的作用')
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
-                           + (_LAB % ('#16232e', '#7fb3d5', _tag)) + '%s</div>' % _land)
+                           + (_LAB % ('#16232e', '#7fb3d5', '本公司')) + '%s</div>' % _land)
+            _grp, _src = [], ''
+            if _dir:
+                _grp = [x for x in (_chain.get(_dir) or []) if x[0] != c6]
+                _src = '这条链（%s）' % _dir
+            if not _grp:
+                _kk = _kinds.get(c6) or ''
+                if _kk and _kk != 'other':
+                    _grp = [x for x in (_kindmap.get(_kk) or []) if x[0] != c6]
+                    _src = '同一类公告（%s）' % _KIND_CN.get(_kk, _kk)
+            if _grp:
+                _pn = '、'.join(x[1] for x in _grp[:3])
+                _more = ('等 %d 只' % len(_grp)) if len(_grp) > 3 else ''
+                _pt = '今晚%s上还有 %d 只一起发（%s%s）' % (_src, len(_grp), _pn, _more)
+                _ppct = [qx[x[0]][1] for x in _grp if x[0] in qx]
+                if _ppct and _pc is not None:
+                    _avg = sum(_ppct) / len(_ppct)
+                    if _avg - _pc >= 2:
+                        _pt += ('；这组今天整体 %+.1f%%，它落后 %.1f 个点，资金还没进去，明天得看它自己争不争气'
+                                % (_avg, _avg - _pc))
+                    elif _pc - _avg >= 2:
+                        _pt += ('；这组今天整体 %+.1f%%，它先跑 %.1f 个点，明天要看它带不带得动这组'
+                                % (_avg, _pc - _avg))
+                    else:
+                        _pt += '；这组今天整体 %+.1f%%，跟它差不多，一条线上的票还没拉开' % _avg
+                _gc = _fc.get(c6) or 0.0
+                _pcs = [v for v in (_fc.get(x[0]) or 0.0 for x in _grp) if v > 0]
+                if _gc > 0 and _pcs:
+                    _med = sum(_pcs) / len(_pcs) if len(_pcs) <= 2 else sorted(_pcs)[len(_pcs) // 2]
+                    _rf = ('另一只 %.0f 亿' % _med) if len(_pcs) == 1 else \
+                          (('同组两只平均 %.0f 亿' % _med) if len(_pcs) == 2 else ('这组中位 %.0f 亿' % _med))
+                    if _gc < _med * 0.7:
+                        _pt += '；它流通市值 %.0f 亿，比%s小，同样的钱先撬得动它' % (_gc, _rf)
+                    elif _gc > _med * 1.5:
+                        _pt += '；它流通市值 %.0f 亿，比%s大，同样的钱撬不动，只能跟' % (_gc, _rf)
+                    else:
+                        _pt += '；它流通市值 %.0f 亿，跟%s一个量级' % (_gc, _rf)
+                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
+                           + (_LAB % ('#241d33', '#a78bfa', '同行')) + '%s</div>' % _pt)
+            elif _dir:
+                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
+                           + (_LAB % ('#241d33', '#a78bfa', '同行'))
+                           + '今晚 %s 这条链只有它一只发公告，孤票，明天得看板块整体跟不跟</div>' % _dir)
+            if _pc is not None:
+                if _pc >= 9.5:
+                    _tp = '今天 %+.1f%%，已经封在板上，公告是盘后补的门票，明天开盘冲高就是兑现位' % _pc
+                elif _pc >= 5:
+                    _tp = '今天 %+.1f%%，公告前资金先动了一截，明天放量再上才算数，高开缩量就是出货' % _pc
+                elif _pc >= 1:
+                    _tp = '今天 %+.1f%%，只反应了一小截，明天能不能站稳今天的高点决定还有没有后手' % _pc
+                elif _pc > -1:
+                    _tp = '今天 %+.1f%%，价格基本没动，这条公告是明天的新变量' % _pc
+                elif _pc > -5:
+                    _tp = '今天 %+.1f%%，跌着出的公告，明天先看竞价有没有承接，砸出量来别抢' % _pc
+                else:
+                    _tp = '今天 %+.1f%%，公告压在大跌后面，先看明天能不能止跌，止不住不碰' % _pc
+                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#e8d28a;line-height:1.55;">'
+                           + (_LAB % ('#2b2410', '#ffd43b', '市场·炒作')) + '%s</div>' % _tp)
             blk.append('</div>')
             out.append(''.join(blk))
         _shown += len(sel)
@@ -19939,7 +20048,7 @@ def build_notice():
                            '无暗线 · %s</div>' % _why)
             if _land:
                 _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
-                           + (_HL % ('#16232e', '#7fb3d5', '落地')) + '%s</div>' % _land)
+                           + (_HL % ('#16232e', '#7fb3d5', '公司')) + '%s</div>' % _land)
             _hb.append('</div>')
             rows.append(''.join(_hb))
 
