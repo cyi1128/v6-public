@@ -5719,3 +5719,11 @@
 01:41:38 [llm] OK purpose=break len=2
 01:42:52 [llm] OK purpose=break len=349
 01:52:05 [llm] OK purpose=radar_ds len=709
+01:54:20 [反模板放行:break] 管住手
+01:54:21 [llm] OK purpose=break len=506
+01:56:21 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=timeout
+01:56:21 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+01:56:21 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=timeout
+01:56:23 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:56:38 [llm] OK purpose=break len=2
+01:58:27 [llm] OK purpose=break len=351
