@@ -1348,3 +1348,10 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-11 14:49:24     watch| [stock_f10] conception 失败: 300313 Expecting value: line 1 column 1 (char 0)
 12-11 14:49:24     watch| SLOT watch PUSH True 执行成功; 执行成功
 12-11 14:49:24     watch| [radar] 今日雷达扫描已推过，跳过
+12-11 14:49:25 持久化(watch)：已推送
+12-11 14:49:25 <<< 完成槽位 watch，用时 254.5s
+12-11 14:50:11 >>> 执行槽位 tail3 @ 14:50:11
+12-11 14:50:11 >>> 计划槽时刻 1450（去重键按此生成，防补跑重复推）
+12-11 14:50:11 >>> 预算：LLM 480s / 单模型 180s / 子进程上限 660s
+12-11 14:51:14     tail3| [tail] v7过滤：进 167（A低吸 137 / B二波 30）/ 待判 204（剔除双高超限/近5日超限/K线失败）
+12-11 14:51:14 槽位 tail3 返回码 1
