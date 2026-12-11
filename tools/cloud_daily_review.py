@@ -20050,12 +20050,12 @@ def build_notice():
     _shown = 0
 
     def _dump(lst, head, cap=999, two_line=True, shared='', tbl=None, future=None,
-              inline_event=False):
+              inline_event=False, no_cap=False):
         """每条一张卡：卡头 [序号 名称 代码] ┃ [价格 涨跌幅]，卡体 事 / 主营 / 暗线 / 落地。
         只改版式，字段与文案一字不动。"""
         nonlocal _shown
         out = [head]
-        room = max(0, _CAP_TOTAL - _shown)
+        room = (999999 if no_cap else max(0, _CAP_TOTAL - _shown))
         sel = lst[:min(cap, room)]
         _rows_in = []
         for _x0 in sel:
@@ -20125,15 +20125,6 @@ def build_notice():
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#c4b5e8;line-height:1.55;">'
                            + (_LAB % ('#241d33', '#a78bfa', '暗线 · 题材挂靠'))
                            + '%s —— %s</div>' % (_dir, _why))
-            if _ah and _am:
-                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#6f7887;line-height:1.5;">'
-                           '同花顺异动解读 · %s-%s-%s 那次涨停的原文，跟这条暗线是一路的</div>'
-                           % (_ad[:4], _ad[4:6], _ad[6:]))
-                blk.append(_ah)
-            elif _at:
-                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#6f7887;line-height:1.5;">'
-                           '同花顺异动解读 · 它 %s-%s-%s 那次涨停的题材是「%s」，跟今晚这条不是一回事，'
-                           '只当背景看</div>' % (_ad[:4], _ad[4:6], _ad[6:], _at[:26]))
             elif _grade == 'hard':
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
                            + (_LAB % ('#2b2410', '#ffd43b', '暗线')) + '%s</div>' % _land)
@@ -20141,9 +20132,35 @@ def build_notice():
             else:
                 blk.append('<div style="margin-top:6px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
                            '无暗线 · %s</div>' % _why)
-            if _land:
-                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
-                           + (_LAB % ('#16232e', '#7fb3d5', '本公司')) + '%s</div>' % _land)
+            # 同花顺解读块独立成段，接在暗线判级之后（不参与上面的 if/elif/else 链）
+            if _ah and _am:
+                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#6f7887;line-height:1.5;">'
+                           '同花顺异动解读 · %s-%s-%s 那次涨停的原文，跟这条暗线是一路的</div>'
+                           % (_ad[:4], _ad[4:6], _ad[6:]))
+                blk.append(_ah)
+            elif _at:
+                blk.append('<div style="margin-top:4px;font-size:11px;color:#8b949e;line-height:1.6;">'
+                           '同花顺异动解读 · %s 涨停题材 '
+                           '<span style="background:#2b2410;color:#ffd43b;font-size:10.5px;'
+                           'padding:1px 6px;border-radius:4px;">%s</span></div>'
+                           % ('%s-%s-%s' % (_ad[:4], _ad[4:6], _ad[6:]), _at[:26]))
+            # 2026-12-11 用户指令：删掉「本公司」这一行，暗线的落地判断不再单独铺一段
+            _evs = []
+            if _dir:
+                try:
+                    _nws = _stock_news(name, c6) or []
+                except Exception:
+                    _nws = []
+                try:
+                    _tg = _ths_reason_get(c6)
+                except Exception:
+                    _tg = None
+                _ind = (_tg[2] if _tg else []) or []
+                _cmp = (_tg[3] if _tg else []) or []
+                _evs = _an_evid(_dir, news=_nws, ind=_ind, comp=_cmp)
+            if _evs:
+                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.6;">'
+                           + (_LAB % ('#16241a', '#8bc34a', '证据')) + '%s</div>' % _evs[0])
             _kk = _kinds.get(c6) or ''
             _grp, _src, _byk = [], '', False
             if _dir:
@@ -20168,6 +20185,9 @@ def build_notice():
             _imp = (_ANN_LLM_CACHE.get(c6) or {}).get('impact') or _pt
             blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
                        + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div>' % _imp)
+            if len(_evs) > 1 and not _ev_sim(_evs[0], _evs[1]):
+                blk.append('<div style="margin-top:4px;font-size:11px;color:#8b949e;line-height:1.6;">'
+                           '依据 · %s</div>' % _evs[1])
             _pos = 'main' if _sp else ('edge' if _grp else 'solo')
             _bet = _BET.get(_kk, '资金在等下一步实质动作')
             if _kk == 'approve':
@@ -20210,15 +20230,25 @@ def build_notice():
                        % (GREY, len(lst) - len(sel)))
         return out
 
+    def _dump_brief(lst, head, cap=999):
+        """资金面用一行式：票名 + 代码 + 一句事件，全部列出，不省略。"""
+        out = [head]
+        for code, name, ti, dt in lst[:cap]:
+            _c6b = str(code)[-6:]
+            _shb = _ann_brief(ti, 34, name=name)
+            out.append('<div style="margin-top:2px;font-size:12px;color:#cdd7e3;line-height:1.55;">'
+                       '<b style="color:#e6edf3;">%s</b> '
+                       '<span style="color:#7c8494;font-size:11px;">%s</span> · %s</div>'
+                       % (name, _c6b, _shb))
+        return out
+
     if hard:
         _h1 = ('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
        'font-size:14px;font-weight:800;color:#ff922b;line-height:1.35;">🔥 硬利好 <span style="background:#33210f;color:#ff922b;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">订单 · 产能 · 资产 · 涨价，真正改基本面的</div></div>' % _n_hard)
         rows += _dump(hard, _h1)
     if money:
         _h2 = ('<div style="margin:14px 0 7px;font-size:14px;font-weight:800;color:#4dabf7;line-height:1.35;">💰 资金面 <span style="background:#10202e;color:#4dabf7;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">回购 · 增持 · 分红，托底不改经营</div></div>' % _n_money)
-        rows += _dump(money, _h2,
-                      two_line=True, inline_event=True,
-                      tbl=_MONEY_HARD, future=_ann_money)
+        rows += _dump_brief(money, _h2)
         if _money_cut:
             rows.append('<div style="margin-top:6px;color:%s;font-size:11.5px;">'
                         '另有 %d 条同类回购/增持预案没逐条列（多为方案、报告书、进度公告，'
@@ -20227,7 +20257,8 @@ def build_notice():
     if soft:
         _h3 = ('<div style="margin:14px 0 7px;font-size:14px;font-weight:800;color:#9775fa;line-height:1.35;">📈 技术资质 <span style="background:#241d33;color:#9775fa;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">专利 · 获批 · 新产品，预期还没进利润表</div></div>' % _n_soft)
         rows += _dump(soft, _h3,
-                      two_line=True, inline_event=True, tbl=_TECH_HARD, future=_ann_tech)
+                      two_line=True, inline_event=True, tbl=_TECH_HARD, future=_ann_tech,
+                      no_cap=True)   # 2026-12-11 用户指令：技术资质全部详细，不截断
 
     if not hard and not money and not soft:
         rows.append('')
@@ -28083,6 +28114,95 @@ def _ths_plain(tag, ind, comp):
     return ('<div style="font-size:12px;color:#c9d1e0;line-height:1.72;margin-top:4px;'
             'background:#10151f;border-radius:5px;padding:5px 7px;">%s</div>'
             % '　｜　'.join(parts))
+
+
+_AN_EV_CACHE = {}
+
+
+def _an_news_all():
+    ck = 'ANEV' + _bj_now().strftime('%Y%m%d%H')
+    if ck in _AN_EV_CACHE:
+        return _AN_EV_CACHE[ck]
+    try:
+        rows = get_news(120) or []
+    except Exception as e:
+        print('[ann_evid] 快讯取数失败 %s' % repr(e)[:50])
+        rows = []
+    _AN_EV_CACHE[ck] = rows
+    return rows
+
+
+def _an_evid(dir_text, news=None, ind=None, comp=None, n=2):
+    """给一条逻辑找能回查的真证据：同花顺解读原文 > 全市场快讯 > 该票新闻标题。
+    命中不了就给空，不写规则句。"""
+    kws = []
+    for w in re.split(r'[/、]', str(dir_text or '')):
+        w = re.sub(r'(涨价链|产业链|板块|概念|周期|景气|方向|链)$', '', w.strip())
+        w = re.sub(r'(涨价链|产业链|板块|概念|周期|景气|方向|链)', '/', w)
+        for y in w.split('/'):
+            y = y.strip()
+            if len(y) >= 2 and y not in kws:
+                kws.append(y)
+    if not kws:
+        return []
+    out, used = [], set()
+
+    def _ok(t):
+        t = str(t or '')
+        return len(t) >= 8 and any(k in t for k in kws)
+
+    for x in (ind or []):
+        x = str(x or '')
+        if _ok(x) and x not in used:
+            used.add(x)
+            out.append('同花顺异动解读｜' + x[:60])
+            if len(out) >= n:
+                return out
+    for x in (comp or []):
+        x = str(x or '')
+        if _ok(x) and x not in used:
+            used.add(x)
+            out.append('同花顺公司原因｜' + x[:60])
+            if len(out) >= n:
+                return out
+    for x in _an_news_all():
+        t = re.sub(r'<[^>]+>', '', str(x.get('title') or '')).strip()
+        if _ok(t) and t not in used:
+            used.add(t)
+            _ts = str(x.get('ts') or '')
+            _ts = (_ts[5:16] if len(_ts) >= 16 else '')
+            out.append(('%s %s' % (str(x.get('src') or '快讯'), _ts)).strip() + '｜' + t[:56])
+            if len(out) >= n:
+                return out
+    for t in (news or []):
+        t = str(t or '').strip()
+        if _ok(t) and t not in used:
+            used.add(t)
+            out.append('个股新闻｜' + t[:56])
+            if len(out) >= n:
+                return out
+    # 兜底：标题里带真事件词（投产/中标/签订/订单/产能/价格/涨价/获批）的，也算这条逻辑的落地依据
+    for t in (news or []):
+        t = str(t or '').strip()
+        if t in used or len(t) < 8:
+            continue
+        if any(w in t for w in ('投产', '中标', '签订', '订单', '产能', '价格', '涨价',
+                                '获批', '开工', '扩产', '量产')):
+            used.add(t)
+            out.append('个股新闻｜' + t[:56])
+            if len(out) >= n:
+                return out
+    return out
+
+
+def _ev_sim(a, b):
+    """两条证据是不是同一件事，重复就只留一条。"""
+    _a = re.sub(r'[^\u4e00-\u9fa5]', '', str(a or ''))
+    _b = re.sub(r'[^\u4e00-\u9fa5]', '', str(b or ''))
+    if not _a or not _b:
+        return False
+    _sa, _sb = set(_a), set(_b)
+    return len(_sa & _sb) / max(1.0, min(len(_sa), len(_sb))) >= 0.6
 
 
 def _ann_ths(code, dir_text=''):
