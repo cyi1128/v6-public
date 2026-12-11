@@ -18841,10 +18841,10 @@ def _lhb_html(lhb, limit=5):
                   % (_a.get('name') or _c, GREY, _c, ' ｜ '.join(_bits)))
     if not _html:
         return ''
-    return ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🐯 龙虎榜席位</div>'
+    return ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 龙虎榜（按机构净买排序）</div>'
             '<div style="background:#1c2230;border-left:4px solid ' + GOLD + ';border-radius:8px;padding:8px 10px;margin:5px 0;">'
             + _html
-            + '<div style="color:' + GREY + ';font-size:11px;margin-top:4px;">机构净买加分、拉萨天团与一日游席位扣分；次日溢价样本仍在累积，暂不并入评分</div></div>')
+            + '<div style="color:' + GREY + ';font-size:11px;margin-top:3px;">机构净买加分，拉萨天团与一日游席位扣分</div></div>')
 
 
 # ==================== 全市场公告利好晚报（2026-11-16 用户新增需求） ====================
@@ -20976,14 +20976,27 @@ def _eve_news_html(news, qm):
             continue
         if any(k in t for k in ('二手', '网红', '明星', '综艺', '演唱会', '票房', '彩礼')):
             continue
+        # 央行/联储官员的宏观表态只算情绪，不许挂到产业链上（否则一句通胀表态会被算成算力利好）
+        _macro = (any(k in t for k in ('联储', '央行', '货币政策'))
+                  and any(k in t for k in ('表示', '称', '认为', '预计', '指出')))
         hit = None
-        for kws, lab, chain, imp in _EVE_NEWS_MAP:
-            if any(k in t for k in kws):
-                hit = (lab, chain, imp)
-                break
+        if not _macro:
+            for kws, lab, chain, imp in _EVE_NEWS_MAP:
+                if any(k in t for k in kws):
+                    hit = (lab, chain, imp)
+                    break
         ttl = t if len(t) <= 42 else t[:41] + '…'
         if not hit:
-            if len(plain) < 3 and any(k in t for k in ('政策', '发布', '发改委', '工信部', '证监会', '装机', '产能', '扩产', '订单', '中标', '开工', '投产', '出口', '关税', '牌照', '试点', '价格', '涨价', '收储', '补贴', '规划', '重组')):
+            # 要闻只收能落到经济/政策/产业的，战争、选举、社会新闻一律不进复盘卡
+            if len(plain) < 6 and not any(b in t for b in (
+                    '袭击', '死伤', '爆炸', '坠机', '枪击', '选举', '民调', '罢工', '游行', '地震', '台风')) \
+                    and any(k in t for k in (
+                    '政策', '发布', '发改委', '工信部', '证监会', '财政部', '央行', '装机', '产能',
+                    '扩产', '订单', '中标', '签约', '开工', '投产', '出口', '进口', '关税', '牌照',
+                    '试点', '价格', '涨价', '收储', '补贴', '规划', '重组', '期货', '收益率',
+                    '油价', '美元', '通胀', 'CPI', '加息', '降息', '库存', '减产', '检修',
+                    '注册', '批复', '集采', '招标', '拍卖', '报价', '利率', '关税')) \
+                    and ttl[:12] not in [x[:12] for x in plain]:
                 plain.append(ttl)
             continue
         lab, chain, imp = hit
@@ -20993,13 +21006,14 @@ def _eve_news_html(news, qm):
                     '<span style="color:%s;font-size:11px;">［%s］</span>%s'
                     '<div style="color:%s;font-size:11.5px;">→ %s%s</div></div>'
                     % (TEAL, lab, ttl, GREY, imp, ('，对照票 %s' % names) if names else ''))
-        if len(rows) >= 4:
+        if len(rows) >= 6:
             break
-    for ttl in plain:
-        rows.append('<div style="margin-top:5px;font-size:12.5px;line-height:1.6;color:#e2e8f0;">'
-                    '<span style="color:%s;font-size:11px;">［要闻］</span>%s'
-                    '<div style="color:%s;font-size:11.5px;">→ 跟A股产业链没有直接对应，明天只看情绪，'
-                    '不拿这条当买入理由</div></div>' % (GREY, ttl, GREY))
+    if plain:
+        rows.append('<div style="margin-top:6px;font-size:12px;line-height:1.62;color:#adb5bd;">'
+                    '<span style="color:%s;font-size:11px;">［对不上产业链］</span>'
+                    '<span style="color:#6b7280;">这几条跟A股没有直接对应，只影响情绪，别当买入理由</span>'
+                    '%s</div>'
+                    % (GREY, ''.join('<div>· %s</div>' % t for t in plain)))
     if not rows:
         return ('<div style="font-size:12px;color:%s;">今晚没有能直接落到产业链的实质新闻，'
                 '消息面只影响情绪，明天按盘面走</div>' % GREY)
@@ -21214,30 +21228,65 @@ def build_evening():
             _verdict = '炸板率偏高，明天高开就是兑现窗口，不接第二波'
         else:
             _verdict = '情绪中性，明天只做有量的低位，不接高位'
+    # —— 连板梯队：真名字真板数（明天接力的位置图谱）——
+    _lad_rows = []
+    for _lb, _nm in ((d or {}).get('ladder') or [])[:4]:
+        if int(_lb) >= 2 and _nm:
+            _lad_rows.append('<div style="font-size:12px;line-height:1.55;">'
+                             '<span style="color:%s;font-weight:800;">%d板</span>　'
+                             '<span style="color:#e2e8f0;">%s</span></div>'
+                             % (GOLD, int(_lb), '、'.join(_nm[:4])))
+    _ladder_html = ('<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">'
+                    '■ 连板梯队</div>' + ''.join(_lad_rows)) if _lad_rows else (
+        '<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">'
+        '■ 连板梯队</div>'
+        '<div style="font-size:12px;color:%s;">今天没有二板以上的连续板，明天接力只做首板</div>' % GREY)
+
+    # —— 炸板最多的板块：明天别在这几个方向追高 ——
+    _worst_bits = ['%s %d家' % (_sc, _n) for _sc, _n in ((d or {}).get('worst') or [])[:3] if _n >= 2]
+    _worst_html = ('<div style="font-size:11.5px;color:%s;margin-top:2px;">炸板最多　%s　'
+                   '<span style="color:#6b7280;">这几个方向今天封不住，明天高开别追</span></div>'
+                   % (GREY, '、'.join(_worst_bits))) if _worst_bits else ''
+
+    # —— 主线带当日涨停家数 ——
+    _tops_n = '、'.join('%s %d家' % (nm, len(st))
+                        for nm, st in ((d or {}).get('tops') or [])[:3]) or '未取得'
+    # —— 持仓段：没有持仓就不出这段（不留空标题）——
+    _hold_block = ''
+    if HOLDINGS:
+        _hold_block = ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
+                       '■ 你的持仓，明天怎么处理</div>' + _eve_hold_html(_qm))
+    # —— 消息段：分级深挖真跑成了才用卡片版，否则退回紧凑标题级（不摆空壳卡）——
+    _dp_cnt = (_DEPACK.get('cnt') or {}) if isinstance(_DEPACK, dict) else {}
+    _dp_ok = bool(_DEPACK) and (_dp_cnt.get('S', 0) + _dp_cnt.get('A', 0) > 0)
+    if _dp_ok:
+        _msg_block = _msg_html
+    else:
+        _msg_block = ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
+                      '■ 消息面（今晚新出的）</div>'
+                      + _eve_news_html(ev_news, _qm))
     inner = (
         '<div style="font-size:14px;font-weight:800;color:#ff922b;">■ 今日定盘</div>'
-        '<div style="margin-top:3px;font-size:12.5px;color:#e2e8f0;">'
+        '<div style="margin-top:2px;font-size:12.5px;color:#e2e8f0;">'
         f'涨停 <b style="color:{RED}">{_lu}</b>｜炸板 <b style="color:{GREEN}">{_zb}</b>'
-        f'｜跌停 <b style="color:{GREEN}">{_dt}</b>｜最高 <b style="color:{GOLD}">{_mx_txt}</b></div>'
+        f'｜跌停 <b style="color:{GREEN}">{_dt}</b>｜最高 <b style="color:{GOLD}">{_mx_txt}</b>'
+        f'｜炸板率 <b style="color:{GOLD}">{_zb_rate:.0f}%</b></div>'
         f'<div style="font-size:11.5px;color:{GREY};margin-top:2px;">{_verdict}</div>'
-        f'<div style="font-size:11.5px;color:{GREY};margin-top:2px;">今日主线　{_tops}</div>'
-        '<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">■ 外盘夜间</div>'
-        f'<div style="margin-top:3px;font-size:12px;line-height:1.8;">{_risk_row}{"".join(_extra)}</div>'
-        f'<div style="font-size:12px;line-height:1.8;">{_comm_row}</div>'
-        '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 外盘在涨什么，会传到A股哪条链</div>'
-        + _infect +
-        '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 突发新闻（能落到产业链的）</div>'
-        + _eve_news_html(ev_news, _qm) +
-        '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 你的持仓，明天怎么处理</div>'
-        + _eve_hold_html(_qm) +
-        '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 明天开盘的执行顺序</div>'
-        '<div style="font-size:12px;line-height:1.7;color:#e2e8f0;">'
-        '① 9:25 竞价只看上面那几条链条里标了低位埋伏的票，没高开超 2% 才算符合；'
-        '② 9:30-10:00 只做第一只放量不漏的单子，破当日低点立刻走；'
-        '③ 手上涨停票一律不加，明天冲高就是减仓机会；'
-        '④ 任何一只从买入价回撤 4.5% 无条件止损，不扛。</div>'
-        f'<div style="margin-top:6px;color:{GREY};font-size:11px;">外盘涨跌只当线索，A股买点看自己的量价；'
-        '暗线是产业延伸不是订单</div>'
+        f'<div style="font-size:11.5px;color:{GREY};margin-top:2px;">今日主线　{_tops_n}</div>'
+        + _worst_html
+        + _ladder_html
+        + '<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">■ 外盘夜间</div>'
+        + f'<div style="margin-top:2px;font-size:12px;line-height:1.75;">{_risk_row}</div>'
+        + f'<div style="font-size:12px;line-height:1.75;">{_comm_row}{"".join(_extra)}</div>'
+        + '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 外盘在涨什么，会传到A股哪条链</div>'
+        + _infect
+        + _lhb_html_block
+        + _msg_block
+        + _hold_block
+        + '<div style="margin-top:8px;font-size:11.5px;color:#e2e8f0;line-height:1.6;">'
+        + '明天口令　竞价不高开 2% 才接；只做第一只放量不漏的单；'
+        + '手上涨停票不加；任意一只回撤 4.5% 无条件止损。</div>'
+        + f'<div style="margin-top:5px;color:{GREY};font-size:11px;">外盘涨跌只当线索，A股买点看自己的量价；暗线是产业延伸不是订单</div>'
     )
     return _wrap(inner, '🌙', '晚间消息汇总')
 
