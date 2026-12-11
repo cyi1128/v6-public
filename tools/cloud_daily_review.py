@@ -19423,16 +19423,25 @@ _ANN_LLM_SYS = (
 )
 
 
-def _ann_llm_clean(s, n=120):
+def _ann_llm_clean(s, n=130):
+    """模型输出清洗：不整段丢弃，只切掉带百分比/市值/金额的分句，保住有效判断。"""
     s = re.sub(r'\s+', ' ', str(s or '')).strip()
     if not s:
         return ''
-    if '%' in s or '亿' in s or '万元' in s:
-        return ''
-    s = re.sub(r'[（）()]?\s*[+\-]?\d+(?:\.\d+)?\s*[)）]?', '', s)
     s = s.replace('？', '。').replace('?', '。')
     s = re.sub(r'——?', '，', s)
-    s = re.sub(r'。+', '。', s).strip('，。 ')
+    keep = []
+    for p in re.split(r'[；;。]', s):
+        p = p.strip('，、 ')
+        if not p:
+            continue
+        if '%' in p or '亿' in p or '万元' in p or '市值' in p:
+            continue
+        keep.append(p)
+    s = '；'.join(keep)
+    s = re.sub(r'[（）()]\s*[+\-]?\d+(?:\.\d+)?\s*[)）]', '', s)
+    s = re.sub(r'[+\-]?\d+(?:\.\d+)?', '', s)
+    s = re.sub(r'[，；]{2,}', '，', s).strip('，； ')
     if len(s) < 12:
         return ''
     return s[:n].strip('，。 ')
