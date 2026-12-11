@@ -19406,6 +19406,97 @@ def _ann_stage(kind, t):
     return 'soft'
 
 
+_ANN_LLM_CACHE = {}
+
+_ANN_LLM_SYS = (
+    '你是做了二十年A股私募调研的操盘手，现在收盘后给实盘兄弟写公告晚报。'
+    '每只票我会给：公告标题原文、主营构成、它挂的产业链方向、我抓到的这只票的新闻标题。'
+    '只许用我给的材料判断，不许编政策文号、不许编机构名、不许编订单金额、不许编材料里没有的消息；'
+    '材料里没有政策或快讯，就直接说这条没有政策或快讯跟上。'
+    '每只票写两行。impact：这次公告对市场、对这家公司、对外界（上下游和客户）分别有什么实际影响，先说最硬的一条，再补一句谁受益谁吃亏。'
+    'evi：这条逻辑现在有没有政策或快讯证据，有就点出是哪一类（政策方向、行业快讯、机构调研、同行公告）以及它撑的是哪一段；没有就明说只靠公告本身。'
+    '最后给结论：够格当主线、只能算短期爆发点、还是连短期都撑不住，三种里选一个说清楚。'
+    '硬性写法：白话，结论先行，一行四十到七十字写完，不分点，不用破折号列举；'
+    '禁止出现百分比、涨跌幅、市值、金额数字；禁止值得关注、需关注、可以留意、短期可期这类套话；'
+    '禁止设问、禁止自问自答；禁止随着、在什么背景下、综合来看这类开头。'
+    '只输出JSON：{"items":[{"i":1,"impact":"…","evi":"…"}]}'
+)
+
+
+def _ann_llm_clean(s, n=120):
+    s = re.sub(r'\s+', ' ', str(s or '')).strip()
+    if not s:
+        return ''
+    if '%' in s or '亿' in s or '万元' in s:
+        return ''
+    s = re.sub(r'[（）()]?\s*[+\-]?\d+(?:\.\d+)?\s*[)）]?', '', s)
+    s = s.replace('？', '。').replace('?', '。')
+    s = re.sub(r'——?', '，', s)
+    s = re.sub(r'。+', '。', s).strip('，。 ')
+    if len(s) < 12:
+        return ''
+    return s[:n].strip('，。 ')
+
+
+def _ann_llm_rows(rows, purpose='ann_impact'):
+    """rows=[{code,name,title,prod,dir}] -> _ANN_LLM_CACHE[code]={'impact','evi'}"""
+    if not rows or not (MODELSCOPE_KEY or DEEPSEEK_KEY):
+        return _ANN_LLM_CACHE
+    todo = [r for r in rows if r.get('code') and r['code'] not in _ANN_LLM_CACHE]
+    if not todo:
+        return _ANN_LLM_CACHE
+    for r in todo:
+        if 'news' not in r:
+            try:
+                r['news'] = _stock_news(r.get('name') or '', r['code'])
+            except Exception:
+                r['news'] = []
+    try:
+        _llm_reopen(share=0.30, cap=240.0, floor=70.0)
+    except Exception:
+        pass
+    for b in range(0, len(todo), 8):
+        chunk = todo[b:b + 8]
+        items = []
+        for j, r in enumerate(chunk, 1):
+            items.append({'i': j,
+                          '名称': r.get('name') or '',
+                          '公告标题': str(r.get('title') or '')[:70],
+                          '主营': str(r.get('prod') or '')[:60],
+                          '挂的产业链': str(r.get('dir') or '无')[:40],
+                          '这只票近期新闻标题': list(r.get('news') or [])[:3]})
+        payload = {
+            '日期': _bj_now().strftime('%Y-%m-%d'),
+            '票': items,
+            '输出格式': '{"items":[{"i":1,"impact":"…","evi":"…"}]}',
+            '补充': '每只票都要写，不许跳过；impact 和 evi 各一行，不许换行；没有证据就写没有证据。',
+        }
+        txt = None
+        try:
+            txt = _modelscope_chat(payload, purpose + str(b), _ANN_LLM_SYS)
+        except Exception as e:  # noqa: BLE001
+            print('[ann-llm] 调用异常 %s' % type(e).__name__)
+        obj = _wk_json_obj(txt)
+        its = (obj or {}).get('items') if isinstance(obj, dict) else None
+        got = {}
+        for it in (its or []):
+            try:
+                idx = int(it.get('i')) - 1
+            except Exception:
+                continue
+            if not (0 <= idx < len(chunk)):
+                continue
+            im = _ann_llm_clean(it.get('impact'))
+            ev = _ann_llm_clean(it.get('evi'))
+            if im or ev:
+                got[chunk[idx]['code']] = {'impact': im, 'evi': ev}
+        for r in chunk:
+            _ANN_LLM_CACHE[r['code']] = got.get(r['code']) or {}
+        print('[ann-llm] 批%d 票%d 拿到%d' % (b // 8 + 1, len(chunk), len(got)))
+    return _ANN_LLM_CACHE
+
+
+
 def _ann_drug(t):
     """从标题里抠药名/品种名；抠不到就返回空串，不硬编一个名字。"""
     t = t or ''
@@ -19912,6 +20003,16 @@ def build_notice():
         out = [head]
         room = max(0, _CAP_TOTAL - _shown)
         sel = lst[:min(cap, room)]
+        _rows_in = []
+        for _x0 in sel:
+            _df0 = _deep.get(_x0[0])
+            _rows_in.append({'code': _x0[0], 'name': _x0[1], 'title': _x0[2],
+                             'prod': ((_df0[0] if _df0 else '') or (_ppx.get(_x0[0]) or '')),
+                             'dir': ((_df0[1] if _df0 else '') or '')})
+        try:
+            _ann_llm_rows(_rows_in)
+        except Exception as _e0:  # noqa: BLE001
+            print('[ann-llm] 取判失败 %s' % type(_e0).__name__)
         try:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=8) as _tp:
@@ -19986,6 +20087,7 @@ def build_notice():
             _stg = _ann_stage(_kk, ti)
             _selfp = re.sub(r'\d+(?:\.\d+)?\s*%', '', _prod or '').strip('＋+、 ,')
             _hx = ('已经落到纸面、能进表' if _stg == 'hard' else '还停在流程里、没进表')
+            _pt = ''
             if _grp:
                 _gn = []
                 for _x in _grp[:2]:
@@ -19996,27 +20098,28 @@ def build_notice():
                     _ia = _ann_ind(_selfp)
                     _sm, _ot = [], []
                     for _x in _grp[:2]:
-                        _ixp = _ann_ind(re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or ''))
-                        _row = ('%s（主营%s）' % (_x[1], re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or '').strip('＋+、 ,'))) \
-                            if _ppx.get(_x[0]) else _x[1]
+                        _pq2 = re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or '').strip('＋+、 ,')
+                        _ixp = _ann_ind(_pq2)
+                        _row = ('%s（主营%s）' % (_x[1], _pq2)) if _pq2 else _x[1]
                         (_sm if (_ia and _ixp == _ia) else _ot).append(_row)
-                    _cmp = _KIND_CMP.get(_kk, '谁先落地')
-                    _s1 = ('%s跟它同一个行业，撞的是同一批标和客户，%s' % ('、'.join(_sm), _cmp)) if _sm else ''
+                    _cmpw = _KIND_CMP.get(_kk, '谁先落地')
+                    _s1 = ('%s跟它同一个行业，撞的是同一批标和客户，%s' % ('、'.join(_sm), _cmpw)) if _sm else ''
                     _s2 = ('%s做的是别的行当，同一天发同一类公告不等于同一条逻辑' % '、'.join(_ot)) if _ot else ''
                     _pt = ('同一类%s公告，%s；它%s'
-                           % (_KIND_CN.get(_kk, _kk), '；'.join([x for x in (_s1, _s2) if x]), _hx))
+                           % (_KIND_CN.get(_kk, _kk), '；'.join([y for y in (_s1, _s2) if y]), _hx))
                 elif _sp:
                     _pt = ('这条 %s 上它和%s挤在同一个环节，同行做的是同一种东西，比的是谁先把订单兑现；它%s，在这条线里算正主'
                            % (_dir, _g2, _hx))
                 else:
                     _pt = ('这条 %s 上真正对得上的是%s，它自己主营%s，位置是被题材带着走的边缘，预期只能算跟风，弹性要看后面有没有真正贴这条线的公告'
                            % (_dir, _g2, (_selfp or '原业务')))
-                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
-                           + (_LAB % ('#241d33', '#a78bfa', '同行')) + '%s</div>' % _pt)
             elif _dir:
-                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
-                           + (_LAB % ('#241d33', '#a78bfa', '同行'))
-                           + '这条 %s 上没有同行一起动，它是唯一标的，预期只能靠自己，成不成看资金认不认这一家</div>' % _dir)
+                _pt = ('这条 %s 上没有同行一起动，它是唯一标的，预期只能靠自己，成不成看资金认不认这一家' % _dir)
+            else:
+                _pt = '这条公告不挂在任何产业链上，影响只落在它自己和上下游的账上，外面没有第二家一起动'
+            _imp = (_ANN_LLM_CACHE.get(c6) or {}).get('impact') or _pt
+            blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
+                       + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div>' % _imp)
             _pos = 'main' if _sp else ('edge' if _grp else 'solo')
             _bet = _BET.get(_kk, '资金在等下一步实质动作')
             if _kk == 'approve':
@@ -20046,8 +20149,9 @@ def build_notice():
                     _tp += '；它现在只是被这条线带着走，资金不会单独为它加仓'
                 else:
                     _tp += '；它自己是这条线唯一的标的，资金认不认只看它一家'
+            _evi = (_ANN_LLM_CACHE.get(c6) or {}).get('evi') or _tp
             blk.append('<div style="margin-top:5px;font-size:11.5px;color:#e8d28a;line-height:1.55;">'
-                       + (_LAB % ('#2b2410', '#ffd43b', '市场·炒作')) + '%s</div>' % _tp)
+                       + (_LAB % ('#2b2410', '#ffd43b', '炒作·证据')) + '%s</div>' % _evi)
             blk.append('</div>')
             out.append(''.join(blk))
         _shown += len(sel)
