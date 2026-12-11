@@ -19410,20 +19410,27 @@ _ANN_LLM_CACHE = {}
 
 _ANN_LLM_SYS = (
     '你是做了二十年A股私募调研的操盘手，现在收盘后给实盘兄弟写公告晚报。'
-    '每只票我会给：公告标题原文、主营构成、它挂的产业链方向、我抓到的这只票的新闻标题。'
-    '只许用我给的材料判断，不许编政策文号、不许编机构名、不许编订单金额、不许编材料里没有的消息；'
-    '材料里没有政策或快讯，就直接说这条没有政策或快讯跟上。'
-    '每只票写两行。impact：这次公告对市场、对这家公司、对外界（上下游和客户）分别有什么实际影响，先说最硬的一条，再补一句谁受益谁吃亏。'
-    'evi：这条逻辑现在有没有政策或快讯证据，有就点出是哪一类（政策方向、行业快讯、机构调研、同行公告）以及它撑的是哪一段；没有就明说只靠公告本身。'
-    '最后给结论：够格当主线、只能算短期爆发点、还是连短期都撑不住，三种里选一个说清楚。'
+    '每只票我会给：公告标题原文、主营构成、它挂的产业链方向、这只票的新闻标题、今天同一逻辑上还有哪些票发了公告。'
+    '只许用我给的材料判断。材料里没有的东西一律不许提：不许提机构调研、研报、行业数据、政策文号、订单金额，'
+    '除非我给的材料里明明写着这些字。'
+    '每只票写两行。'
+    'impact：这次公告对市场、对这家公司、对外界（上下游和客户）分别有什么实际影响。'
+    '第一句必须落到具体的人或账上——客户的成本、上下游的订单、它自己的收入和利润——然后说谁受益谁吃亏。'
+    'impact 里不许写够格当主线、短期爆发点、撑不住这类结论词，结论只在 evi 里出现一次。'
+    'evi：从下面三种里挑一种，只写一种，不许三种都写。'
+    '一、公告标题或我给的新闻标题里确实出现政策、监管、部委、目录、补贴、招标这些字眼，点出是哪一条、撑的是哪一段。'
+    '二、新闻标题里有具体行业事件（涨价、缺货、订单潮、新标准、开工），点出这条事件和这份公告的关系。'
+    '三、上面都没有，就写一句没有政策或快讯跟上、只能看公告本身，然后给结论：够格当主线、只能算短期爆发点、连短期都撑不住，选一个。'
+    '禁止排比句，禁止未提、无数据、缺乏共振这类逐项否认，一段里最多出现一次没有。'
     '硬性写法：白话，结论先行，一行四十到七十字写完，不分点，不用破折号列举；'
     '禁止出现百分比、涨跌幅、市值、金额数字；禁止值得关注、需关注、可以留意、短期可期这类套话；'
     '禁止设问、禁止自问自答；禁止随着、在什么背景下、综合来看这类开头。'
+    '每只票的说法必须不一样，禁止同一套句式套在所有票上。'
     '只输出JSON：{"items":[{"i":1,"impact":"…","evi":"…"}]}'
 )
 
 
-def _ann_llm_clean(s, n=130):
+def _ann_llm_clean(s, n=100):
     """模型输出清洗：不整段丢弃，只切掉带百分比/市值/金额的分句，保住有效判断。"""
     s = re.sub(r'\s+', ' ', str(s or '')).strip()
     if not s:
@@ -19437,6 +19444,9 @@ def _ann_llm_clean(s, n=130):
             continue
         if '%' in p or '亿' in p or '万元' in p or '市值' in p:
             continue
+        if any(w in p for w in ('机构调研', '研报', '调研无', '缺乏共振', '无数据佐证',
+                                '未提供需', '无新订单指引', '未有新订单')):
+            continue
         keep.append(p)
     s = '；'.join(keep)
     s = re.sub(r'[（）()]\s*[+\-]?\d+(?:\.\d+)?\s*[)）]', '', s)
@@ -19445,6 +19455,14 @@ def _ann_llm_clean(s, n=130):
     if len(s) < 12:
         return ''
     return s[:n].strip('，。 ')
+
+
+_ANN_LLM_CONC = re.compile(r'^(?:够格当主线|只能算短期爆发点|连短期都?撑不住)[；，,。、 ]*')
+
+
+def _ann_llm_head(s):
+    """impact 行剥掉开头的结论词（结论只留在 evi 里说一次）。"""
+    return _ANN_LLM_CONC.sub('', s or '').strip('，；。 ')
 
 
 def _ann_llm_rows(rows, purpose='ann_impact'):
@@ -19473,12 +19491,13 @@ def _ann_llm_rows(rows, purpose='ann_impact'):
                           '公告标题': str(r.get('title') or '')[:70],
                           '主营': str(r.get('prod') or '')[:60],
                           '挂的产业链': str(r.get('dir') or '无')[:40],
-                          '这只票近期新闻标题': list(r.get('news') or [])[:3]})
+                          '这只票的新闻标题': list(r.get('news') or [])[:3],
+                          '今天同一逻辑上还有哪些票发了公告': list(r.get('peer') or [])[:3]})
         payload = {
             '日期': _bj_now().strftime('%Y-%m-%d'),
             '票': items,
             '输出格式': '{"items":[{"i":1,"impact":"…","evi":"…"}]}',
-            '补充': '每只票都要写，不许跳过；impact 和 evi 各一行，不许换行；没有证据就写没有证据。',
+            '补充': '每只票都要写，不许跳过；impact 和 evi 各一行，不许换行；每只票的说法要有区别。',
         }
         txt = None
         try:
@@ -19495,7 +19514,7 @@ def _ann_llm_rows(rows, purpose='ann_impact'):
                 continue
             if not (0 <= idx < len(chunk)):
                 continue
-            im = _ann_llm_clean(it.get('impact'))
+            im = _ann_llm_head(_ann_llm_clean(it.get('impact')))
             ev = _ann_llm_clean(it.get('evi'))
             if im or ev:
                 got[chunk[idx]['code']] = {'impact': im, 'evi': ev}
@@ -20001,7 +20020,7 @@ def build_notice():
         _kindmap.setdefault(_kk, []).append((_c6k, _r[1]))
 
     # 全量展示；极端日子（年报季回购能到几百条）用总上限兜底，超了就明说超了多少，不装作列全
-    _CAP_TOTAL = 160
+    _CAP_TOTAL = int(os.environ.get('NOTICE_CAP', '160') or 160)
     _shown = 0
 
     def _dump(lst, head, cap=999, two_line=True, shared='', tbl=None, future=None,
@@ -20015,9 +20034,16 @@ def build_notice():
         _rows_in = []
         for _x0 in sel:
             _df0 = _deep.get(_x0[0])
+            _d0 = (_df0[1] if _df0 else '') or ''
+            _k0 = _kinds.get(_x0[0]) or ''
+            _pp0 = []
+            if _d0 and _chain.get(_d0):
+                _pp0 = [y[1] for y in _chain[_d0] if y[0] != _x0[0]][:3]
+            if not _pp0 and _k0 and _k0 != 'other' and _kindmap.get(_k0):
+                _pp0 = [y[1] for y in _kindmap[_k0] if y[0] != _x0[0]][:3]
             _rows_in.append({'code': _x0[0], 'name': _x0[1], 'title': _x0[2],
                              'prod': ((_df0[0] if _df0 else '') or (_ppx.get(_x0[0]) or '')),
-                             'dir': ((_df0[1] if _df0 else '') or '')})
+                             'dir': _d0, 'peer': _pp0})
         try:
             _ann_llm_rows(_rows_in)
         except Exception as _e0:  # noqa: BLE001
