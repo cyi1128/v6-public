@@ -20506,6 +20506,86 @@ def _st_hit(title):
     return '', '', ''
 
 
+def _st_qt(codes):
+    """批量现价 / 涨幅 / 流通市值（东财 ulist，一次 40 只）。返回 {code: (px, pct, fcap)}。"""
+    out, cs = {}, [c for c in codes if c]
+    for i in range(0, len(cs), 40):
+        seg = cs[i:i + 40]
+        sec = ','.join(('1.' if c[0] == '6' else '0.') + c for c in seg)
+        u = ('https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&secids=%s'
+             '&fields=f2,f3,f12,f14,f20,f21' % sec)
+        try:
+            rq = urllib.request.Request(u, headers=UA)
+            d = json.loads(urllib.request.urlopen(rq, timeout=10).read().decode('utf-8', 'ignore'))
+            for x in ((d.get('data') or {}).get('diff') or []):
+                c = str(x.get('f12') or '').strip()
+                if not c:
+                    continue
+                try:
+                    px = float(x.get('f2'))
+                    pct = float(x.get('f3'))
+                    fc = float(x.get('f21') or x.get('f20') or 0)
+                except Exception:
+                    continue
+                out[c] = (px, pct, fc)
+        except Exception as e:
+            print('[stwatch] 行情批次失败 %s' % repr(e)[:40])
+    print('[stwatch] 行情拿到 %d/%d 只' % (len(out), len(cs)))
+    return out
+
+
+def _st_theme(c6):
+    """暗线题材：从东财 F10 核心题材里取两个，剔掉经营范围/行业这类主营噪音。"""
+    try:
+        t = _stock_f10(c6) or ''
+    except Exception:
+        return ''
+    mm = re.search(r'核心题材：(.+)$', t)
+    if not mm:
+        return ''
+    bad = ('经营范围', '产品名称', '主营业务', '所属行业', '所属地区', '公司简介',
+           '行业地位', '上市', '概念', '板块')
+    out = []
+    for w in mm.group(1).split('/'):
+        w = w.strip()
+        if not w or w in bad or len(w) > 9:
+            continue
+        if '、' in w or any(x in w for x in ('研发', '生产', '销售', '服务')):
+            continue                                  # 描述句不是题材
+        if re.search(r'(优势|价值力|研究院|执行力|管控|多样化)$', w):
+            continue
+        if w in out:
+            continue
+        out.append(w)
+        if len(out) >= 2:
+            break
+    return '·'.join(out)
+
+
+def _st_item(code, name, fact, tag, color, bg, qm, thm):
+    """一只票一行式紧凑卡：名称/代码 + 现价/涨幅/流通市值 + 事实 + 暗线题材。"""
+    px, pct, fc = (qm.get(code) or (None, None, None))
+    q = ''
+    if px is not None and pct is not None:
+        q = ('<span style="color:#cdd7e3;">%.2f</span> <span style="color:%s;font-weight:700;">'
+             '%+.2f%%</span>' % (px, _c(pct), pct))
+        if fc:
+            q += ' <span style="color:#6b7280;">流通%.1f亿</span>' % (fc / 1e8)
+    else:
+        q = '<span style="color:#5c6675;">行情未取到</span>'
+    tg = ('<span style="background:%s;color:%s;font-size:9.5px;padding:0 4px;'
+          'border-radius:3px;">%s</span> ' % (bg, color, tag)) if tag else ''
+    th = ('<div style="font-size:10px;color:#b1852e;margin-top:1px;">题材 %s</div>' % thm) if thm else ''
+    return ('<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid %s;'
+            'border-radius:7px;padding:4px 9px;margin-bottom:3px;">'
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;">'
+            '<div style="font-size:13px;font-weight:800;color:#e6edf3;white-space:nowrap;">%s '
+            '<span style="font-size:10.5px;color:#7c8494;font-weight:400;">%s</span></div>'
+            '<div style="font-size:11px;white-space:nowrap;">%s</div></div>'
+            '<div style="margin-top:2px;font-size:11px;color:#8b949e;line-height:1.5;">%s%s</div>'
+            '%s</div>' % (color, name, code, q, tg, fact, th))
+
+
 def _st_fin_scan():
     """全市场最新报告期财务 → 按「财务类退市风险警示」条件做严格筛选（2026-12-11 新增）。
 
@@ -20646,6 +20726,10 @@ def build_stwatch():
     Hneg = [h for h in hard if h[4] < 0][:10]
     Hrev = [h for h in hard if h[4] >= 0][:14]
     N = near[:12]
+    # 行情 + 暗线题材：只给真正上卡的票取，避免 130 只全打一遍 F10
+    _AC = [t[0] for v in grp.values() for t in v] + [h[0] for h in Hneg + Hrev] + [n[0] for n in N]
+    QM = _st_qt(_AC)
+    TH = {c: _st_theme(c) for c in dict.fromkeys(_AC)}
 
     rows = []
     rows.append('<div style="display:flex;gap:6px;margin:8px 0 12px;">'
@@ -20663,30 +20747,25 @@ def build_stwatch():
     def _fin(items, color, bg, lvname, sub, capped):
         if not items:
             return
-        rows.append('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
-                    'font-size:14px;font-weight:800;color:%s;line-height:1.35;">%s '
-                    '<span style="background:%s;color:%s;font-size:11px;font-weight:600;'
-                    'padding:1px 7px;border-radius:9px;">%d 只%s</span>'
-                    '<div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">%s</div></div>'
+        rows.append('<div style="margin:9px 0 5px;padding-top:7px;border-top:1px solid #222b38;'
+                    'font-size:13.5px;font-weight:800;color:%s;line-height:1.35;">%s '
+                    '<span style="background:%s;color:%s;font-size:10.5px;font-weight:600;'
+                    'padding:1px 6px;border-radius:9px;">%d 只%s</span>'
+                    '<div style="font-size:10px;color:#7c8494;font-weight:400;margin-top:1px;">%s</div></div>'
                     % (color, lvname, bg, color, capped[0], capped[1], sub))
         for code, name, est, np_, bps, lim, why in items:
             if bps < 0:
-                sub2 = ('净资产已经是负的：每股 %.2f 元' % bps
+                fact = ('净资产每股 <span style="color:#ff8a8a;">%.2f 元</span>' % bps
                         if bps else '净资产已经是负的')
             elif est < 1e6:
-                sub2 = ('全年营收<span style="color:#cdd7e3;">几乎为零</span> / 门槛 %.0f 亿'
-                        '　净利润 <span style="color:#c2504a;">%.2f 亿</span>'
+                fact = ('营收<span style="color:#cdd7e3;">几乎为零</span> / 门槛 %.0f 亿'
+                        '　净利 <span style="color:#c2504a;">%.2f 亿</span>'
                         % (lim / 1e8, np_ / 1e8))
             else:
-                sub2 = ('全年营收折算 <span style="color:#cdd7e3;">%.2f 亿</span> / 门槛 %.0f 亿'
-                        '　净利润 <span style="color:#c2504a;">%.2f 亿</span>'
+                fact = ('营收折算 <span style="color:#cdd7e3;">%.2f 亿</span> / 门槛 %.0f 亿'
+                        '　净利 <span style="color:#c2504a;">%.2f 亿</span>'
                         % (est / 1e8, lim / 1e8, np_ / 1e8))
-            rows.append('<div style="background:#141a24;border:1px solid #232c3a;'
-                        'border-left:3px solid %s;border-radius:8px;padding:8px 10px;margin-bottom:6px;">'
-                        '<div style="font-size:13px;color:#e6edf3;font-weight:800;">%s '
-                        '<span style="color:#7c8494;font-size:11px;font-weight:400;">%s</span></div>'
-                        '<div style="margin-top:4px;font-size:11.5px;color:#8b949e;line-height:1.55;">%s</div>'
-                        '</div>' % (color, name, code, sub2))
+            rows.append(_st_item(code, name, fact, '', color, bg, QM, TH.get(code, '')))
 
     _fin(Hneg, '#ff6b6b', '#2a1f22', '🚨 净资产已经为负（直接踩 *ST 线）',
          '口径：%s 每股净资产为负，年报审计确认后按「期末净资产为负」直接戴 *ST'
@@ -20705,23 +20784,16 @@ def build_stwatch():
     def _blk(items, color, bg, lvname, sub):
         if not items:
             return
-        rows.append('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
-                    'font-size:14px;font-weight:800;color:%s;line-height:1.35;">%s '
-                    '<span style="background:%s;color:%s;font-size:11px;font-weight:600;'
-                    'padding:1px 7px;border-radius:9px;">%d 条</span>'
-                    '<div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">%s</div></div>'
+        rows.append('<div style="margin:9px 0 5px;padding-top:7px;border-top:1px solid #222b38;'
+                    'font-size:13.5px;font-weight:800;color:%s;line-height:1.35;">%s '
+                    '<span style="background:%s;color:%s;font-size:10.5px;font-weight:600;'
+                    'padding:1px 6px;border-radius:9px;">%d 条</span>'
+                    '<div style="font-size:10px;color:#7c8494;font-weight:400;margin-top:1px;">%s</div></div>'
                     % (color, lvname, bg, color, len(items), sub))
         for code, name, ti, w, why in items:
-            rows.append('<div style="background:#141a24;border:1px solid #232c3a;'
-                        'border-left:3px solid %s;border-radius:8px;padding:9px 10px;margin-bottom:8px;">'
-                        '<div style="font-size:13.5px;color:#e6edf3;font-weight:800;line-height:1.4;">'
-                        '%s <span style="color:#7c8494;font-size:11px;font-weight:400;">%s</span></div>'
-                        '<div style="margin-top:5px;font-size:12px;color:#cdd7e3;line-height:1.6;">'
-                        '<span style="background:%s;color:%s;font-size:10px;padding:1px 5px;'
-                        'border-radius:4px;">%s</span> %s</div>'
-                        '<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.6;">%s</div>'
-                        '</div>'
-                        % (color, name, code, bg, color, w, ti[:60], why))
+            fact = ('%s<div style="font-size:10px;color:#6b7280;margin-top:1px;line-height:1.45;">%s</div>'
+                    % (ti[:52], why))
+            rows.append(_st_item(code, name, fact, w, color, bg, QM, TH.get(code, '')))
 
     _blk(grp['A'], '#ff6b6b', '#2a1f22', '🚨 已经明说要戴帽', '公司自己公告的，不是推测；持仓里有它，明天开盘先处理')
     _blk(grp['D'], '#ff4d6d', '#2a1f22', '💀 造假 / 内控被打不合格',
