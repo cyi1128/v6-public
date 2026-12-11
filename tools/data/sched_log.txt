@@ -1076,3 +1076,13 @@
 12-11 10:09:53 >>> 计划槽时刻 1008（去重键按此生成，防补跑重复推）
 12-11 10:09:53 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-11 10:10:43     idx30| SLOT idx30 PUSH True 执行成功; 执行成功
+12-11 10:10:45 持久化(idx30)：已推送
+12-11 10:10:45 <<< 完成槽位 idx30，用时 51.9s
+12-11 10:15:00 >>> 执行槽位 watch @ 10:15:00
+12-11 10:15:00 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-11 10:19:00     watch| [stock_f10] conception 失败: 300146 Expecting value: line 1 column 1 (char 0)
+12-11 10:19:00     watch| [stock_f10] conception 失败: 603357 Expecting value: line 1 column 1 (char 0)
+12-11 10:19:00     watch| [stock_f10] conception 失败: 000978 Expecting value: line 1 column 1 (char 0)
+12-11 10:19:00     watch| [stock_f10] survey 失败: 301287 Expecting value: line 1 column 1 (char 0)
+12-11 10:19:00     watch| SLOT watch PUSH True 执行成功
+12-11 10:19:00     watch| [radar] 今日雷达扫描已推过，跳过
