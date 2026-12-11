@@ -20096,36 +20096,9 @@ def build_notice():
             _stg = _ann_stage(_kk, ti)
             _selfp = re.sub(r'\d+(?:\.\d+)?\s*%', '', _prod or '').strip('＋+、 ,')
             _hx = ('已经落到纸面、能进表' if _stg == 'hard' else '还停在流程里、没进表')
-            _pt = ''
-            if _grp:
-                _gn = []
-                for _x in _grp[:2]:
-                    _pq = re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or '').strip('＋+、 ,')
-                    _gn.append(('%s（主营%s）' % (_x[1], _pq)) if _pq else _x[1])
-                _g2 = '、'.join(_gn)
-                if _byk:
-                    _ia = _ann_ind(_selfp)
-                    _sm, _ot = [], []
-                    for _x in _grp[:2]:
-                        _pq2 = re.sub(r'\d+(?:\.\d+)?\s*%', '', _ppx.get(_x[0]) or '').strip('＋+、 ,')
-                        _ixp = _ann_ind(_pq2)
-                        _row = ('%s（主营%s）' % (_x[1], _pq2)) if _pq2 else _x[1]
-                        (_sm if (_ia and _ixp == _ia) else _ot).append(_row)
-                    _cmpw = _KIND_CMP.get(_kk, '谁先落地')
-                    _s1 = ('%s跟它同一个行业，撞的是同一批标和客户，%s' % ('、'.join(_sm), _cmpw)) if _sm else ''
-                    _s2 = ('%s做的是别的行当，同一天发同一类公告不等于同一条逻辑' % '、'.join(_ot)) if _ot else ''
-                    _pt = ('同一类%s公告，%s；它%s'
-                           % (_KIND_CN.get(_kk, _kk), '；'.join([y for y in (_s1, _s2) if y]), _hx))
-                elif _sp:
-                    _pt = ('这条 %s 上它和%s挤在同一个环节，同行做的是同一种东西，比的是谁先把订单兑现；它%s，在这条线里算正主'
-                           % (_dir, _g2, _hx))
-                else:
-                    _pt = ('这条 %s 上真正对得上的是%s，它自己主营%s，位置是被题材带着走的边缘，预期只能算跟风，弹性要看后面有没有真正贴这条线的公告'
-                           % (_dir, _g2, (_selfp or '原业务')))
-            elif _dir:
-                _pt = ('这条 %s 上没有同行一起动，它是唯一标的，预期只能靠自己，成不成看资金认不认这一家' % _dir)
-            else:
-                _pt = '这条公告不挂在任何产业链上，影响只落在它自己和上下游的账上，外面没有第二家一起动'
+            _pt = ('这条公告直接改的是它的收入和利润节奏，客户和它自己先受益，对上下游只是间接传导'
+                   if _stg == 'hard' else
+                   '这条公告现在只动预期、还没动账，直接受益要等落地，对上下游暂时没有传导')
             _imp = (_ANN_LLM_CACHE.get(c6) or {}).get('impact') or _pt
             blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
                        + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div>' % _imp)
@@ -20158,7 +20131,8 @@ def build_notice():
                     _tp += '；它现在只是被这条线带着走，资金不会单独为它加仓'
                 else:
                     _tp += '；它自己是这条线唯一的标的，资金认不认只看它一家'
-            _evi = (_ANN_LLM_CACHE.get(c6) or {}).get('evi') or _tp
+            _evi = ((_ANN_LLM_CACHE.get(c6) or {}).get('evi')
+                    or '我这边没抓到跟这条逻辑对得上的政策或快讯，只能按公告本身判断；够不够格当主线，要看明天开盘有没有资金接力')
             blk.append('<div style="margin-top:5px;font-size:11.5px;color:#e8d28a;line-height:1.55;">'
                        + (_LAB % ('#2b2410', '#ffd43b', '炒作·证据')) + '%s</div>' % _evi)
             blk.append('</div>')
