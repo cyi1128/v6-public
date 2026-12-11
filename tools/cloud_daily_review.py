@@ -9383,16 +9383,54 @@ def build_auction(title='竞价观察'):
         _au_off.append('竞昨成交比>0.10%')
     _au_off_txt = ('<br><b style="color:#e6a23c;">⚠️ 本轮行情快照缺字段，以下条件未生效（不假装筛过）：'
                    + ' / '.join(_au_off) + '</b>') if _au_off else ''
-    _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#8a93a3;line-height:1.7;">'
-                  '筛选口径（2026-12-08 定版・集合竞价 7 条）：竞价涨幅 -2~7.5% · 量比 >1 · '
-                  '竞价换手 0.3~4.0% · 竞昨成交比 >0.10%（竞价额/昨日成交额）· 剔除 ST · '
-                  '仅沪深主板+创业板（剔科创/北交所）· 竞价量/昨量 >4.5%'
-                  '<br>旧闸门（次新满1年、竞价额≥1000万、总市值30~800亿、近5日涨幅≤25%）本版已关闭，'
-                  '要加回来改 AU_LEGACY_GATES=True 一处即可。'
-                  + _fn_txt
-                  + _au_off_txt
-                  + _fb_note
-                  + '</div>')
+    # 2026-12-10 用户指令：隐藏筛选口径 —— 七条条件行、旧闸门说明、漏斗链、AU_LEGACY_GATES 提示
+    # 一律不再印在卡面；只保留「本轮行情缺字段」与「兜底档」这两类必须让用户知道的状态
+    _cond_line = ''
+    if _au_off_txt or _fb_note:
+        _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#e6a23c;line-height:1.7;">'
+                      + (_au_off_txt or '') + (_fb_note or '') + '</div>')
+
+    # 2026-12-10 用户指令：个股速览 —— 一行一只，代码 名称 / 竞价涨幅 / 现价 / 量比 / 换手 / 竞昨成交比
+    _snap_rows = []
+    for _i9, _s9 in enumerate((tops or []), 1):
+        try:
+            _pc9 = float(_s9.get('pct') or 0)
+            _px9 = float(_s9.get('price') or 0)
+            _lb9 = float(_s9.get('lb') or 0)
+            _tu9 = float(_s9.get('turn_calc') or 0)
+            _ax9 = float(_s9.get('_arr') or 0)
+            _ax_h = ('%.2f%%' % _ax9) if _ax9 > 0 else '<span style="color:#6b7280;">—</span>'
+            _px_h = ('%.2f' % _px9) if _px9 > 0 else '—'
+            _lb_h = ('%.2f' % _lb9) if _lb9 > 0 else '—'
+            _tu_h = ('%.2f%%' % _tu9) if _tu9 > 0 else '—'
+            _snap_rows.append(
+                '<tr>'
+                '<td style="padding:3px 0;color:#e9ecef;font-size:11px;white-space:nowrap;">'
+                '<span style="color:#7c8494;">%s</span> %s</td>'
+                '<td style="text-align:right;color:%s;font-weight:700;white-space:nowrap;">%+.2f%%</td>'
+                '<td style="text-align:right;color:#d7dce5;white-space:nowrap;">%s</td>'
+                '<td style="text-align:right;color:#d7dce5;white-space:nowrap;">%s</td>'
+                '<td style="text-align:right;color:#d7dce5;white-space:nowrap;">%s</td>'
+                '<td style="text-align:right;color:#d7dce5;white-space:nowrap;">%s</td>'
+                '</tr>'
+                % (_s9.get('code') or '', _s9.get('name') or '',
+                   (RED if _pc9 >= 0 else GREEN), _pc9, _px_h, _lb_h, _tu_h, _ax_h))
+        except Exception:
+            continue
+    _snap_tbl = ''
+    if _snap_rows:
+        _snap_tbl = ('<div style="margin-top:8px;background:#151b26;border-radius:8px;padding:7px 10px;">'
+                     '<div style="font-size:12px;font-weight:800;color:#ffd43b;margin-bottom:4px;">'
+                     '📋 个股速览 %d 只</div>'
+                     '<table style="width:100%%;border-collapse:collapse;font-size:10.5px;">'
+                     '<tr style="color:#7c8494;font-size:10px;">'
+                     '<td style="text-align:left;padding:2px 0;border-bottom:1px solid #232b3a;">个股</td>'
+                     '<td style="text-align:right;border-bottom:1px solid #232b3a;">竞价涨幅</td>'
+                     '<td style="text-align:right;border-bottom:1px solid #232b3a;">现价</td>'
+                     '<td style="text-align:right;border-bottom:1px solid #232b3a;">量比</td>'
+                     '<td style="text-align:right;border-bottom:1px solid #232b3a;white-space:nowrap;">换手率</td>'
+                     '<td style="text-align:right;border-bottom:1px solid #232b3a;white-space:nowrap;">竞昨成交比</td>'
+                     '</tr>%s</table></div>' % (len(_snap_rows), ''.join(_snap_rows)))
     # —— 前三只速览 ——
     _brief = []
     for _i6, _s6 in enumerate((tops or [])[:3], 1):
@@ -9441,7 +9479,7 @@ def build_auction(title='竞价观察'):
         _page_note = ''
     # 2026-12-02 用户指令：只留个股和个股信息，规则性板块（情绪周期/档位建议/漏斗链/仓位公式）全部不印
     _brief_n = min(3, len(tops or []))
-    inner = (_own_html + _cnt_line + _cond_line
+    inner = (_own_html + _cnt_line + _snap_tbl + _cond_line
              + ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
                 '🎯 速览（前 %d 只）</div>' % _brief_n + (''.join(_brief) if _brief else
                 '<div style="font-size:12.5px;color:#9aa4b2;">今天没有票过闸门。</div>'))
@@ -19720,16 +19758,24 @@ def build_notice():
     money.sort(key=lambda x: (0 if '回购' in x[2] else (1 if '增持' in x[2] else 2)))
     _n_hard, _n_money, _n_soft = len(hard), len(money) + len(_money_cut), len(soft)
 
-    rows = [f'📊 扫了 <b>{len(anns)}</b> 条公告（今+明两个披露日），筛出实质利好 '
-            f'<b>{_n_hard + _n_money + _n_soft}</b> 条：订单产能 {_n_hard}、资金面 {_n_money}、资质 {_n_soft}'
-            f'<br><span style="color:{GREY};font-size:11px;">涨跌幅＝今日收盘，晚间看等于明早参考价；'
-            f'同一票同档只留一条</span>']
+    _cell = ('<td style="width:33%%;background:#1a2130;border:1px solid #263041;border-radius:8px;padding:8px 4px;'
+             'text-align:center;vertical-align:middle;">'
+             '<div style="font-size:18px;font-weight:800;color:#e6edf3;line-height:1.25;">%s</div>'
+             '<div style="font-size:10px;color:#8b949e;margin-top:1px;white-space:nowrap;">%s</div></td>')
+    rows = ['<table style="width:100%%;border-collapse:separate;border-spacing:5px 0;margin:2px 0 0;">'
+            '<tr>%s%s%s</tr></table>'
+            % (_cell % (len(anns), '扫描公告'),
+               _cell % (_n_hard + _n_money + _n_soft, '筛出实质利好'),
+               _cell % ('%d / %d / %d' % (_n_hard, _n_money, _n_soft), '硬·资金·资质')),
+            '<div style="font-size:10px;color:#6b7280;margin-top:5px;line-height:1.5;">'
+            '涨跌幅＝今日收盘，即明早参考价｜同一票同档只留一条</div>']
 
     # 每只票补今日涨跌幅（_qt_px_map 返回 (现价, 昨收)，涨跌幅在这里换算）
     _all_rows = hard + money + soft
+    _hrows = [(str(h['code']), h['name'], '', '') for h in HOLDINGS]
     qx = {}
-    if _all_rows:
-        for _k, _v in (_qt_px_map([_code2qt(x[0]) for x in _all_rows]) or {}).items():
+    if _all_rows or _hrows:
+        for _k, _v in (_qt_px_map([_code2qt(x[0]) for x in (_all_rows + _hrows)]) or {}).items():
             _px, _prev = _v
             qx[_k] = (_px, (float(_px) / float(_prev) - 1) * 100 if _prev else 0.0)
 
@@ -19739,69 +19785,86 @@ def build_notice():
 
     def _dump(lst, head, cap=999, two_line=True, shared='', tbl=None, future=None,
               inline_event=False):
-        """每条两行：名/代码/价/涨跌 + 事；第二行暗线（产品→延伸：为什么｜这条对它的作用）。
-        同档内出现重复暗线时，强制补上这只票自己的主营，不让两票共用一句。"""
+        """每条一张卡：卡头 [序号 名称 代码] ┃ [价格 涨跌幅]，卡体 事 / 主营 / 暗线 / 落地。
+        只改版式，字段与文案一字不动。"""
         nonlocal _shown
-        out = ['']
-        out.append(head)
+        out = [head]
         room = max(0, _CAP_TOTAL - _shown)
         sel = lst[:min(cap, room)]
-        # 先把要展示的票的 F10 并法拉好（8 线程，失败不阻塞），暗线才能落到个股
         try:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=8) as _tp:
                 _tp.map(lambda x: _ann_prof(str(x[0])[-6:]), sel)
         except Exception:
             pass
-        _used = set()
+        _LAB = ('<span style="background:%s;color:%s;font-size:10px;padding:1px 5px;'
+                'border-radius:4px;white-space:nowrap;">%s</span> ')
         for i, (code, name, ti, dt) in enumerate(sel, 1):
             c6 = str(code)[-6:]
             p = qx.get(c6)
             if p:
                 _px, _pc = p
-                _price = f'<span style="color:{_c(_pc)}">{_px:.2f}　{_pc:+.2f}%</span>'
+                _pxh = ('<b style="color:%s;font-size:13.5px;">%.2f</b> '
+                        '<span style="color:%s;font-size:11.5px;font-weight:700;">%+.2f%%</span>'
+                        % (_c(_pc), _px, _c(_pc), _pc))
             else:
                 _px, _pc = None, None
-                _price = '<span style="color:#6b7280">未取到行情</span>'
+                _pxh = '<span style="color:#6b7280;font-size:11.5px;">未取到行情</span>'
             _br = _ann_brief(ti, 44, name=name)
-            _no = _circ(i)
-            _head = (f'<b style="color:#ffd43b">{_no}</b> '
-                     f'<b style="color:#e6edf3">{name}</b>　'
-                     f'<span style="color:#8b949e">{c6}</span>　{_price}')
-            out.append(_head)
-            out.append(f'　<span style="color:#5aa9e6">▸ 事　</span>'
-                       f'<span style="color:#c9d4e2">{_br}</span>')
             _prod, _dir, _why, _land, _grade = _ann_deep(ti, c6, name, _pc)
+            blk = []
+            blk.append('<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid #ff922b;'
+                       'border-radius:8px;padding:9px 10px;margin-bottom:9px;">')
+            blk.append('<table style="width:100%;border-collapse:collapse;"><tr>')
+            blk.append('<td style="vertical-align:middle;line-height:1.35;">'
+                       '<span style="color:#ffd43b;font-size:11px;font-weight:800;">%s</span> '
+                       '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
+                       '<span style="color:#7c8494;font-size:11px;">%s</span></td>'
+                       % (('%02d' % i), name, c6))
+            blk.append('<td style="text-align:right;vertical-align:middle;white-space:nowrap;">%s</td>'
+                       % _pxh)
+            blk.append('</tr></table>')
+            blk.append('<div style="margin-top:7px;font-size:12.5px;color:#cdd7e3;line-height:1.6;">'
+                       + (_LAB % ('#1d2b3a', '#5aa9e6', '事')) + _br + '</div>')
             if _prod:
-                out.append(f'　<span style="color:#6b7280;font-size:11px;">· 主营　{_prod}</span>')
+                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
+                           '主营 · %s</div>' % _prod)
             if _grade == 'chain':
-                out.append(f'　<span style="color:#ffd43b">◆ 暗线·第二曲线</span>'
-                           f'<span style="color:#ffd43b">　{_dir}</span>'
-                           f'<span style="color:#e8d28a">　{_why}</span>')
+                blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
+                           + (_LAB % ('#2b2410', '#ffd43b', '暗线 · 第二曲线'))
+                           + '%s —— %s</div>' % (_dir, _why))
             elif _grade == 'theme':
-                out.append(f'　<span style="color:#a78bfa">◆ 暗线·题材挂靠</span>'
-                           f'<span style="color:#c4b5e8">　{_dir}　{_why}</span>')
+                blk.append('<div style="margin-top:6px;font-size:12px;color:#c4b5e8;line-height:1.55;">'
+                           + (_LAB % ('#241d33', '#a78bfa', '暗线 · 题材挂靠'))
+                           + '%s —— %s</div>' % (_dir, _why))
             elif _grade == 'hard':
-                out.append(f'　<span style="color:#ffd43b">◆ 暗线　</span>'
-                           f'<span style="color:#e8d28a">{_land}</span>')
+                blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
+                           + (_LAB % ('#2b2410', '#ffd43b', '暗线')) + '%s</div>' % _land)
                 _land = ''
             else:
-                out.append(f'　<span style="color:#6b7280">◆ 无暗线　{_why}</span>')
+                blk.append('<div style="margin-top:6px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
+                           '无暗线 · %s</div>' % _why)
             if _land:
-                _tag = {'hard': '◇ 原文', 'chain': '◇ 落地',
-                        'theme': '◇ 落地', 'gap': '◇ 对它的作用'}.get(_grade, '◇ 对它的作用')
-                out.append(f'　<span style="color:#7fb3d5">{_tag}　</span>'
-                           f'<span style="color:#9aa4b2">{_land}</span>')
+                _tag = {'hard': '原文', 'chain': '落地',
+                        'theme': '落地', 'gap': '对它的作用'}.get(_grade, '对它的作用')
+                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
+                           + (_LAB % ('#16232e', '#7fb3d5', _tag)) + '%s</div>' % _land)
+            blk.append('</div>')
+            out.append(''.join(blk))
         _shown += len(sel)
         if len(lst) > len(sel):
-            out.append(f'　（这档还有 {len(lst) - len(sel)} 条没列，太长会刷屏，'
-                       f'要看完整清单告诉我，我单独发一份）')
+            out.append('<div style="font-size:11px;color:%s;line-height:1.5;">'
+                       '（这档还有 %d 条没列，太长会刷屏，要看完整清单告诉我，我单独发一份）</div>'
+                       % (GREY, len(lst) - len(sel)))
         return out
 
     if hard:
-        rows += _dump(hard, f'🔥 <b>硬利好</b>（订单、产能、资产、涨价 —— 真正改基本面的；共 {_n_hard} 条）')
+        _h1 = ('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
+       'font-size:14px;font-weight:800;color:#ff922b;line-height:1.35;">🔥 硬利好 <span style="background:#33210f;color:#ff922b;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">订单 · 产能 · 资产 · 涨价，真正改基本面的</div></div>' % _n_hard)
+        rows += _dump(hard, _h1)
     if money:
-        rows += _dump(money, f'💰 <b>资金面</b>（回购、增持、分红 —— 托底，不改经营；共 {_n_money} 条）',
+        _h2 = ('<div style="margin:14px 0 7px;font-size:14px;font-weight:800;color:#4dabf7;line-height:1.35;">💰 资金面 <span style="background:#10202e;color:#4dabf7;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">回购 · 增持 · 分红，托底不改经营</div></div>' % _n_money)
+        rows += _dump(money, _h2,
                       two_line=True, inline_event=True,
                       tbl=_MONEY_HARD, future=_ann_money)
         if _money_cut:
@@ -19810,7 +19873,8 @@ def build_notice():
                         '同一家公司会连发好几份），真要看原始条款去交易所公告页</div>'
                         % (GREY, len(_money_cut)))
     if soft:
-        rows += _dump(soft, f'📈 <b>技术资质</b>（专利、获批、新产品 —— 预期，还没到进利润表；共 {_n_soft} 条）',
+        _h3 = ('<div style="margin:14px 0 7px;font-size:14px;font-weight:800;color:#9775fa;line-height:1.35;">📈 技术资质 <span style="background:#241d33;color:#9775fa;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">专利 · 获批 · 新产品，预期还没进利润表</div></div>' % _n_soft)
+        rows += _dump(soft, _h3,
                       two_line=True, inline_event=True, tbl=_TECH_HARD, future=_ann_tech)
 
     if not hard and not money and not soft:
@@ -19820,61 +19884,79 @@ def build_notice():
 
 
     # 持仓单独一栏：今晚有没有公告、卖什么、暗线在哪，三段都要给（无公告也写业务）
-    rows.append('')
-    rows.append('⚠️ <b>你的持仓</b>')
-    for h in HOLDINGS:
-        _c6 = str(h['code'])[-6:]
-        _lst = mine.get(_c6) or []
-        _pv = qx.get(_c6)
-        _ptxt = ('%.2f %+.2f%%' % (_pv[0], _pv[1])) if _pv else ''
-        _good = [x for x in _lst if x[0] > 0]
-        _badl = [x for x in _lst if x[0] == 0 and any(k in x[3] for k in _ANN_BAD)]
-        if not _lst:
-            rows.append(f'· <b>{h["name"]}</b> <span style="color:#8b949e">{_c6} {_ptxt}</span>'
-                        f'　今晚无公告')
-        else:
-            _line = (f'· <b>{h["name"]}</b> <span style="color:#8b949e">{_c6} {_ptxt}</span>'
-                     f'　今晚 {len(_lst)} 条')
-            if _good:
-                _line += f'：{_good[0][3][:30]}'
+    if HOLDINGS:
+        rows.append('<div style="margin:18px 0 9px;padding-top:12px;border-top:1px solid #222b38;'
+                    'font-size:14px;font-weight:800;color:#ff922b;">⚠️ 你的持仓</div>')
+        _HL = ('<span style="background:%s;color:%s;font-size:10px;padding:1px 5px;'
+               'border-radius:4px;white-space:nowrap;">%s</span> ')
+        for h in HOLDINGS:
+            _c6 = str(h['code'])[-6:]
+            _lst = mine.get(_c6) or []
+            _pv = qx.get(_c6)
+            if _pv:
+                _ptxt = ('<b style="color:%s;font-size:13px;">%.2f</b> '
+                         '<span style="color:%s;font-size:11px;font-weight:700;">%+.2f%%</span>'
+                         % (_c(_pv[1]), _pv[0], _c(_pv[1]), _pv[1]))
             else:
-                _line += '，无实质利好'
-            if _badl:
-                _line += f'｜<span style="color:{RED}">留意 {_badl[0][3][:24]}</span>'
-            rows.append(_line)
-        _prod, _dir, _why, _land, _grade = _ann_deep(_lst[0][3] if _lst else '', _c6,
-                                                     h['name'], _pv[1] if _pv else None)
-        if _prod:
-            rows.append(f'　<span style="color:#7fb3d5">▸ 产品　</span>{_prod}')
-        if _grade == 'hard':
-            rows.append(f'　<span style="color:#ffd43b">◆ 暗线　</span>'
-                        f'<span style="color:#e8d28a">{_land}</span>')
-        elif _dir:
-            rows.append(f'　<span style="color:#ffd43b">◆ 暗线　{_dir}</span>'
-                        f'<span style="color:#e8d28a">　{_why}</span>')
-            rows.append(f'　<span style="color:#7fb3d5">◇ 落地　</span>'
-                        f'<span style="color:#9aa4b2">{_land}</span>')
-        else:
-            rows.append(f'　<span style="color:#6b7280">◆ 无暗线　{_why}</span>')
+                _ptxt = '<span style="color:#6b7280;font-size:11px;">未取到行情</span>'
+            _good = [x for x in _lst if x[0] > 0]
+            _badl = [x for x in _lst if x[0] == 0 and any(k in x[3] for k in _ANN_BAD)]
+            _prod, _dir, _why, _land, _grade = _ann_deep(_lst[0][3] if _lst else '', _c6,
+                                                         h['name'], _pv[1] if _pv else None)
+            _hb = ['<div style="background:#141a24;border:1px solid #232c3a;'
+                   'border-left:3px solid #ff6b6b;border-radius:8px;padding:9px 10px;'
+                   'margin-bottom:9px;">',
+                   '<table style="width:100%;border-collapse:collapse;"><tr>',
+                   '<td style="vertical-align:middle;line-height:1.35;">'
+                   '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
+                   '<span style="color:#7c8494;font-size:11px;">%s</span></td>' % (h['name'], _c6),
+                   '<td style="text-align:right;vertical-align:middle;white-space:nowrap;">%s</td>'
+                   % _ptxt,
+                   '</tr></table>']
+            if not _lst:
+                _hb.append('<div style="margin-top:7px;font-size:12px;color:#8b949e;">今晚无公告</div>')
+            else:
+                _ev = _good[0][3][:34] if _good else '无实质利好'
+                _hb.append('<div style="margin-top:7px;font-size:12.5px;color:#cdd7e3;line-height:1.6;">'
+                           + (_HL % ('#1d2b3a', '#5aa9e6', '事'))
+                           + '今晚 %d 条 · %s</div>' % (len(_lst), _ev))
+                if _badl:
+                    _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#ff8787;line-height:1.55;">'
+                               + (_HL % ('#2a1f22', '#ff6b6b', '留意'))
+                               + '%s</div>' % _badl[0][3][:30])
+            if _prod:
+                _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
+                           '主营 · %s</div>' % _prod)
+            if _grade == 'hard':
+                _hb.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
+                           + (_HL % ('#2b2410', '#ffd43b', '暗线')) + '%s</div>' % _land)
+                _land = ''
+            elif _dir:
+                _hb.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
+                           + (_HL % ('#2b2410', '#ffd43b', '暗线')) + '%s —— %s</div>' % (_dir, _why))
+            else:
+                _hb.append('<div style="margin-top:6px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
+                           '无暗线 · %s</div>' % _why)
             if _land:
-                rows.append(f'　<span style="color:#7fb3d5">◇ 对它的作用　</span>'
-                            f'<span style="color:#9aa4b2">{_land}</span>')
+                _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
+                           + (_HL % ('#16232e', '#7fb3d5', '落地')) + '%s</div>' % _land)
+            _hb.append('</div>')
+            rows.append(''.join(_hb))
 
-    rows.append('')
     if _n_hard >= 5:
-        rows.append('💡 明天开盘：今晚硬利好不算少，重点看这几只开盘有没有资金接；'
-                    '公告只给理由，不给买点，开盘半小时的量才是答案')
+        rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.7;margin:2px 0 6px;">💡 明天开盘：今晚硬利好不算少，重点看这几只开盘有没有资金接；'
+                    '公告只给理由，不给买点，开盘半小时的量才是答案</div>')
     elif _n_hard:
         rows.append('💡 明天开盘：今晚只有零星硬利好，别为一条公告去追高开，'
-                    '高开 5% 以上的公告票最容易变成接盘位')
+                    '高开 5% 以上的公告票最容易变成接盘位</div>')
     else:
-        rows.append('💡 明天开盘：公告这条线今晚是空的，明天靠盘面和题材，'
-                    '开盘别急着动手，等主线自己走出来')
+        rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.7;margin:2px 0 6px;">💡 明天开盘：公告这条线今晚是空的，明天靠盘面和题材，'
+                    '开盘别急着动手，等主线自己走出来</div>')
 
     rows.append('')
-    rows.append('口径：公告取东财全市场披露列表（np-anotice），只保留今天与明天两个披露日；'
+    rows.append('<div style="font-size:10.5px;color:#5c6675;line-height:1.7;margin-top:8px;">口径：公告取东财全市场披露列表（np-anotice），只保留今天与明天两个披露日；'
                 '「利好」按公告标题的订单/资产/产能/涨价/回购/资质词做规则筛，'
-                '不是评级，公告原文以交易所披露为准')
+                '不是评级，公告原文以交易所披露为准</div>')
     return _wrap('<br>'.join(rows), '🌙', '公告利好晚报', disclaimer=True)
 
 
