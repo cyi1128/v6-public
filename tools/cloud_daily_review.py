@@ -15718,6 +15718,23 @@ _EXT_LINE_KEYS = (
     (('军工', '卫星', '商业航天', '低空经济'), ('纳指',)),
 )
 _EXT_TX_COMM = (('原油', 'hf_CL'), ('黄金', 'hf_GC'), ('伦铜', 'hf_CAD'), ('美铜', 'hf_HG'), ('白银', 'hf_SI'))
+# 2026-12-12 用户要求「外盘涨跌各显示 20 条」：扩到 58 只，覆盖半导体/算力/机器人/消费电子/石化/有色/出口/军工/医药/中概/指数/商品
+_EXT_TX_STK_WIDE = _EXT_TX_STK + (
+    ('美光', 'usMU'), ('应用材料', 'usAMAT'), ('泛林', 'usLRCX'), ('阿斯麦', 'usASML'),
+    ('英特尔', 'usINTC'), ('高通', 'usQCOM'), ('半导体ETF', 'usSMH'), ('泰瑞达', 'usTER'),
+    ('微软', 'usMSFT'), ('谷歌', 'usGOOGL'), ('亚马逊', 'usAMZN'), ('META', 'usMETA'),
+    ('甲骨文', 'usORCL'), ('超微电脑', 'usSMCI'),
+    ('直觉外科', 'usISRG'), ('卡特彼勒', 'usCAT'), ('迪尔', 'usDE'),
+    ('洛克希德', 'usLMT'), ('雷神', 'usRTX'), ('通用动力', 'usGD'), ('Palantir', 'usPLTR'),
+    ('埃克森', 'usXOM'), ('雪佛龙', 'usCVX'), ('斯伦贝谢', 'usSLB'), ('西方石油', 'usOXY'),
+    ('礼来', 'usLLY'), ('辉瑞', 'usPFE'), ('联合健康', 'usUNH'),
+    ('摩根大通', 'usJPM'), ('高盛', 'usGS'), ('美银', 'usBAC'),
+    ('阿里', 'usBABA'), ('拼多多', 'usPDD'), ('京东', 'usJD'),
+    ('蔚来', 'usNIO'), ('小鹏', 'usXPEV'), ('理想', 'usLI'), ('百度', 'usBIDU'),
+    ('纳指ETF', 'usQQQ'), ('标普ETF', 'usSPY'), ('罗素2000', 'usIWM'),
+    ('沃尔玛', 'usWMT'), ('耐克', 'usNKE'), ('达美航空', 'usDAL'), ('联邦快递', 'usFDX'),
+    ('戴尔', 'usDELL'), ('惠普', 'usHPQ'), ('自由港', 'usFCX'),
+)
 # 主线找不到专属外盘标的时，用大盘类变量兜底（任何主线都受风险偏好定价，属真实映射）
 _EXT_GLOBAL_KEYS = ('标普期货', 'A50夜盘', '纳指')
 
@@ -15775,8 +15792,8 @@ def _ext_sina_raw(code, tag):
         return []
 
 
-def _ext_pack():
-    """外盘硬变量采集：全部真数，缺项 None，绝不编造。"""
+def _ext_pack(wide=False):
+    """外盘硬变量采集：全部真数，缺项 None，绝不编造。wide=True 用 58 只扩展池（晚间涨跌榜）。"""
     p = {'us': {}, 'stk': {}, 'comm': {}, 'fut': None, 'a50': None, 'cnh': None, 'hk': None}
     for nm, code in _EXT_SINA_GB:
         r = _ext_sina_gb(code)
@@ -15785,7 +15802,7 @@ def _ext_pack():
             r = _ext_sina_gb(code)
         if r:
             p['us'][nm] = r[2]
-    for nm, code in _EXT_TX_STK:
+    for nm, code in (_EXT_TX_STK_WIDE if wide else _EXT_TX_STK):
         r = _ext_tx_pct(code, code)
         if r:
             p['stk'][nm] = r[2]
@@ -16184,6 +16201,117 @@ _EXT_DOM = {
 }
 # 原油对航空是成本利好（跌）／利空（涨），要单独标注方向，不能跟油气开采同号
 _EXT_INVERT = {'原油': ('601111', '中国国航')}
+
+
+_EXT_CHAIN2 = {
+    '微软': '算力硬件', '谷歌': '算力硬件', '亚马逊': '算力硬件', 'META': '算力硬件',
+    '甲骨文': '算力硬件', '超微电脑': '算力硬件',
+    '美光': '半导体', '应用材料': '半导体', '泛林': '半导体', '阿斯麦': '半导体',
+    '英特尔': '半导体', '高通': '半导体', '半导体ETF': '半导体', '泰瑞达': '半导体',
+    '直觉外科': '机器人/汽零',
+    '戴尔': '消费电子', '惠普': '消费电子',
+    '埃克森': '石化/航空', '雪佛龙': '石化/航空', '斯伦贝谢': '石化/航空',
+    '西方石油': '石化/航空', '达美航空': '石化/航空',
+    '自由港': '有色',
+    '卡特彼勒': '出口链', '迪尔': '出口链', '耐克': '出口链',
+    '理想': '机器人/汽零', '蔚来': '机器人/汽零', '小鹏': '机器人/汽零',
+}
+_EXT_RANK_WHY = {
+    '算力硬件': 'A股看光模块、PCB、载板，海外云厂先加资本开支，订单才轮到这三样',
+    '半导体': 'A股看设备与封测，海外设计股只给情绪，设备才是真订单',
+    '半导体制造': 'A股看封测与设备，晶圆厂扩产先落到这两段',
+    '机器人/汽零': 'A股看丝杠、减速器、热管理，整机降本先卡这几个件',
+    '消费电子': 'A股看结构件与组装，终端出货上修才带得动',
+    '石化/航空': 'A股看油气开采与涤纶，航空是成本反向',
+    '有色': 'A股看铜矿与铝，铜价先动股价跟',
+    '出口链': 'A股看机械与工具出口，美元强弱决定汇兑',
+    '黄金': 'A股看金矿，金价一动先给它们的利润',
+    '久期/成长': 'A股看券商与成长股估值',
+}
+_EXT_EVID_KW = {
+    '算力硬件': ('英伟达', '算力', 'AI服务器', '数据中心', '光模块', '资本开支', 'GPU', '博通', '超微'),
+    '半导体': ('芯片', '半导体', '晶圆', '存储', '光刻', '封测', '台积电', '美光', '制程'),
+    '机器人/汽零': ('机器人', '人形', '减速器', '丝杠', '特斯拉', '灵巧手'),
+    '消费电子': ('苹果', '消费电子', '手机', '折叠', 'MR', '穿戴'),
+    '石化/航空': ('原油', '油价', 'OPEC', '减产', '油气', '炼化', '航空'),
+    '有色': ('铜', '铝', '有色', '稀土', '小金属'),
+    '出口链': ('美元', '关税', '出口', '汇率', '人民币'),
+    '黄金': ('黄金', '金价', '贵金属'),
+}
+
+
+def _ext_chain_of(nm):
+    """标的名 → A股产业链；没有对应返回 ''。"""
+    _d = _EXT_DOM.get(nm)
+    if _d:
+        return _d[0]
+    return _EXT_CHAIN2.get(nm) or ''
+
+
+def _ext_rank_block(pack, news=None, cap=20):
+    """外盘涨跌榜：涨的按幅度取前 cap、跌的同样，有多少显示多少；附链条与原文证据。"""
+    rows = []
+    for nm, v in (pack.get('stk') or {}).items():
+        if v is None:
+            continue
+        rows.append((nm, float(v)))
+    for nm, v in (pack.get('comm') or {}).items():
+        if v is None:
+            continue
+        rows.append((nm, float(v)))
+    if not rows:
+        return ('<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">'
+                '■ 外盘涨跌榜</div><div style="font-size:12px;color:%s;">外盘行情未取到，今晚不列</div>' % GREY)
+    _up = sorted([r for r in rows if r[1] > 0], key=lambda t: -t[1])[:cap]
+    _dn = sorted([r for r in rows if r[1] < 0], key=lambda t: t[1])[:cap]
+
+    def _line(nm, v):
+        ch = _ext_chain_of(nm)
+        return ('<div style="font-size:11.5px;line-height:1.5;color:#ced4da;">'
+                '<span style="color:#e2e8f0;">%s</span> <span style="color:%s;">%+.2f%%</span>'
+                '%s</div>' % (nm, _c(v), v,
+                              (' <span style="color:#6b7280;">%s</span>' % ch) if ch else ''))
+
+    head = ('<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">'
+            '■ 外盘涨跌榜（涨 %d / 跌 %d）</div>' % (len(_up), len(_dn)))
+    body = ''
+    if _up:
+        body += ('<div style="margin-top:3px;font-size:11px;color:%s;">在涨 %d 条</div>' % (GREY, len(_up))
+                 + ''.join(_line(nm, v) for nm, v in _up))
+    if _dn:
+        body += ('<div style="margin-top:4px;font-size:11px;color:%s;">在跌 %d 条</div>' % (GREY, len(_dn))
+                 + ''.join(_line(nm, v) for nm, v in _dn))
+    # 链条小结：今晚真正有方向的链（涨超 2% 或跌超 2% 的家数）
+    _chg = {}
+    for nm, v in rows:
+        ch = _ext_chain_of(nm)
+        if ch and abs(v) >= 2.0:
+            _a, _b = _chg.get(ch, (0, 0))
+            _chg[ch] = (_a + 1, _b + v)
+    _summary = ''
+    if _chg:
+        _bits = ['%s %d只均%+.1f%%' % (ch, n, tot / n) for ch, (n, tot) in
+                 sorted(_chg.items(), key=lambda kv: -abs(kv[1][1] / max(1, kv[1][0])))]
+        _summary = ('<div style="margin-top:4px;font-size:11.5px;color:#a78bfa;line-height:1.55;">'
+                    '有方向的链　%s</div>' % '；'.join(_bits))
+    # 证据：今晚消息里点名这些链的原文标题
+    _ev = []
+    if news:
+        for ch in list(_chg)[:6]:
+            kws = _EXT_EVID_KW.get(ch) or ()
+            for nw in news:
+                t = str(nw.get('title') or '')
+                if t and any(k in t for k in kws):
+                    _ev.append((ch, t[:44], (nw.get('ts') or '')[-8:-3] or ''))
+                    break
+    _ev_html = ''
+    if _ev:
+        _ev_html = ('<div style="margin-top:5px;font-size:11px;color:%s;">证据（今晚原文）</div>' % GREY
+                    + ''.join('<div style="font-size:11.5px;line-height:1.5;color:#adb5bd;">'
+                              '<span style="color:#ff922b;">%s</span> %s%s</div>'
+                              % (ch, t, (' <span style="color:#6b7280;">%s</span>' % tm) if tm else '')
+                              for ch, t, tm in _ev[:6]))
+    return head + body + _summary + _ev_html
 
 
 def _ext_items(pack):
@@ -20927,6 +21055,11 @@ def _eve_chain_block(pack, qm, chain, movers, used_low, cap_low=3):
             '<div style="font-size:11.5px;color:%s;line-height:1.55;">%s</div>'
             % (chain, GREY, '、'.join('%s %+.2f%%' % (n, v) for n, v in movers), GREY, why))
     dom = (_EXT_DOM.get(movers[0][0]) or ('',))[1:]
+    if not dom:
+        for _dc, _dv in _EXT_DOM.items():
+            if _dv[0] == chain:
+                dom = _dv[1:]
+                break
     # 已反应：同链候选里今天已经大涨的
     hot = []
     for c6, nm in dom:
@@ -21137,7 +21270,7 @@ def build_evening():
     # —— 外盘真数据（复用外盘窗口那套接口，失败就缺项，不编） ——
     _pk = {}
     try:
-        _pk = _ext_pack()
+        _pk = _ext_pack(wide=True)
     except Exception as _pe:
         print('[evening] ext_pack 失败:', type(_pe).__name__, str(_pe)[:50])
     # 外盘在涨什么：个股取 >=2% 的正向，指数只取费半
@@ -21145,13 +21278,20 @@ def build_evening():
     for nm, v in (_pk.get('stk') or {}).items():
         if nm in ('美元指数', '美债10Y', '美债20Y'):
             continue
-        chain = (_EXT_DOM.get(nm) or ('',))[0]
+        chain = _ext_chain_of(nm)
         if chain and v is not None and v >= 2.0:
             _mov.append((nm, v, chain))
     _fei = (_pk.get('us') or {}).get('费半')
     if _fei is not None and _fei >= 2.0 and '半导体' not in [c for _, _, c in _mov]:
         _mov.append(('费半', _fei, '半导体'))
-    _mov.sort(key=lambda t: -t[1])
+    # 跌超 4% 的商品同样是线索（成本端松，航司/化纤先受益），一并进链条
+    for _nm, _v in (_pk.get('comm') or {}).items():
+        if _v is not None and _v <= -4.0:
+            _ch = _ext_chain_of(_nm)
+            if _ch and _ch not in [c for _, _, c in _mov]:
+                _mov.append((_nm, _v, _ch))
+    # 按幅度排，涨的和跌的一样进（原来按涨跌幅排，跌的永远被截掉）
+    _mov.sort(key=lambda t: -abs(t[1]))
     _chains, _by_chain = [], {}
     for nm, v, chain in _mov:
         if chain not in _by_chain:
@@ -21164,7 +21304,7 @@ def build_evening():
         _drop = '半导体制造' if _keep == '半导体' else '半导体'
         _by_chain[_keep] = sorted(_by_chain[_keep] + _by_chain[_drop], key=lambda t: -t[1])
         _chains = [c for c in _chains if c != _drop]
-    _chains = _chains[:3]
+    _chains = _chains[:4]
     _codes = []
     for ch in _chains:
         for c6, _nm in (_EXT_DOM.get(_by_chain[ch][0][0]) or ('',))[1:]:
@@ -21265,6 +21405,7 @@ def build_evening():
         _msg_block = ('<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">'
                       '■ 消息面（今晚新出的）</div>'
                       + _eve_news_html(ev_news, _qm))
+    _ext_rank_html = _ext_rank_block(_pk, ev_news)
     inner = (
         '<div style="font-size:14px;font-weight:800;color:#ff922b;">■ 今日定盘</div>'
         '<div style="margin-top:2px;font-size:12.5px;color:#e2e8f0;">'
@@ -21278,7 +21419,8 @@ def build_evening():
         + '<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">■ 外盘夜间</div>'
         + f'<div style="margin-top:2px;font-size:12px;line-height:1.75;">{_risk_row}</div>'
         + f'<div style="font-size:12px;line-height:1.75;">{_comm_row}{"".join(_extra)}</div>'
-        + '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 外盘在涨什么，会传到A股哪条链</div>'
+        + _ext_rank_html
+        + '<div style="margin-top:10px;font-size:14px;font-weight:800;color:#ff922b;">■ 会传到A股哪条链（涨的看订单，跌的看成本）</div>'
         + _infect
         + _lhb_html_block
         + _msg_block
