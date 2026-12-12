@@ -35040,6 +35040,267 @@ def _pool_row(m, extra, dark=''):
                m['ratio'] * 100.0, int(m['lu1y']), float(m['cap']), extra, _dark_html))
 
 
+_GRAB_HI_WIN = 20
+
+
+def _grab_batch(date_str=None):
+    """读 09:25 竞价批次落库（tools/data/auction_batch.json：code/name/price/score/pct/ind/lb/hs）。"""
+    try:
+        with open(AUCTION_BATCH_PATH, encoding='utf-8') as f:
+            data = json.load(f) or {}
+    except Exception as e:
+        print('[grab] 批次读不到: %s' % repr(e)[:40])
+        return None, []
+    if date_str:
+        return str(date_str), (data.get(str(date_str)) or [])
+    today = _bj_now().strftime('%Y-%m-%d')
+    ds = [d for d in sorted(data) if d <= today]
+    if not ds:
+        return None, []
+    return ds[-1], (data.get(ds[-1]) or [])
+
+
+def _grab_score(r):
+    """抢筹强度：量比(42) + 竞价换手(28) + 高开位置(30)。缺量比就只按后两项归一，
+    同时把缺的那项交回去标「未取到」，不拿 0 冒充。"""
+    try:
+        lb = float(r.get('lb') or 0)
+        hs = float(r.get('hs') or 0)
+        pct = float(r.get('pct') or 0)
+    except Exception:
+        return 0.0, None
+    parts, cap = 0.0, 0.0
+    if lb > 0:
+        parts += min(max((lb - 1.0) / 7.0, 0.0), 1.0) * 42.0
+        cap += 42.0
+    parts += min(max(hs / 3.0, 0.0), 1.0) * 28.0
+    cap += 28.0
+    if pct < 0:
+        _p = 0.0
+    elif pct < 1.0:
+        _p = 0.5
+    elif pct <= 5.0:
+        _p = 1.0
+    elif pct <= 7.5:
+        _p = 0.6
+    else:
+        _p = 0.15
+    parts += _p * 30.0
+    cap += 30.0
+    return (round(parts / cap * 100.0, 1) if cap else 0.0), (lb if lb > 0 else None)
+
+
+def _grab_facts(code, date_str):
+    """当日真账：收盘/最低/20日高低位/MA5/量能。按批次那天取，回放历史批次也准。"""
+    arr = _pool_kline(code)
+    if not arr or len(arr) < 10:
+        return None
+    rows = []
+    for r in arr:
+        try:
+            rows.append((str(r[0])[:10].replace('-', ''), float(r[1]), float(r[2]),
+                         float(r[3]), float(r[4]), float(r[5])))
+        except Exception:
+            continue
+    d8 = str(date_str).replace('-', '')
+    idx = None
+    for i in range(len(rows)):
+        if rows[i][0] == d8:
+            idx = i
+            break
+    if idx is None or idx < 1:
+        return None
+    cur, prev = rows[idx], rows[idx - 1]
+    win = rows[max(0, idx - (_GRAB_HI_WIN - 1)):idx + 1]
+    hi = max(x[3] for x in win)
+    lo = min(x[4] for x in win)
+    c5 = [x[2] for x in rows[max(0, idx - 4):idx + 1]]
+    v5 = [x[5] for x in rows[max(0, idx - 4):idx + 1]]
+    ma5 = sum(c5) / len(c5) if c5 else 0.0
+    vol5 = sum(v5) / len(v5) if v5 else 0.0
+    return {'close': cur[2], 'low': cur[4], 'high': cur[3], 'prev': prev[2],
+            'day_pct': (cur[2] / prev[2] - 1) * 100.0 if prev[2] else None,
+            'hi20': hi, 'lo20': lo,
+            'pos': ((cur[2] - lo) / (hi - lo) * 100.0) if hi > lo else None,
+            'to_hi': (cur[2] / hi - 1) * 100.0 if hi else None,
+            'ma5': ma5, 'vol': cur[5], 'vol5': vol5,
+            'vol_ratio': (cur[5] / vol5) if vol5 else None}
+
+
+def _grab_card(it):
+    _f, _ret = it['facts'], it['ret']
+    _c_ret = _c(_ret) if _ret is not None else GREY
+    _ret_txt = ('%+.2f%%' % _ret) if _ret is not None else '收盘未取到'
+    _au_c = _c(it['pct'])
+    _lb_txt = ('量比 %.2f｜' % it['lb']) if it['lb'] else ''
+    if _f:
+        if (_f['pos'] is not None and _f['to_hi'] is not None and _f['vol_ratio']):
+            _q = ('位置 <b style="color:#e9ecef;">%.0f%%</b>｜距20日高 '
+                  '<b style="color:#e9ecef;">%+.1f%%</b>｜量/5日均 '
+                  '<b style="color:#e9ecef;">%.1f×</b>'
+                  % (_f['pos'], _f['to_hi'], _f['vol_ratio']))
+        else:
+            _q = '<span style="color:%s;">当根日K不足20根，位置与量能这次不给</span>' % GREY
+        _seg2 = ('<div style="color:%s;font-size:11px;line-height:1.5;margin-top:2px;">%s</div>'
+                 % ('#93a4b8', _q))
+    else:
+        _seg2 = ('<div style="color:%s;font-size:11px;line-height:1.5;margin-top:2px;">'
+                 '日K没取到，收盘与位置这次空着</div>' % GREY)
+    _th = it.get('theme') or ''
+    _th_html = ('<div style="color:#a78bfa;font-size:11px;line-height:1.5;margin-top:2px;">题材：%s</div>'
+                % _th) if _th else ''
+    return ('<div style="background:#161c27;border-left:3px solid #845ef7;border-radius:7px;'
+            'padding:6px 9px;margin:4px 0;">'
+            '<div style="font-size:13px;color:#e9ecef;line-height:1.5;"><b>%s</b>'
+            '<span style="color:%s;font-size:10.5px;margin-left:4px;">%s</span>'
+            '<span style="background:#2b2140;color:#ffd43b;font-size:10.5px;padding:1px 6px;'
+            'border-radius:8px;margin-left:6px;">抢筹 %s</span></div>'
+            '<div style="color:%s;font-size:11.5px;line-height:1.5;margin-top:2px;">'
+            '竞价 <span style="color:%s;">%+.2f%%</span> 价 %.2f → 收 <b>%s</b> '
+            '<span style="color:%s;">%s</span>｜%s换手 %.2f%%</div>%s%s</div>'
+            % (it['name'], GREY, it['code'], ('%.1f' % it['score']),
+               '#adb5bd', _au_c, it['pct'], it['px'],
+               ('%.2f' % _f['close']) if (it['facts']) else '--',
+               _c_ret, _ret_txt, _lb_txt, it['hs'], _seg2, _th_html))
+
+
+def build_grab(date_str=None):
+    """竞价抢筹（15:40）：只用 09:25 那一刻的竞价批次真数据算抢筹强度，
+    再结当日收盘的账，给明日还能抢的票和点位。批次当天没落库就回放最近一天并写明。"""
+    _d = date_str or os.environ.get('GRAB_DATE') or None
+    day, rows = _grab_batch(_d)
+    if not rows:
+        return _wrap('<div style="margin-top:8px;color:#e2e8f0;font-size:13px;line-height:1.7;">'
+                     'tools/data/auction_batch.json 里一条批次都没有，这一档不出票。'
+                     '它靠 09:25 那张竞价卡跑成功时落库，先让竞价卡跑通。</div>', '🎯', '竞价抢筹')
+    _today = _bj_now().strftime('%Y-%m-%d')
+    _is_replay = (day != _today)
+
+    items = []
+    for r in rows:
+        try:
+            code = str(r.get('code') or '')
+            name = str(r.get('name') or '')
+            px = float(r.get('price') or 0)
+            pct = float(r.get('pct') or 0)
+            hs = float(r.get('hs') or 0)
+        except Exception:
+            continue
+        if not code or not name or px <= 0:
+            continue
+        sc, lb = _grab_score(r)
+        f = _grab_facts(code, day)
+        ret = ((f['close'] / px - 1) * 100.0) if (f and px) else None
+        items.append({'code': code, 'name': name, 'px': px, 'pct': pct, 'hs': hs,
+                      'score': sc, 'lb': lb, 'facts': f, 'ret': ret, 'theme': ''})
+
+    if not items:
+        return _wrap('<div style="margin-top:8px;color:#e2e8f0;font-size:13px;">'
+                     '批次里的价格字段一个都没读到，这一档不出票。</div>', '🎯', '竞价抢筹')
+
+    try:
+        with ThreadPoolExecutor(max_workers=6) as _ex:
+            _fs = {}
+            for it in items:
+                _fs[_ex.submit(_au_theme, it['code'], it['name'],
+                               str(r.get('ind') or ''), None, None)] = it
+            for _f in as_completed(_fs, timeout=30):
+                try:
+                    _lab, _fact, _hot = _f.result()
+                except Exception:
+                    continue
+                _it = _fs[_f]
+                _s = str(_lab or '').strip()
+                if _fact:
+                    _s = (_s + '｜' + _clean_body(_fact, 46)) if _s else _clean_body(_fact, 46)
+                _it['theme'] = _s
+    except Exception as e:
+        print('[grab] 题材并行异常:', repr(e)[:50])
+
+    items.sort(key=lambda x: (-x['score'], -(x['ret'] or -99)))
+    _sorted = items
+    _rets = [x['ret'] for x in items if x['ret'] is not None]
+    _win = [x for x in items if (x['ret'] or 0) > 0]
+    _hurt = [x for x in items if (x['ret'] or 0) <= -2.0]
+    _flat = [x for x in items if x['ret'] is not None and -2.0 < (x['ret'] or 0) <= 0]
+    _avg = (sum(_rets) / len(_rets)) if _rets else None
+    _cnt = len(items)
+
+    head = ('<div style="font-size:12px;color:%s;line-height:1.6;">%s%s 09:25 竞价批次 '
+            '<b style="color:#e9ecef;">%d</b> 只过闸</div>'
+            % (GREY, ('今天 ' if not _is_replay else ''),
+               day[5:].replace('-', '/'), _cnt))
+    if _rets:
+        head += ('<div style="font-size:12px;color:%s;line-height:1.6;">结算到当日收盘：'
+                 '守住 <b style="color:%s;">%d</b> 只｜被砸 <b style="color:%s;">%d</b> 只'
+                 '｜平 <b style="color:#e9ecef;">%d</b> 只｜平均 <b style="color:%s;">%+.2f%%</b></div>'
+                 % (GREY, GREEN, len(_win), RED, len(_hurt), len(_flat), _c(_avg), _avg))
+    if _is_replay:
+        head += ('<div style="color:#ff922b;font-size:11.5px;line-height:1.6;margin-top:3px;">'
+                 '今天 09:25 的批次没落库，下面是上一交易日的回放；账是那天的真账，票不是今天的。</div>')
+
+    _ord = '<div style="margin-top:7px;font-size:13px;font-weight:800;color:#845ef7;">抢筹榜（按抢筹分排，分高在上）</div>'
+    body = ''.join(_grab_card(it) for it in _sorted)
+
+    _ret_names = ('守住：' + '、'.join('%s %+.1f%%' % (x['name'], x['ret']) for x in _win[:6])) if _win else ''
+    _hurt_names = ('被砸：' + '、'.join('%s %+.1f%%' % (x['name'], x['ret']) for x in _hurt[:6])) if _hurt else ''
+    _concl = ''
+    if _ret_names or _hurt_names:
+        _concl = ('<div style="background:#1a2230;border-radius:7px;padding:7px 9px;margin-top:6px;'
+                  'font-size:11.5px;color:#adb5bd;line-height:1.7;">%s%s</div>'
+                  % (_ret_names + ('<br>' if (_ret_names and _hurt_names) else ''), _hurt_names))
+
+    _low = [x for x in _sorted if x['facts'] and x['ret'] is not None
+            and x['score'] >= 40.0 and x['ret'] >= 0
+            and (x['facts']['day_pct'] or 0) <= 7.5 and (x['facts']['pos'] or 100) <= 70.0][:4]
+    _hot = [x for x in _sorted if x['facts'] and (x['facts']['day_pct'] or 0) > 7.5][:4]
+
+    _pf = ''
+    if _low:
+        _pf += ('<div style="margin-top:8px;font-size:13px;font-weight:800;color:#51cf66;">'
+                '明日续抢（抢到筹、当天没炒起来、位置在70%%以下）</div>')
+        for x in _low:
+            _f = x['facts']
+            _pf += ('<div style="font-size:11.5px;color:#e9ecef;line-height:1.65;margin-top:3px;">'
+                    '<b>%s</b> %s｜明日竞价挂 <b style="color:#ffd43b;">%.2f</b> 以内才接，'
+                    '高开过 2.5%% 不追；破 <b style="color:%s;">%.2f</b>（今日最低）划掉；'
+                    '到 <b>%.2f</b>（20日高）看要不要走</div>'
+                    % (x['name'], x['code'], _f['close'] * 1.005, RED, _f['low'], _f['hi20']))
+    else:
+        _pf += ('<div style="margin-top:8px;font-size:13px;font-weight:800;color:#51cf66;">'
+                '明日续抢</div><div style="color:%s;font-size:11.5px;line-height:1.6;">'
+                '今天这批抢筹票收盘全被炒起来了，没有低位还没启动的，续抢这档空着。</div>' % GREY)
+
+    if _hot:
+        def _dev_of(x):
+            _f = x['facts']
+            return ((_f['close'] / _f['ma5'] - 1) * 100.0) if _f['ma5'] else 0.0
+        _h_names = '、'.join('%s %+.0f%%（离5日线 %+.0f%%）'
+                            % (x['name'], (x['facts']['day_pct'] or 0), _dev_of(x)) for x in _hot)
+        _h_ma = '、'.join('%s %.2f' % (x['name'], x['facts']['ma5']) for x in _hot)
+        _pf += ('<div style="margin-top:7px;font-size:12.5px;font-weight:800;color:#ff922b;">'
+                '抢筹后已经涨起来的，明早别追</div>'
+                '<div style="font-size:11.5px;color:#adb5bd;line-height:1.65;">%s。'
+                '这几只收盘都离5日线很远，明早高开一律不接；跌回5日线（%s）才算抢筹的钱在撤。</div>'
+                % (_h_names, _h_ma))
+
+    if _hurt:
+        _hurt_names = '；'.join('%s 竞价 %.2f 抢到、收盘 %+.1f%%'
+                               % (x['name'], x['px'], (x['ret'] or 0)) for x in _hurt)
+        _pf += ('<div style="margin-top:7px;font-size:12.5px;font-weight:800;color:#ff6b6b;">'
+                '抢筹被砸的，明天不碰</div>'
+                '<div style="font-size:11.5px;color:#adb5bd;line-height:1.65;">%s。'
+                '竞价那笔单是拿来骗接盘的，明天开盘再低也不接。</div>' % _hurt_names)
+
+    foot = ('<div style="color:%s;font-size:11px;margin-top:8px;line-height:1.65;">'
+            '抢筹分=量比(42)+竞价换手(28)+高开位置(30)，批次没给量比就按后两项算｜'
+            '收益=09:25竞价价→当日收盘｜批次 %s｜日K取当日'
+            % (GREY, day))
+
+    inner = head + _ord + body + _concl + _pf + foot
+    return _wrap(inner, '🎯', '竞价抢筹')
+
+
 def build_pool():
     """双池选股（收盘后）：周期池 + 五日线池，逐条按用户 2026-11-22 给的条件硬算。"""
     bj = _bj_now()
@@ -35124,7 +35385,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '双池选股', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'stwatch': 'ST风险预警'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '竞价抢筹', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'stwatch': 'ST风险预警'}
 
 
 BUILDERS['warn'] = build_warn
@@ -35137,7 +35398,7 @@ BUILDERS['newsfire'] = build_newsfire
 BUILDERS['risk'] = build_risk
 BUILDERS['darkline'] = build_darkline
 BUILDERS['pulse'] = build_pulse
-BUILDERS['pool'] = build_pool
+BUILDERS['pool'] = build_grab   # 2026-12-12 双池选股 → 竞价抢筹（build_pool 源码保留可回退)
 BUILDERS['atrack'] = build_auction_track   # 17:00 竞价账本·15日跟踪（2026-11-29 新增）
 BUILDERS['break'] = build_break   # 盘中突发实时（2026-11-30 新增）
 BUILDERS['idx30'] = build_index_profile   # 指数四度空间·半小时档（2026-12-03 新增）
