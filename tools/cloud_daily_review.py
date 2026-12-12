@@ -16248,8 +16248,8 @@ def _ext_chain_of(nm):
     return _EXT_CHAIN2.get(nm) or ''
 
 
-def _ext_rank_block(pack, news=None, cap=20):
-    """外盘涨跌榜：涨的按幅度取前 cap、跌的同样，有多少显示多少；附链条与原文证据。"""
+def _ext_rank_block(pack, news=None, cap=20, qm=None):
+    """外盘涨跌榜：涨的按幅度取前 cap、跌的同样，有多少显示多少；每行带链条与A股对照票今日涨跌、附原文证据。"""
     rows = []
     for nm, v in (pack.get('stk') or {}).items():
         if v is None:
@@ -16264,13 +16264,46 @@ def _ext_rank_block(pack, news=None, cap=20):
                 '■ 外盘涨跌榜</div><div style="font-size:12px;color:%s;">外盘行情未取到，今晚不列</div>' % GREY)
     _up = sorted([r for r in rows if r[1] > 0], key=lambda t: -t[1])[:cap]
     _dn = sorted([r for r in rows if r[1] < 0], key=lambda t: t[1])[:cap]
+    # 外盘动了，A股跟没跟：每个标的对一只第一对照票，右侧直接给它的今日涨跌
+    _pairs = {}
+    # 同一链条的统一对照票：扩展标的（美光/阿斯麦/英特尔这类）本身没写 A 股票，就按链取第一只
+    _chain_pick = {}
+    for _k, _v in _EXT_DOM.items():
+        if len(_v) > 1 and _v[1] and _v[0] not in _chain_pick:
+            _chain_pick[_v[0]] = _v[1]
+    for nm, _v in rows:
+        _d = _EXT_DOM.get(nm)
+        if _d and len(_d) > 1 and _d[1]:
+            _pairs[nm] = _d[1]
+            continue
+        _ch = _ext_chain_of(nm)
+        if _ch and _ch in _chain_pick:
+            _pairs[nm] = _chain_pick[_ch]
+    _need = [c6 for c6, _nm in _pairs.values()]
+    if _need and qm is None:
+        try:
+            qm = _eve_quotes(_need)
+        except Exception:
+            qm = {}
 
     def _line(nm, v):
         ch = _ext_chain_of(nm)
+        _extra = ''
+        _pr = _pairs.get(nm)
+        if _pr:
+            _px, _pct = _eve_pct(qm or {}, _pr[0])
+            if _pct is not None:
+                _extra = (' <span style="color:#6b7280;">｜</span>'
+                          ' <span style="color:%s;">%s %+.2f%%</span>' % (_c(_pct), _pr[1], _pct))
+            else:
+                _extra = ' <span style="color:#6b7280;">｜ %s 行情未取到</span>' % _pr[1]
+        elif not ch:
+            _extra = ' <span style="color:#6b7280;">｜ 无A股直接对应</span>'
         return ('<div style="font-size:11.5px;line-height:1.5;color:#ced4da;">'
                 '<span style="color:#e2e8f0;">%s</span> <span style="color:%s;">%+.2f%%</span>'
-                '%s</div>' % (nm, _c(v), v,
-                              (' <span style="color:#6b7280;">%s</span>' % ch) if ch else ''))
+                '%s%s</div>' % (nm, _c(v), v,
+                                (' <span style="color:#6b7280;">%s</span>' % ch) if ch else '',
+                                _extra))
 
     head = ('<div style="margin-top:9px;font-size:14px;font-weight:800;color:#ff922b;">'
             '■ 外盘涨跌榜（涨 %d / 跌 %d）</div>' % (len(_up), len(_dn)))
@@ -16304,6 +16337,18 @@ def _ext_rank_block(pack, news=None, cap=20):
                 if t and any(k in t for k in kws):
                     _ev.append((ch, t[:44], (nw.get('ts') or '')[-8:-3] or ''))
                     break
+    _div = []
+    for nm, v in rows:
+        _pr = _pairs.get(nm)
+        if not _pr:
+            continue
+        _px, _pct = _eve_pct(qm or {}, _pr[0])
+        if _pct is not None and v >= 3.0 and _pct <= -2.0:
+            _div.append('%s %+.1f%% 对 %s %+.2f%%' % (nm, v, _pr[1], _pct))
+    _div_html = ''
+    if _div:
+        _div_html = ('<div style="margin-top:4px;font-size:11.5px;color:#ff922b;line-height:1.55;">'
+                     '外盘涨A股不认　%s</div>' % '；'.join(_div[:4]))
     _ev_html = ''
     if _ev:
         _ev_html = ('<div style="margin-top:5px;font-size:11px;color:%s;">证据（今晚原文）</div>' % GREY
@@ -16311,7 +16356,7 @@ def _ext_rank_block(pack, news=None, cap=20):
                               '<span style="color:#ff922b;">%s</span> %s%s</div>'
                               % (ch, t, (' <span style="color:#6b7280;">%s</span>' % tm) if tm else '')
                               for ch, t, tm in _ev[:6]))
-    return head + body + _summary + _ev_html
+    return head + body + _summary + _div_html + _ev_html
 
 
 def _ext_items(pack):
