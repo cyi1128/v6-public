@@ -35124,7 +35124,56 @@ def _grab_facts(code, date_str):
             'pos': ((cur[2] - lo) / (hi - lo) * 100.0) if hi > lo else None,
             'to_hi': (cur[2] / hi - 1) * 100.0 if hi else None,
             'ma5': ma5, 'vol': cur[5], 'vol5': vol5,
-            'vol_ratio': (cur[5] / vol5) if vol5 else None}
+            'vol_ratio': (cur[5] / vol5) if vol5 else None,
+            'rows': rows, 'idx': idx}
+
+
+def _grab_suck(f, cap):
+    """往前数连续放量天数（当日量≥1.5×前5日均量 且 收盘跌幅不超过1%），
+    累计这几天的换手与成交额 —— 这就是「抢了多少筹码」的可观测口径：
+    筹码转手了多少、花了多少钱，不靠猜持仓。"""
+    if not f or not cap or cap <= 0:
+        return None
+    rows, idx, close = f['rows'], f['idx'], f['close']
+    shares = cap * 1e8 / close
+    if shares <= 0:
+        return None
+    n, turn, amt = 0, 0.0, 0.0
+    j = idx
+    while j >= 5:
+        v5 = sum(x[5] for x in rows[j - 5:j]) / 5.0
+        if v5 <= 0:
+            break
+        up = (rows[j][2] / rows[j - 1][2] - 1.0) if rows[j - 1][2] else -1.0
+        if rows[j][5] >= 1.5 * v5 and up >= -0.01:
+            n += 1
+            turn += rows[j][5] * 100.0 / shares * 100.0
+            amt += rows[j][5] * 100.0 * rows[j][2] / 1e8
+            j -= 1
+        else:
+            break
+    pct = ((rows[idx][2] / rows[j][2] - 1) * 100.0) if (n and rows[j][2]) else 0.0
+    return {'n': n, 'turn': turn, 'amt': amt, 'pct': pct, 'from': rows[j][0]}
+
+
+def _grab_hold(suck, pos):
+    """控盘档：换手够不够、价有没有被抬、位置在不在底部，三件一起看。
+    光有换手不算控盘 —— 高位对倒也是高换手，那种是出货前的换手博弈。"""
+    if not suck or suck['n'] <= 0:
+        return ('只抢一笔', GREY)
+    n, turn, pct = suck['n'], suck['turn'], suck['pct']
+    _pos = 100.0 if pos is None else pos
+    if n >= 2 and turn >= 20.0 and pct <= 15.0 and _pos <= 70.0:
+        return ('低位锁筹', '#51cf66')
+    if n >= 2 and turn >= 20.0 and pct <= 15.0:
+        return ('高位换手', '#ff922b')
+    if turn >= 25.0 and pct > 15.0:
+        return ('拉升中控盘', '#ff922b')
+    if pct >= 15.0:
+        return ('拉升中', '#ffd43b')
+    if n >= 2 and turn >= 10.0 and _pos <= 70.0:
+        return ('吸筹进行中', '#ffd43b')
+    return ('刚起量', '#adb5bd')
 
 
 def _grab_card(it):
@@ -35149,6 +35198,18 @@ def _grab_card(it):
     _th = it.get('theme') or ''
     _th_html = ('<div style="color:#a78bfa;font-size:11px;line-height:1.5;margin-top:2px;">题材：%s</div>'
                 % _th) if _th else ''
+    _sk = it.get('suck')
+    _hold = it.get('hold') or ('筹码没算出来', GREY)
+    if _sk and _sk['n'] > 0:
+        _suck_html = ('<div style="color:#adb5bd;font-size:11px;line-height:1.5;margin-top:2px;">'
+                      '连抢 <b style="color:#e9ecef;">%d</b> 天｜累计换手 '
+                      '<b style="color:#e9ecef;">%.0f%%</b>｜成交 %.1f 亿｜期间 %+.1f%%｜'
+                      '<b style="color:%s;">%s</b></div>'
+                      % (_sk['n'], _sk['turn'], _sk['amt'], _sk['pct'], _hold[1], _hold[0]))
+    else:
+        _suck_html = ('<div style="color:#adb5bd;font-size:11px;line-height:1.5;margin-top:2px;">'
+                      '前5天没有带量上行的日子，今天这一笔是孤量｜'
+                      '<b style="color:%s;">%s</b></div>' % (_hold[1], _hold[0]))
     return ('<div style="background:#161c27;border-left:3px solid #845ef7;border-radius:7px;'
             'padding:6px 9px;margin:4px 0;">'
             '<div style="font-size:13px;color:#e9ecef;line-height:1.5;"><b>%s</b>'
@@ -35157,11 +35218,11 @@ def _grab_card(it):
             'border-radius:8px;margin-left:6px;">抢筹 %s</span></div>'
             '<div style="color:%s;font-size:11.5px;line-height:1.5;margin-top:2px;">'
             '竞价 <span style="color:%s;">%+.2f%%</span> 价 %.2f → 收 <b>%s</b> '
-            '<span style="color:%s;">%s</span>｜%s换手 %.2f%%</div>%s%s</div>'
+            '<span style="color:%s;">%s</span>｜%s换手 %.2f%%</div>%s%s%s</div>'
             % (it['name'], GREY, it['code'], ('%.1f' % it['score']),
                '#adb5bd', _au_c, it['pct'], it['px'],
                ('%.2f' % _f['close']) if (it['facts']) else '--',
-               _c_ret, _ret_txt, _lb_txt, it['hs'], _seg2, _th_html))
+               _c_ret, _ret_txt, _lb_txt, it['hs'], _seg2, _suck_html, _th_html))
 
 
 def build_grab(date_str=None):
@@ -35199,6 +35260,22 @@ def build_grab(date_str=None):
                      '批次里的价格字段一个都没读到，这一档不出票。</div>', '🎯', '竞价抢筹')
 
     try:
+        _capm = _au_batch_cap([x['code'] for x in items]) or {}
+    except Exception as _e:
+        _capm = {}
+        print('[grab] 流通市值批取失败: %s' % repr(_e)[:40])
+    _no_cap = 0
+    for it in items:
+        _cap = float(_capm.get(it['code']) or 0.0)
+        if not _cap:
+            _no_cap += 1
+        _sk = _grab_suck(it['facts'], _cap)
+        it['cap'] = _cap
+        it['suck'] = _sk
+        it['hold'] = _grab_hold(_sk, (it['facts'] or {}).get('pos'))
+    print('[grab] 流通市值 %d/%d 只取到' % (len(items) - _no_cap, len(items)))
+
+    try:
         with ThreadPoolExecutor(max_workers=6) as _ex:
             _fs = {}
             for it in items:
@@ -35217,8 +35294,15 @@ def build_grab(date_str=None):
     except Exception as e:
         print('[grab] 题材并行异常:', repr(e)[:50])
 
-    items.sort(key=lambda x: (-x['score'], -(x['ret'] or -99)))
+    _ORD = {'低位锁筹': 0, '拉升中控盘': 1, '吸筹进行中': 2, '拉升中': 3,
+            '高位换手': 4, '刚起量': 5, '只抢一笔': 6}
+    items.sort(key=lambda x: (_ORD.get((x['hold'] or ('', GREY))[0], 7),
+                              -x['score'], -(x['ret'] or -99)))
     _sorted = items
+    _locks = [x for x in items if (x['hold'] or ('',))[0] == '低位锁筹']
+    _ramp = [x for x in items if (x['hold'] or ('',))[0] == '拉升中控盘']
+    _high = [x for x in items if (x['hold'] or ('',))[0] == '高位换手']
+    _suck_n = [x for x in items if x.get('suck') and x['suck']['n'] >= 2]
     _rets = [x['ret'] for x in items if x['ret'] is not None]
     _win = [x for x in items if (x['ret'] or 0) > 0]
     _hurt = [x for x in items if (x['ret'] or 0) <= -2.0]
@@ -35239,7 +35323,15 @@ def build_grab(date_str=None):
         head += ('<div style="color:#ff922b;font-size:11.5px;line-height:1.6;margin-top:3px;">'
                  '今天 09:25 的批次没落库，下面是上一交易日的回放；账是那天的真账，票不是今天的。</div>')
 
-    _ord = '<div style="margin-top:7px;font-size:13px;font-weight:800;color:#845ef7;">抢筹榜（按抢筹分排，分高在上）</div>'
+    if _suck_n:
+        head += ('<div style="font-size:12px;color:%s;line-height:1.6;">筹码账：连抢2天以上的 %d 只｜'
+                 '低位锁筹 <b style="color:#51cf66;">%d</b>｜拉升中控盘 '
+                 '<b style="color:#ff922b;">%d</b>｜高位换手 <b style="color:#ff6b6b;">%d</b>｜'
+                 '剩下的今天才算抢一笔</div>'
+                 % (GREY, len(_suck_n), len(_locks), len(_ramp), len(_high)))
+
+    _ord = ('<div style="margin-top:7px;font-size:13px;font-weight:800;color:#845ef7;">'
+            '抢筹榜（先按控盘档，再按抢筹分）</div>')
     body = ''.join(_grab_card(it) for it in _sorted)
 
     _ret_names = ('守住：' + '、'.join('%s %+.1f%%' % (x['name'], x['ret']) for x in _win[:6])) if _win else ''
@@ -35249,6 +35341,33 @@ def build_grab(date_str=None):
         _concl = ('<div style="background:#1a2230;border-radius:7px;padding:7px 9px;margin-top:6px;'
                   'font-size:11.5px;color:#adb5bd;line-height:1.7;">%s%s</div>'
                   % (_ret_names + ('<br>' if (_ret_names and _hurt_names) else ''), _hurt_names))
+
+    _hold_html = ''
+    if _locks or _ramp or _high:
+        def _brief(x):
+            _s = x['suck']
+            return '%s（连抢 %d 天、换手 %.0f%%、期间 %+.0f%%）' % (
+                x['name'], _s['n'], _s['turn'], _s['pct'])
+        _hold_html += ('<div style="margin-top:8px;font-size:13px;font-weight:800;color:#51cf66;">'
+                       '筹码落到谁手里了</div>')
+        if _locks:
+            _hold_html += ('<div style="font-size:11.5px;color:#adb5bd;line-height:1.65;">'
+                           '低位锁筹：%s。换手够了价还没抬，是在底下真攒筹码，可以等。</div>'
+                           % '、'.join(_brief(x) for x in _locks))
+        if _ramp:
+            _hold_html += ('<div style="font-size:11.5px;color:#adb5bd;line-height:1.65;">'
+                           '拉升中控盘：%s。筹码是在拉升里换手的，控盘方抬价和出货两可，'
+                           '只能当接力看，不能当低吸。</div>'
+                           % '、'.join(_brief(x) for x in _ramp))
+        if _high:
+            _hold_html += ('<div style="font-size:11.5px;color:#adb5bd;line-height:1.65;">'
+                           '高位换手：%s。位置已经在顶上、换手这么大价却没涨，是换手博弈不是攒筹，别接。</div>'
+                           % '、'.join(_brief(x) for x in _high))
+    else:
+        _hold_html = ('<div style="margin-top:8px;font-size:13px;font-weight:800;color:#51cf66;">'
+                      '筹码落到谁手里了</div>'
+                      '<div style="font-size:11.5px;color:%s;line-height:1.65;">'
+                      '这一批连一个低位锁筹都没做到，全是拉起来之后的高换手，谈不上控盘。</div>' % GREY)
 
     _low = [x for x in _sorted if x['facts'] and x['ret'] is not None
             and x['score'] >= 40.0 and x['ret'] >= 0
@@ -35294,10 +35413,12 @@ def build_grab(date_str=None):
 
     foot = ('<div style="color:%s;font-size:11px;margin-top:8px;line-height:1.65;">'
             '抢筹分=量比(42)+竞价换手(28)+高开位置(30)，批次没给量比就按后两项算｜'
-            '收益=09:25竞价价→当日收盘｜批次 %s｜日K取当日'
+            '收益=09:25竞价价→当日收盘｜批次 %s<br>'
+            '连抢=当日量≥1.5×前5日均量、收盘跌幅不超过1%%往前数；换手按流通市值折流通股本算，'
+            '是筹码转手量，不是真持仓（主力净流入接口取不到，不拿它冒充）</div>'
             % (GREY, day))
 
-    inner = head + _ord + body + _concl + _pf + foot
+    inner = head + _ord + body + _concl + _hold_html + _pf + foot
     return _wrap(inner, '🎯', '竞价抢筹')
 
 
