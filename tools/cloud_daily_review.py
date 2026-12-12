@@ -35171,7 +35171,7 @@ def build_grab(date_str=None):
     day, rows = _grab_batch(_d)
     if not rows:
         return _wrap('<div style="margin-top:8px;color:#e2e8f0;font-size:13px;line-height:1.7;">'
-                     'tools/data/auction_batch.json 里一条批次都没有，这一档不出票。'
+                     '这个日期没有竞价批次，这一档不出票。'
                      '它靠 09:25 那张竞价卡跑成功时落库，先让竞价卡跑通。</div>', '🎯', '竞价抢筹')
     _today = _bj_now().strftime('%Y-%m-%d')
     _is_replay = (day != _today)
