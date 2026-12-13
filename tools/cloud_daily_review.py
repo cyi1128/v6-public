@@ -35150,13 +35150,54 @@ def _grab_suck(f, cap):
         up = (rows[j][2] / rows[j - 1][2] - 1.0) if rows[j - 1][2] else -1.0
         if rows[j][5] >= 1.5 * v5 and up >= -0.01:
             n += 1
-            turn += rows[j][5] * 100.0 / shares * 100.0
-            amt += rows[j][5] * 100.0 * rows[j][2] / 1e8
+            turn += rows[j][5] / shares * 100.0
+            amt += rows[j][5] * rows[j][2] / 1e8
             j -= 1
         else:
             break
     pct = ((rows[idx][2] / rows[j][2] - 1) * 100.0) if (n and rows[j][2]) else 0.0
     return {'n': n, 'turn': turn, 'amt': amt, 'pct': pct, 'from': rows[j][0]}
+
+
+def _grab_pat(f):
+    """量价形态：地量 → 放量阳突破「缩量+地量」那段平台。
+    这是唯一能提前上车的东西，不靠换手率猜筹码。
+    返回 dict：{'stage': 'today'/'old'/'wait', 'dm': 地量日, 'dmr': 地量/前5均,
+              'dist': 地量距今日数, 'bh'/'bl': 平台上沿/下沿, 'brk': 突破日,
+              'bday': 突破距今天数, 'bpct': 今收离上沿的百分比}"""
+    if not f:
+        return None
+    rows, idx = f['rows'], f['idx']
+    if idx < 12:
+        return None
+    cand = list(range(max(5, idx - 12), idx))
+    if not cand:
+        return None
+    dm = min(cand, key=lambda j: rows[j][5])
+    v5 = sum(rows[x][5] for x in range(dm - 5, dm)) / 5.0
+    if v5 <= 0:
+        return None
+    dmr = rows[dm][5] / v5
+    if dmr > 0.80:                      # 不是地量，就别谈这个形态
+        return None
+    box = rows[max(0, dm - 6):dm + 1]
+    bh = max(k[3] for k in box)
+    bl = min(k[4] for k in box)
+    if bh <= 0 or bl <= 0 or (bh / bl - 1) > 0.18:   # 平台太宽就不是缩量平台
+        return None
+    brk = None
+    for j in range(dm + 1, idx + 1):
+        v5j = sum(rows[x][5] for x in range(max(0, j - 5), j)) / 5.0
+        if v5j <= 0:
+            continue
+        if rows[j][2] > rows[j][1] and rows[j][2] > bh and rows[j][5] >= 1.3 * v5j:
+            brk = j
+            break
+    return {'stage': ('wait' if brk is None else ('today' if brk == idx else 'old')),
+            'dm': rows[dm][0], 'dmr': dmr, 'dist': idx - dm,
+            'bh': bh, 'bl': bl, 'brk': (rows[brk][0] if brk is not None else None),
+            'bday': ((idx - brk) if brk is not None else None),
+            'bpct': ((f['close'] / bh - 1) * 100.0) if bh else None}
 
 
 def _grab_judge(f, cap, suck, ret):
@@ -35167,10 +35208,46 @@ def _grab_judge(f, cap, suck, ret):
         return {'k': '数据不全', 'c': GREY, 'why': '日K或流通市值没取到，这票的筹码账算不出来', 'g': 1}
     close = f['close']
     shares = cap * 1e8 / close if close else 0
-    turn = (f['vol'] * 100.0 / shares * 100.0) if shares > 0 else None
+    turn = (f['vol'] / shares * 100.0) if shares > 0 else None
     vr, pos = f.get('vol_rate'), f.get('pos')
     if turn is None or vr is None or pos is None:
         return {'k': '数据不全', 'c': GREY, 'why': '换手或量能算不出来，这票不下结论', 'g': 1}
+
+    _dp = f.get('day_pct') or 0.0
+    _pat = _grab_pat(f)
+    if _pat:
+        _bh, _bl, _dmr, _s = _pat['bh'], _pat['bl'], _pat['dmr'], _pat['stage']
+        if _s == 'today':
+            if _dp >= 9.4:
+                return {'k': '地量突破·今日封板', 'c': '#ff922b', 'g': 1,
+                        'why': '地量 %.2f×前5均（%s）之后今天放量收过 %.2f，可今天已经封板，追不进也不该追'
+                               % (_dmr, _pat['dm'][4:], _bh)}
+            if vr >= 0.95 and pos >= 90:
+                return {'k': '地量突破·放天量', 'c': '#ff922b', 'g': 1,
+                        'why': '地量 %.2f×前5均（%s）之后今天过 %.2f，形态对，可这一根量是60日最大、'
+                               '位置 %.0f%%，等它缩量回踩不破平台再接'
+                               % (_dmr, _pat['dm'][4:], _bh, pos)}
+            return {'k': '地量突破·今日放量', 'c': '#51cf66', 'g': 0,
+                    'why': '地量 %.2f×前5均（%s）之后今天放量收过 %.2f，今天只涨 %.1f%%，突破当天还来得及'
+                           % (_dmr, _pat['dm'][4:], _bh, _dp)}
+        if _s == 'old':
+            _bp = _pat['bpct'] or 0.0
+            if _bp < -2.0:
+                return {'k': '突破失败·跌回平台', 'c': '#ff6b6b', 'g': 2,
+                        'why': '地量 %.2f×前5均（%s）之后曾放过量过 %.2f，现在又跌回平台里 %+.0f%%，'
+                               '这一趟白走，形态废了' % (_dmr, _pat['dm'][4:], _bh, _bp)}
+            if _bp >= 8.0:
+                return {'k': '地量突破·已走远', 'c': '#ff6b6b', 'g': 2,
+                        'why': '地量 %.2f×前5均（%s）、平台 %.2f，突破到今天第 %d 根，'
+                               '已离平台 %+.0f%%，这时候上去是接抬轿的'
+                               % (_dmr, _pat['dm'][4:], _bh, _pat['bday'], _bp)}
+            return {'k': '突破 %d 根·回踩找点' % _pat['bday'], 'c': '#ffd43b', 'g': 1,
+                    'why': '地量 %.2f×前5均（%s）、平台 %.2f，已经突破 %d 根，今收离上沿 %+.0f%%，'
+                           '等回踩到上沿再看' % (_dmr, _pat['dm'][4:], _bh, _pat['bday'], _bp)}
+        return {'k': '地量已成·等突破', 'c': '#ffd43b', 'g': 1,
+                'why': '地量 %.2f×前5均（%s）、平台 %.2f–%.2f，今天没收上去，等放量过 %.2f 那一线'
+                       % (_dmr, _pat['dm'][4:], _bl, _bh, _bh)}
+
     n = suck['n'] if suck else 0
     cum = suck['turn'] if suck else 0.0
     pcp = suck['pct'] if suck else 0.0
@@ -35221,6 +35298,21 @@ def _grab_card(it, hide_why=False):
         _f2.append('量 %.2f×60日最高' % _vr)
     _seg2 = ('<div style="color:#93a4b8;font-size:11px;line-height:1.5;margin-top:2px;">%s</div>'
              % ('｜'.join(_f2)) if _f2 else '')
+    _pt = it.get('pat')
+    _seg_pat = ''
+    if _pt:
+        _dd = _pt['dm']
+        _bd = _pt['brk'] or ''
+        _dmtxt = _dd[4:6] + '/' + _dd[6:8]
+        if _pt['stage'] == 'today':
+            _st = '今日突破'
+        elif _bd:
+            _st = '突破 ' + _bd[4:6] + '/' + _bd[6:8]
+        else:
+            _st = '还没突破'
+        _seg_pat = ('<div style="color:#7bd3c8;font-size:11px;line-height:1.5;margin-top:2px;">'
+                    '地量 %s %.2f×前5均｜平台 %.2f–%.2f｜%s</div>'
+                    % (_dmtxt, _pt['dmr'], _pt['bh'], _pt['bl'], _st))
     _seg3 = ('<div style="color:%s;font-size:11.5px;line-height:1.55;margin-top:2px;">%s</div>'
              % (_jd['c'], _jd['why']) if (_jd.get('why') and not hide_why) else '')
     _th = it.get('theme') or ''
@@ -35236,13 +35328,13 @@ def _grab_card(it, hide_why=False):
             'border-radius:8px;margin-left:4px;">%s</span></div>'
             '<div style="color:%s;font-size:11.5px;line-height:1.5;margin-top:2px;">'
             '竞价 <span style="color:%s;">%+.2f%%</span> 价 %.2f → 收 <b>%s</b> '
-            '<span style="color:%s;">%s</span>%s</div>%s%s%s</div>'
+            '<span style="color:%s;">%s</span>%s</div>%s%s%s%s</div>'
             % (_jd['c'], it['name'], GREY, it['code'], ('%.1f' % it['score']),
                _jd['c'], _jd['k'],
                '#adb5bd', _au_c, it['pct'], it['px'],
                ('%.2f' % _f['close']) if _f else '--',
                _c_ret, _ret_txt, _lb_txt,
-               _seg2, _seg3, _th_html))
+               _seg2, _seg_pat, _seg3, _th_html))
 
 
 def build_grab(date_str=None):
@@ -35293,9 +35385,10 @@ def build_grab(date_str=None):
         it['cap'] = _cap
         it['suck'] = _sk
         _cl = it['facts']['close'] if it['facts'] else 0
-        it['turn'] = ((it['facts']['vol'] * 100.0 / (_cap * 1e8 / _cl)) * 100.0
+        it['turn'] = ((it['facts']['vol'] / (_cap * 1e8 / _cl)) * 100.0
                       if (_cap > 0 and _cl) else None)
         it['judge'] = _grab_judge(it['facts'], _cap, _sk, it['ret'])
+        it['pat'] = _grab_pat(it['facts'])
     print('[grab] 流通市值 %d/%d 只取到' % (len(items) - _no_cap, len(items)))
 
     try:
@@ -35317,9 +35410,12 @@ def build_grab(date_str=None):
     except Exception as e:
         print('[grab] 题材并行异常:', repr(e)[:50])
 
-    _ORD = {'缩量锁筹': 0, '温和放量': 1, '低位启动·别追': 2, '有量没成': 3, '只抢一笔': 4,
-            '数据不全': 5, '高位追高': 6, '天量天价': 7}
-    items.sort(key=lambda x: (_ORD.get((x['judge'] or {}).get('k', ''), 7),
+    _ORD = {'地量突破·今日放量': 0, '缩量锁筹': 1, '温和放量': 2, '地量已成·等突破': 3,
+            '地量突破·放天量': 4, '地量突破·今日封板': 5, '低位启动·别追': 6, '有量没成': 8,
+            '只抢一笔': 9, '数据不全': 10, '突破失败·跌回平台': 11, '高位追高': 12,
+            '地量突破·已走远': 13, '天量天价': 14}
+    items.sort(key=lambda x: ((x['judge'] or {}).get('g', 1),
+                              _ORD.get((x['judge'] or {}).get('k', ''), 6),
                               -x['score'], -(x['ret'] or -99)))
     _sorted = items
     _g0 = [x for x in items if (x['judge'] or {}).get('g') == 0]
@@ -35352,7 +35448,7 @@ def build_grab(date_str=None):
         if _g1:
             _parts.append('看着别动 <b style="color:#adb5bd;">%d</b> 只' % len(_g1))
         if _g2:
-            _parts.append('天量天价·高位追高 <b style="color:#ff6b6b;">%d</b> 只' % len(_g2))
+            _parts.append('已走远·接飞刀 <b style="color:#ff6b6b;">%d</b> 只' % len(_g2))
         head += ('<div style="font-size:12px;color:%s;line-height:1.6;">筹码成色：%s</div>'
                  % (GREY, '｜'.join(_parts)))
 
@@ -35369,11 +35465,11 @@ def build_grab(date_str=None):
 
     body = ''
     body += _grp('能盯的', '#51cf66', _g0,
-                 '筹码压在低位、量没放到极端，这是能等的形态，不是让你马上买。')
-    body += _grp('看着别动：筹码没锁住，或者已经拉起来了', '#adb5bd', _g1,
-                 '孤量、换手在放大、或者今天一根已经拉走一大截的都在这里，价没被锁住就别动手。')
-    body += _grp('天量天价 / 高位追高，别接', '#ff6b6b', _g2,
-                 '量顶到60日最高、位置顶在20日高、换手两成往上，这几天进去就是给前面抬轿的买单。',
+                 '地量之后今天放量过平台、当天涨幅还没走远的，只有这一种值得盯。')
+    body += _grp('看着别动：刚封板、等突破、或筹码没锁住', '#adb5bd', _g1,
+                 '今天封板的追不进；地量成了还没放量过线的，等那一根；孤量看不出筹码。')
+    body += _grp('地量平台已走远 / 天量天价，别接', '#ff6b6b', _g2,
+                 '都是从地量平台涨上去的，现在离平台一截、量也放到60日最高，这里进去是接抬轿的。',
                  hide_why=True)
 
     _ret_names = ('守住：' + '、'.join('%s %+.1f%%' % (x['name'], x['ret']) for x in _win[:6])) if _win else ''
@@ -35391,27 +35487,38 @@ def build_grab(date_str=None):
     _pf = ''
     if _low:
         _pf += ('<div style="margin-top:8px;font-size:13px;font-weight:800;color:#51cf66;">'
-                '明日续抢（抢到筹、当天没炒起来、位置在70%%以下）</div>')
+                '地量刚突破、还能上车的（%d 只）</div>' % len(_low))
         for x in _low:
             _f = x['facts']
+            _p = x.get('pat') or {}
+            _bh = _p.get('bh') or (_f['close'] * 1.005)
+            _bl = _p.get('bl') or _f['low']
             _pf += ('<div style="font-size:11.5px;color:#e9ecef;line-height:1.65;margin-top:3px;">'
-                    '<b>%s</b> %s｜明日竞价挂 <b style="color:#ffd43b;">%.2f</b> 以内才接，'
-                    '高开过 2.5%% 不追；破 <b style="color:%s;">%.2f</b>（今日最低）划掉；'
+                    '<b>%s</b> %s｜回踩 <b style="color:#ffd43b;">%.2f</b>（平台上沿）不破才接，'
+                    '高开过 %.2f 不追；破 <b style="color:%s;">%.2f</b>（平台下沿）划掉；'
                     '到 <b>%.2f</b>（20日高）看要不要走</div>'
-                    % (x['name'], x['code'], _f['close'] * 1.005, RED, _f['low'], _f['hi20']))
+                    % (x['name'], x['code'], _bh, _bh * 1.03, RED, _bl, _f['hi20']))
     else:
         _pf += ('<div style="margin-top:8px;font-size:13px;font-weight:800;color:#51cf66;">'
                 '明日续抢</div><div style="color:%s;font-size:11.5px;line-height:1.6;">'
-                '这一批没有一只落在缩量锁筹、当天又没炒起来的位置上，续抢这档空着，别硬找。</div>' % GREY)
-        _lp = [x for x in items if (x['judge'] or {}).get('k') == '低位启动·别追']
-        if _lp:
-            _x = _lp[0]
-            _f = _x['facts']
-            _dev = ((_f['close'] / _f['ma5'] - 1) * 100.0) if _f['ma5'] else 0.0
+                '这一批没有一只落在地量刚突破、当天又没走远的位置上，这档空着，别硬找。</div>' % GREY)
+        _bp = [x for x in items if (x['judge'] or {}).get('k') == '地量突破·今日封板']
+        if _bp:
+            _bn = '、'.join('%s（平台 %.2f）' % (x['name'], (x.get('pat') or {}).get('bh', 0))
+                           for x in _bp[:4])
+            _pf += ('<div style="color:#ff922b;font-size:11.5px;line-height:1.6;margin-top:2px;">'
+                    '今天刚突破但已经封板的有 %s，明天竞价挂不进去，追也不该追。</div>' % _bn)
+        _op = [x for x in items if (x['judge'] or {}).get('k') == '地量突破·已走远'][:1]
+        if _op:
+            _x = _op[0]
+            _p = _x.get('pat') or {}
+            _dm = (_p.get('dm') or '')
+            _bk = (_p.get('brk') or '')
             _pf += ('<div style="color:#adb5bd;font-size:11.5px;line-height:1.6;margin-top:2px;">'
-                    '全批唯一量缩、位置不高的只有 %s，但今天一根涨了 %.0f%%、离 5 日线 %+.0f%%，'
-                    '是启动不是锁筹；明早不追，真回踩到 5 日线 %.2f 再谈接。</div>'
-                    % (_x['name'], (_f['day_pct'] or 0), _dev, _f['ma5']))
+                    '走得最远的是 %s：%s 地量、%s 放量过了 %.2f，到今收已经离平台 %+.0f%%，'
+                    '要接只能等它跌回 %.2f 一带。</div>'
+                    % (_x['name'], _dm[4:6] + '/' + _dm[6:8], _bk[4:6] + '/' + _bk[6:8],
+                       _p.get('bh', 0), _p.get('bpct', 0), (_p.get('bh', 0) or 0) * 1.03))
 
     if _hurt:
         _hurt_names = '；'.join('%s 竞价 %.2f 抢到、收盘 %+.1f%%'
@@ -35424,11 +35531,13 @@ def build_grab(date_str=None):
     foot = ('<div style="color:%s;font-size:11px;margin-top:8px;line-height:1.65;">'
             '抢筹分=量比(42)+竞价换手(28)+高开位置(30)，批次没给量比就按后两项算｜'
             '收益=09:25竞价价→当日收盘｜批次 %s<br>'
-            '天量天价=当日量≥60日最大量的85%%且位置≥75%%，或换手≥20%%且位置≥75%%；'
-            '缩量锁筹=连抢≥2天、当日量<60日最大量的70%%、累计换手≤20%%、位置≤60%%、'
-            '期间涨幅3~18%%、且当日涨幅≤7%%（当日涨过7%%的一律降为「低位启动·别追」）｜'
-            '连抢=当日量≥1.5×前5日均量、收盘跌幅不超过1%%往前数；换手按流通市值折流通股本算，'
-            '是筹码转手量，不是真持仓（主力净流入接口取不到，不拿它冒充）</div>'
+            '地量=近12根里量最小、且≤前5日均量的80%%；平台=地量前6根到地量那根的最高/最低，'
+            '宽超18%%不算平台；突破=地量后第一根阳线、收盘过平台上沿、量≥前5均1.3倍；'
+            '突破后离平台≥8%%判「已走远」，突破当天涨幅≥9.4%%判「今日封板」｜'
+            '天量天价=当日量≥60日最大量85%%且位置≥75%%，或换手≥20%%且位置≥75%%｜'
+            '连抢=当日量≥1.5×前5日均量、收盘跌幅不超过1%%往前数；'
+            '换手=当日成交量/流通股本，按流通市值折股本算，是筹码转手量不是真持仓'
+            '（主力净流入接口取不到，不拿它冒充）</div>'
             % (GREY, day))
 
     inner = head + body + _concl + _pf + foot
