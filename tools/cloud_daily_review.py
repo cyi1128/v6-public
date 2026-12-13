@@ -35544,6 +35544,549 @@ def build_grab(date_str=None):
     return _wrap(inner, '🎯', '竞价抢筹')
 
 
+_ZH_PRE = ('600', '601', '603', '605', '000', '001', '002', '003', '300', '301')
+_ZH_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/120.0 Safari/537.36')
+
+
+def _zh_get(url, ref='https://finance.sina.com.cn', tries=3, timeout=12):
+    """新浪接口取文本，失败退避重试；东财在本机被断连，全市场扫描只走新浪。"""
+    for _ in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': _ZH_UA, 'Referer': ref})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode('utf-8', 'ignore')
+        except Exception:
+            time.sleep(0.4)
+    return ''
+
+
+def _zh_data_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+
+
+def _zh_norm_em(x):
+    """东财 clist 一行 → 统一结构；缺字段返回 None。"""
+    try:
+        code = str(x['f12'])
+        mc = float(x['f21']) / 1e8
+        return dict(code=code, name=str(x['f14']), p=float(x['f2']), pct=float(x['f3']),
+                    t=float(x['f8']), mc=mc, amt=float(x['f6']) / 1e8,
+                    sec='%s.%s' % (int(x['f13']), code),
+                    sym=('sh' if code.startswith('6') else 'sz') + code)
+    except Exception:
+        return None
+
+
+def _zh_norm_sina(x):
+    try:
+        code = str(x['code'])
+        return dict(code=code, name=str(x['name']), p=float(x['trade']),
+                    pct=float(x['changepercent']), t=float(x['turnoverratio']),
+                    mc=float(x['nmc']) / 1e4, amt=float(x['amount']) / 1e8,
+                    sec=None, sym=('sh' if code.startswith('6') else 'sz') + code)
+    except Exception:
+        return None
+
+
+def _zh_list(day):
+    """全市场 A 股名单。云端（东财可达）走 clist，本地东财被断连时回退新浪行情中心。
+    按日缓存，避免 15:40 反复打全量接口。"""
+    fp = os.path.join(_zh_data_dir(), 'zhua_list_%s.json' % day.replace('-', ''))
+    if os.path.exists(fp):
+        try:
+            with open(fp, 'r', encoding='utf-8') as f:
+                _v = json.load(f)
+            if _v and len(_v) > 3000 and _v[0].get('p'):
+                return _v
+        except Exception:
+            pass
+    out = []
+    # 1) 东财
+    for pn in range(1, 21):
+        s = _zh_get('http://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=500&po=1&np=1&fltt=2'
+                    '&invt=2&fid=f12&fs=m:0+t:6,m:0+t:80,m:1+t:2'
+                    '&fields=f2,f3,f6,f8,f12,f13,f14,f21' % pn,
+                    ref='http://quote.eastmoney.com/', tries=2, timeout=12)
+        try:
+            j = json.loads(s) if s else {}
+        except Exception:
+            j = {}
+        d = (j.get('data') or {}) if isinstance(j, dict) else {}
+        diff = d.get('diff') or []
+        if isinstance(diff, dict):
+            diff = list(diff.values())
+        if not diff:
+            break
+        _n0 = len(out)
+        for x in diff:
+            _z = _zh_norm_em(x)
+            if _z:
+                out.append(_z)
+        if len(out) >= (d.get('total') or 0):
+            break
+        if len(out) == _n0:
+            break
+        time.sleep(0.1)
+    if len(out) < 3000:
+        out = []
+    # 2) 新浪兜底
+    if not out:
+        for p in range(1, 80):
+            s = _zh_get('https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/'
+                        'Market_Center.getHQNodeData?page=%d&num=100&sort=symbol&asc=1&node=hs_a'
+                        '&_s_r_a=page' % p, tries=2)
+            try:
+                j = json.loads(s) if s else []
+            except Exception:
+                j = []
+            if not j:
+                break
+            for x in j:
+                _z = _zh_norm_sina(x)
+                if _z:
+                    out.append(_z)
+            time.sleep(0.05)
+    if len(out) > 1000:
+        try:
+            with open(fp, 'w', encoding='utf-8') as f:
+                json.dump(out, f, ensure_ascii=False)
+        except Exception:
+            pass
+    print('[zhua] 名单 %d 只（%s）' % (len(out), '东财' if out and out[0].get('sec') else '新浪'))
+    return out
+
+
+def _zh_kline_map(day, items):
+    """日K批量取（140 根），当日缓存。东财可达就用东财（云端稳定），本机东财被断连则整批走新浪。
+    两个源都统一成 volume 单位=股。"""
+    fp = os.path.join(_zh_data_dir(), 'zhua_kline_%s.json' % day.replace('-', ''))
+    cache = {}
+    if os.path.exists(fp):
+        try:
+            with open(fp, 'r', encoding='utf-8') as f:
+                cache = json.load(f) or {}
+        except Exception:
+            cache = {}
+    codes = [x['code'] for x in items]
+    want = [x for x in items if not (isinstance(cache.get(x['code']), list)
+                                     and len(cache[x['code']]) >= 100)]
+    print('[zhua] 日K 缓存命中 %d，待取 %d' % (len(items) - len(want), len(want)))
+    if not want:
+        return cache
+
+    _probe = ''
+    _sec = want[0].get('sec') or '1.600000'
+    try:
+        _probe = _zh_get('http://push2his.eastmoney.com/api/qt/stock/kline/get?secid=%s'
+                         '&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'
+                         '&klt=101&fqt=1&end=20500101&lmt=20' % _sec,
+                         ref='http://quote.eastmoney.com/', tries=1, timeout=8)
+    except Exception:
+        _probe = ''
+    use_em = ('klines' in _probe)
+    print('[zhua] 日K 源=%s' % ('东财' if use_em else '新浪'))
+
+    def _em(sec):
+        s = _zh_get('http://push2his.eastmoney.com/api/qt/stock/kline/get?secid=%s'
+                    '&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'
+                    '&klt=101&fqt=1&end=20500101&lmt=140' % sec,
+                    ref='http://quote.eastmoney.com/', tries=2)
+        try:
+            arr = (json.loads(s) or {}).get('data', {}).get('klines') or []
+        except Exception:
+            arr = []
+        out = []
+        for ln in arr:
+            a = ln.split(',')
+            out.append({'d': a[0], 'o': float(a[1]), 'c': float(a[2]), 'h': float(a[3]),
+                        'l': float(a[4]), 'v': float(a[5]) * 100.0})
+        return out
+
+    def _sn(sym):
+        s = _zh_get('https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData'
+                    '?symbol=%s&scale=240&ma=no&datalen=140' % sym, tries=2)
+        try:
+            arr = json.loads(s) if s else []
+        except Exception:
+            arr = []
+        return [{'d': a['day'], 'o': float(a['open']), 'c': float(a['close']),
+                 'h': float(a['high']), 'l': float(a['low']), 'v': float(a['volume'])} for a in arr]
+
+    def _one(x):
+        try:
+            r = _em(x['sec']) if (use_em and x.get('sec')) else _sn(x['sym'])
+            return x['code'], r
+        except Exception:
+            return x['code'], []
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for code, rows in ex.map(_one, want):
+                if rows and len(rows) >= 60:
+                    cache[code] = rows
+    except Exception as e:
+        print('[zhua] 日K并发异常: %s' % repr(e)[:60])
+    try:
+        with open(fp, 'w', encoding='utf-8') as f:
+            json.dump(cache, f, ensure_ascii=False)
+    except Exception:
+        pass
+    _ok = len([1 for x in items if cache.get(x['code'])])
+    print('[zhua] 日K 合计 %d/%d 只到手' % (_ok, len(items)))
+    return cache
+
+
+def _zh_zhang(rows, shares):
+    """日K → 庄家痕迹六类 + 启动/回踩两类信号。返回 None 表示不入选。
+    量价口径全部现算：换手=成交量/流通股本，位置=距60日低的分位，空间=距60日高。"""
+    n = len(rows)
+    if n < 75 or not shares:
+        return None
+    rr = []
+    for i, r in enumerate(rows):
+        r = dict(r)
+        r['turn'] = r['v'] / shares * 100.0
+        r['pct'] = ((r['c'] / rows[i - 1]['c'] - 1) * 100.0) if i else 0.0
+        rr.append(r)
+    rows = rr
+    last = rows[-1]
+    c, o = last['c'], last['o']
+    cls = [r['c'] for r in rows]
+    vols = [r['v'] for r in rows]
+    _ma = lambda k: sum(cls[-k:]) / k
+    _av = lambda k: sum(vols[-k:]) / max(1, k)
+    ma5, ma10, ma20 = _ma(5), _ma(10), _ma(20)
+    v5, v10, v20 = _av(5), _av(10), _av(20)
+    hi60 = max(r['h'] for r in rows[-60:])
+    lo60 = min(r['l'] for r in rows[-60:])
+    pos = (c - lo60) / (hi60 - lo60 + 1e-9) * 100.0
+    space = (hi60 - c) / c * 100.0
+    t20 = sum(r['turn'] for r in rows[-20:])
+    hi20 = max(r['h'] for r in rows[-20:])
+    lo20 = min(r['l'] for r in rows[-20:])
+    amp20 = hi20 / lo20 - 1
+    win = [r['v'] for r in rows[-20:] if r['c'] >= r['o']]
+    los = [r['v'] for r in rows[-20:] if r['c'] < r['o']]
+    wr = (sum(win) / max(1, len(win)) / max(1e-9, sum(los) / max(1, len(los))) if win and los else 1.0)
+    t5pct = (c / cls[-6] - 1) * 100.0 if n > 6 else 0.0
+
+    R, note = [], {}
+    # 1 横盘吸筹：20 日振幅 ≤14%、阳线量比阴线量多 15%、20 日累计换手 30-260%、站上 ma20、位置 ≤62
+    if amp20 <= 0.14 and wr >= 1.15 and 30 <= t20 <= 260 and c >= ma20 * 0.985 and pos <= 62:
+        R.append('横盘吸筹')
+        note['acc'] = [round(lo20, 2), round(hi20, 2), round(t20)]
+    # 2 黄金坑：坑前 15 根平台宽 ≤18%、坑深 4-13%、坑内 3 根量 ≤0.62×20日均、已收回平台低点之上
+    pit = None
+    for i in range(max(15, n - 40), n - 1):
+        ph = max(x['h'] for x in rows[i - 15:i])
+        pl = min(x['l'] for x in rows[i - 15:i])
+        if pl <= 0 or ph / pl - 1 > 0.18:
+            continue
+        if rows[i]['l'] < pl * 0.96 and rows[i]['l'] > pl * 0.87:
+            pv = [rows[j]['v'] for j in range(i, min(n, i + 3))]
+            if sum(pv) / len(pv) <= 0.62 * v20 and c > pl * 1.005 and c <= pl * 1.35:
+                pit = (rows[i]['d'], round(rows[i]['l'], 2), round(pl, 2),
+                       round(rows[i]['v'] / (v20 or 1), 2))
+                break
+    if pit:
+        R.append('黄金坑')
+        note['pit'] = pit
+    # 3 老鸭头：ma5>ma10>ma20 且 ma20 抬头；冲高后缩量回调不破 ma10；今日收上 ma5 且逼向前高
+    hii = max(range(n - 20, n - 1), key=lambda i: rows[i]['h'])
+    if hii < n - 2:
+        loi = min(range(hii + 1, n), key=lambda i: rows[i]['l'])
+        peak, trough = rows[hii]['h'], rows[loi]['l']
+        pre_v = sum(rows[j]['v'] for j in range(max(0, hii - 5), hii + 1)) / (min(hii, 5) + 1)
+        back_v = sum(rows[j]['v'] for j in range(hii + 1, loi + 1)) / max(1, loi - hii)
+        if (ma5 > ma10 > ma20 and ma20 > sum(cls[-25:-8]) / 17
+                and trough <= ma10 * 0.995 and trough >= peak * 0.84
+                and back_v <= pre_v * 0.72 and c >= ma5 and peak * 0.93 <= c <= peak * 1.02):
+            R.append('老鸭头')
+            note['duck'] = [round(peak, 2), round(trough, 2), round(back_v / (pre_v or 1), 2)]
+    # 4 试盘：近 8 根出现上影 ≥1.5 倍实体、量 ≥2×10日均、当日涨幅 ≤4.5%、收在 ma10 上
+    for i in range(max(0, n - 8), n):
+        r = rows[i]
+        body = abs(r['c'] - r['o']) + 1e-9
+        up = r['h'] - max(r['c'], r['o'])
+        if up / body >= 1.5 and r['v'] >= 2.0 * v10 and r['pct'] <= 4.5 and r['c'] >= ma10:
+            R.append('试盘')
+            note['test'] = [r['d'], round(r['v'] / (v10 or 1), 2)]
+            break
+    # 5 缩量洗盘：近 12 根单日跌 ≥4% 但量 ≤0.62×10日均，3 日内收回，今日仍在 ma20 上
+    for i in range(max(0, n - 12), n - 1):
+        r = rows[i]
+        if r['pct'] <= -4 and r['v'] <= 0.62 * v10:
+            later = rows[i + 1:min(n, i + 4)]
+            if later and max(x['h'] for x in later) >= r['o'] and c > ma20 * 0.99:
+                R.append('缩量洗盘')
+                note['wash'] = [r['d'], round(r['pct'], 1), round(r['v'] / (v10 or 1), 2)]
+                break
+    # 6 控盘：20 日振幅 ≤9% 且累计换手 40-190%（筹码在窄区间里反复转手）
+    if amp20 <= 0.09 and 40 <= t20 <= 190 and c >= ma20 * 0.99:
+        R.append('控盘')
+        note['lock'] = [round(amp20 * 100, 1), round(t20)]
+
+    # 硬闸：不许高位、不许没空间、不许已经涨了、不许今天放量下跌
+    if pos > 78 or space < 8 or t5pct > 15:
+        return None
+    if last['pct'] <= -1.5 and last['v'] >= 1.0 * v5:
+        return None
+    # 近 4 根里找一次放量阳过前 10 根高（不是只认今天，突破后缩量回踩也算在启动段里）
+    brk = None
+    for i in range(max(0, n - 4), n):
+        r = rows[i]
+        if r['c'] > r['o'] and r['pct'] >= 2.0:
+            pv5 = sum(vols[max(0, i - 5):i]) / max(1, min(5, i))
+            ph10 = max(x['h'] for x in rows[max(0, i - 10):i])
+            if r['v'] >= 1.6 * pv5 and r['c'] >= ph10 * 0.995:
+                brk = (i, r, round(r['v'] / (pv5 or 1), 2), ph10)
+    s1 = bool(brk) and c >= brk[1]['o'] and (brk[0] == n - 1 or last['v'] <= 1.35 * v5)
+    s2 = (last['v'] <= 0.85 * v5 and -4.5 <= last['pct'] <= 1.0 and c >= ma10 * 0.99
+          and (hi20 - c) / c <= 0.14)
+    klass = ''
+    if s1 and ('横盘吸筹' in R or '黄金坑' in R or '老鸭头' in R or '控盘' in R
+               or '缩量洗盘' in R or '试盘' in R):
+        klass = 'A'
+    elif s2 and ('黄金坑' in R or '老鸭头' in R or '缩量洗盘' in R or '横盘吸筹' in R):
+        klass = 'B'
+    if not R or not klass:
+        return None
+    sc = 0
+    for k, p in (('横盘吸筹', 25), ('黄金坑', 24), ('老鸭头', 22), ('控盘', 18),
+                 ('缩量洗盘', 12), ('试盘', 10)):
+        if k in R:
+            sc += p
+    sc = min(sc, 58) + (26 if klass == 'A' else 20) + round((78 - pos) / 78 * 16)
+    if brk:
+        sc += max(0, 3 - (n - 1 - brk[0])) * 2 + (8 if brk[0] == n - 1 else 0)
+    return dict(t=R, cls=klass, sc=sc, pos=round(pos, 0), space=round(space, 0),
+                amp=round(amp20 * 100, 0), wr=round(wr, 2), t20=round(t20, 0),
+                pct=round(last['pct'], 2), c=c, d=last['d'],
+                v5r=round(last['v'] / (v5 or 1), 2), v10r=round(last['v'] / (v10 or 1), 2),
+                turn=round(last['turn'], 2), hi60=hi60, lo60=lo60, hi20=hi20, lo20=lo20,
+                ma5=ma5, ma10=ma10, ma20=ma20, t5pct=round(t5pct, 1), note=note,
+                brk=([brk[1]['d'], round(brk[1]['c'], 2), round(brk[1]['pct'], 1), brk[2],
+                      round(brk[3], 2)] if brk else None))
+
+
+def _zh_levels(r):
+    """给三档可执行价：回踩接的位、跌破作废的位、到顶先减的位。
+    三档必须拉开梯度：回踩低于现价 1-7%，止损在回踩下方 3-4%，目标至少在现价上方 3%。"""
+    note = r.get('note') or {}
+    c = r['c']
+    ma10, ma20, hi20 = r['ma10'], r['ma20'], r['hi20']
+    sup, res, why = ma10, hi20, 'ma10'
+    if '黄金坑' in r['t'] and note.get('pit'):
+        _d, plo, plat, _v = note['pit']
+        if plat * 0.995 < c:
+            sup = max(sup, plat * 0.995)
+        why = '坑上沿'
+    if '横盘吸筹' in r['t'] and note.get('acc'):
+        lo, hi, _t = note['acc']
+        if lo < c:
+            sup = max(sup, lo)
+        res = min(res, hi)
+        why = '箱底'
+    if '老鸭头' in r['t'] and note.get('duck'):
+        peak, trough, _v = note['duck']
+        if trough < c:
+            sup = max(sup, trough)
+        res = min(res, peak)
+        why = '鸭颈线'
+    if '控盘' in r['t'] and note.get('acc'):
+        lo, hi, _t = note['acc']
+        res = min(res, hi)
+    if sup >= c * 0.99:
+        sup = c * 0.965
+    if sup > c * 0.985:
+        sup = min(ma10, c * 0.97)
+        if sup >= c * 0.985:
+            sup = c * 0.965
+    if sup < c * 0.93:
+        sup = c * 0.955
+    stop = sup * 0.96
+    _cand = [ma20]
+    if note.get('pit'):
+        _cand.append(note['pit'][1])
+    if note.get('duck'):
+        _cand.append(note['duck'][1])
+    _cand = [x for x in _cand if 0 < x < sup * 0.995]
+    if _cand:
+        stop = max(stop, max(_cand))
+    if stop >= sup * 0.985:
+        stop = sup * 0.97
+    if res <= c * 1.03:
+        res = c * 1.08
+    return round(sup, 2), round(stop, 2), round(res, 2), why
+
+
+def _zh_card(r, theme=''):
+    _col = '#51cf66' if r['cls'] == 'A' else '#ffd43b'
+    _sup, _stop, _res, _why = _zh_levels(r)
+    _badges = ''.join(
+        '<span style="background:#243043;color:%s;font-size:10px;padding:1px 5px;border-radius:4px;'
+        'margin-right:4px;">%s</span>'
+        % ('#63e6be' if k in ('横盘吸筹', '黄金坑', '老鸭头', '控盘') else '#ffa94d', k) for k in r['t'])
+    _ln1 = ('<div style="font-size:13px;font-weight:800;color:#e9ecef;">%s <span style="color:#5c6b80;'
+            'font-size:11px;font-weight:400;">%s</span> <span style="background:#1e2a3a;color:#ffd43b;'
+            'font-size:10.5px;padding:1px 6px;border-radius:4px;">%d分</span> %s</div>'
+            % (r['name'], r['code'], r['sc'], _badges))
+    _ln2 = ('<div style="font-size:11.5px;color:#adb5bd;line-height:1.6;margin-top:1px;">'
+            '现价 <b style="color:%s;">%.2f</b>（%+.2f%%）｜流通 %.0f 亿｜位置 %.0f%%｜空间 %.0f%%'
+            '｜量 %.2f×5均 / %.2f×10均｜换手 %.1f%%｜20日累计换手 %.0f%%</div>'
+            % ((RED if r['pct'] >= 0 else GREEN), r['c'], r['pct'], r['mc'], r['pos'], r['space'],
+               r['v5r'], r['v10r'], r['turn'], r['t20']))
+    _ln3 = ('<div style="font-size:11.5px;color:#63e6be;line-height:1.6;">'
+            '回踩 <b>%.2f</b>（%s）不破再谈｜跌破 <b style="color:#ff6b6b;">%.2f</b> 划掉'
+            '｜到 <b>%.2f</b> 先减</div>' % (_sup, _why, _stop, _res))
+    _tail4 = []
+    if r.get('brk'):
+        _b = r['brk']
+        _tail4.append('放量阳 %s 收 %.2f（%+.1f%%）量 %.2f×前5均'
+                      % (_b[0][5:].replace('-', '/'), _b[1], _b[2], _b[3]))
+    if theme:
+        _tail4.append('题材 ' + theme)
+    _ln4 = ('<div style="font-size:11px;color:#b9a7ff;line-height:1.55;">%s</div>'
+            % ' · '.join(_tail4)) if _tail4 else ''
+    return ('<div style="background:#161c27;border-left:3px solid %s;padding:5px 9px;margin:2px 0;'
+            'border-radius:0 5px 5px 0;">%s%s%s%s</div>' % (_col, _ln1, _ln2, _ln3, _ln4))
+
+
+def build_zhua(date_str=None):
+    """庄家痕迹（15:40）：不看竞价，直接从全市场日K里找放量涨、缩量跌、黄金坑、老鸭头，
+    看有没有资金在横盘吸筹/打压洗盘/试盘控盘的痕迹，再按「刚放量过前高」和「缩量回踩」
+    两类给可执行价位。东财接口在本机断连，行情全走新浪。"""
+    _day0 = date_str or os.environ.get('ZHU_DATE') or _bj_now().strftime('%Y-%m-%d')
+    try:
+        _raw = _zh_list(_day0)
+    except Exception as e:
+        print('[zhua] 名单异常: %s' % repr(e)[:60])
+        _raw = []
+    if not _raw:
+        return _wrap('<div style="margin-top:8px;color:#e2e8f0;font-size:13px;line-height:1.7;">'
+                     '全市场名单这一次没取到，这一档不出票（不是没票，是数据没到手，不摆 0 糊弄）。</div>',
+                     '🐋', '庄家痕迹')
+    _all = len(_raw)
+    cand = []
+    for x in _raw:
+        _c = str(x.get('code') or '')
+        _nm = str(x.get('name') or '')
+        if not _c.startswith(_ZH_PRE) or 'ST' in _nm or '退' in _nm:
+            continue
+        try:
+            _p = float(x['p']); _pct = float(x['pct'])
+            _t = float(x['t']); _mc = float(x['mc'])
+            _amt = float(x['amt'])
+        except Exception:
+            continue
+        if (2.5 <= _p <= 80 and -4.5 <= _pct <= 7.6 and 0.8 <= _t <= 26
+                and 20 <= _mc <= 300 and _amt >= 0.6):
+            cand.append(x)
+    try:
+        km = _zh_kline_map(_day0, cand)
+    except Exception as e:
+        print('[zhua] 日K异常: %s' % repr(e)[:60])
+        km = {}
+    hits, _lastd = [], ''
+    for x in cand:
+        _c = str(x['code'])
+        _rows = km.get(_c)
+        if not _rows:
+            continue
+        try:
+            _sh = float(x['mc']) * 1e8 / float(x['p'])
+        except Exception:
+            continue
+        try:
+            _a = _zh_zhang(_rows, _sh)
+        except Exception:
+            continue
+        if not _a:
+            continue
+        _a.update(code=_c, name=str(x['name']).replace(' ', ''),
+                  mc=round(float(x['mc']), 1))
+        hits.append(_a)
+        _lastd = _a['d']
+    if not hits:
+        return _wrap('<div style="margin-top:8px;color:#e2e8f0;font-size:13px;line-height:1.7;">'
+                     '今天全市场没有一只同时满足「痕迹成立 + 位置不高 + 还没走远」，这档空着，'
+                     '不硬凑票给你。</div>', '🐋', '庄家痕迹')
+
+    try:
+        with ThreadPoolExecutor(max_workers=6) as _ex:
+            _fs = {_ex.submit(_concept_of, h['code']): h for h in hits}
+            for _f in as_completed(_fs, timeout=25):
+                try:
+                    _c = _f.result() or {}
+                except Exception:
+                    continue
+                _bd = [b for b in (_c.get('boards') or []) if b][:2]
+                _s = '·'.join(b.replace('概念', '') for b in _bd)
+                _fs[_f]['theme'] = _s[:20]
+    except Exception as e:
+        print('[zhua] 题材并行异常: %s' % repr(e)[:50])
+
+    _A = sorted([h for h in hits if h['cls'] == 'A'], key=lambda x: -x['sc'])[:12]
+    _B = sorted([h for h in hits if h['cls'] == 'B'], key=lambda x: -x['sc'])[:10]
+    _more = len(hits) - len(_A) - len(_B)
+
+    head = ('<div style="font-size:12px;color:%s;line-height:1.7;">'
+            '全市场 <b style="color:#e9ecef;">%d</b> 只 → 过粗筛 <b style="color:#e9ecef;">%d</b> 只'
+            ' → 日K逐只算形态，痕迹成立 <b style="color:#e9ecef;">%d</b> 只（数据截至 %s）</div>'
+            '<div style="font-size:12px;color:%s;line-height:1.7;margin-top:2px;">'
+            '放量过前高的 <b style="color:#51cf66;">%d</b> 只｜缩量回踩的 <b style="color:#ffd43b;">%d</b> 只'
+            '｜这里只按结构和量，不看竞价、不看龙虎榜</div>'
+            % (GREY, _all, len(cand), len(hits), _lastd or '—', GREY,
+               len([h for h in hits if h['cls'] == 'A']), len([h for h in hits if h['cls'] == 'B'])))
+
+    body = ''
+    if _A:
+        body += ('<div style="margin-top:9px;font-size:13px;font-weight:800;color:#51cf66;">'
+                 '放量过前高·还没走远（%d 只）</div>'
+                 '<div style="color:%s;font-size:11px;line-height:1.55;margin-bottom:1px;">'
+                 '近 4 根里出过一根放量阳、收回过前 10 根高，今天没跌回那根阳线的开盘，也没放到天量。'
+                 '这种是刚点火的，回踩不破就是位置。</div>' % (len(_A), GREY))
+        body += ''.join(_zh_card(x, x.get('theme', '')) for x in _A)
+    if _B:
+        body += ('<div style="margin-top:9px;font-size:13px;font-weight:800;color:#ffd43b;">'
+                 '缩量回踩·痕迹还在（%d 只）</div>'
+                 '<div style="color:%s;font-size:11px;line-height:1.55;margin-bottom:1px;">'
+                 '今天量缩到 5 日均量的 85%% 以下、跌幅不深、站在 ma10 上，坑或鸭头或吸筹的痕迹没坏。'
+                 '这种是还没拉、但主力还在场里。</div>' % (len(_B), GREY))
+        body += ''.join(_zh_card(x, x.get('theme', '')) for x in _B)
+
+    _tail = ''
+    if _A:
+        _t = _A[0]
+        _tail += ('<div style="margin-top:8px;font-size:12.5px;font-weight:800;color:#51cf66;">'
+                  '明天最值得盯的一只</div>'
+                  '<div style="font-size:11.5px;color:#e9ecef;line-height:1.7;">'
+                  '<b>%s</b> %s，现价 %.2f，%s。开盘不冲高就等回踩 %.2f，'
+                  '跌破 %.2f 当天不碰；过了 %.2f 再考虑要不要减。</div>'
+                  % (_t['name'], _t['code'], _t['c'], '、'.join(_t['t']),
+                     *(_zh_levels(_t)[:3])))
+    if _more > 0:
+        _tail += ('<div style="color:%s;font-size:11px;line-height:1.6;margin-top:5px;">'
+                  '还有 %d 只痕迹对但分数不够，没往下列，别去凑数。</div>' % (GREY, _more))
+
+    foot = ('<div style="color:%s;font-size:11px;margin-top:8px;line-height:1.65;">'
+            '范围：沪深主板+创业板，剔除 ST/退市/科创/北交所｜粗筛：价 2.5-80、涨跌幅 -4.5~+7.6%%、'
+            '换手 0.8-26%%、流通市值 20-300 亿、成交额 ≥0.6 亿<br>'
+            '硬闸：位置 ≤78%%（位置=收盘在 60 日高低区间里的分位）、距 60 日高 ≥8%%、近 5 日涨幅 ≤15%%，'
+            '今天放量下跌（跌超 1.5%% 且量 ≥5 日均）一律不进｜'
+            '横盘吸筹=20 日振幅 ≤14%%、阳线均量比阴线多 15%%、20 日累计换手 30-260%%、站上 ma20；'
+            '黄金坑=坑前平台宽 ≤18%%、坑深 4-13%%、坑内 3 根量 ≤0.62×20 日均、已收回平台低点上方；'
+            '老鸭头=ma5>ma10>ma20 且 ma20 抬头、冲高后缩量回调不破 ma10、今日收上 ma5 且逼向前高 93%%；'
+            '试盘=近 8 根上影 ≥1.5 倍实体、量 ≥2×10 日均、当天涨幅 ≤4.5%%、收在 ma10 上；'
+            '缩量洗盘=近 12 根单日跌 ≥4%% 但量 ≤0.62×10 日均、3 日内收回；'
+            '控盘=20 日振幅 ≤9%% 且累计换手 40-190%%<br>'
+            '突破=近 4 根里一根阳线涨 ≥2%%、量 ≥1.6×前 5 均、收盘过前 10 根高；'
+            '换手=当日成交量/流通股本（按流通市值折股本算），是筹码转手量不是真持仓；'
+            '主力净流入接口在这台机器上取不到，不拿它冒充控盘</div>' % GREY)
+
+    return _wrap(head + body + _tail + foot, '🐋', '庄家痕迹')
+
 def build_pool():
     """双池选股（收盘后）：周期池 + 五日线池，逐条按用户 2026-11-22 给的条件硬算。"""
     bj = _bj_now()
@@ -35641,7 +36184,7 @@ BUILDERS['newsfire'] = build_newsfire
 BUILDERS['risk'] = build_risk
 BUILDERS['darkline'] = build_darkline
 BUILDERS['pulse'] = build_pulse
-BUILDERS['pool'] = build_grab   # 2026-12-12 双池选股 → 竞价抢筹（build_pool 源码保留可回退)
+BUILDERS['pool'] = build_zhua   # 2026-12-13 竞价抢筹 → 庄家痕迹（build_grab/build_pool 源码全部保留可回退）
 BUILDERS['atrack'] = build_auction_track   # 17:00 竞价账本·15日跟踪（2026-11-29 新增）
 BUILDERS['break'] = build_break   # 盘中突发实时（2026-11-30 新增）
 BUILDERS['idx30'] = build_index_profile   # 指数四度空间·半小时档（2026-12-03 新增）
