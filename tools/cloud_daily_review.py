@@ -25986,8 +25986,8 @@ def _wr_ok(x):
     return True
 
 
-def _wr_one(x, kind, sec_pct=None):
-    """个股量价异动一行：名称(代码) 现价 涨跌 量比 换手 + 一句按量比/换手/位置三档拼出的判读。
+def _wr_one(x, kind, sec_pct=None, pe_st=None):
+    """个股量价异动一行：名称(代码) 现价 涨跌 量比 换手 静态PE + 一句按量比/换手/位置/估值四档拼出的判读。
     判读句由事实片段拼装（每票分支组合不同），不写一句万能模板。"""
     _nm = str(x.get('name') or '')
     _cd = str(x.get('code') or '')
@@ -26004,10 +26004,30 @@ def _wr_one(x, kind, sec_pct=None):
         _q.append('现价 %.2f' % _p)
     if _lb > 0:
         _q.append('量比 %.1f' % _lb)
-    if _tn > 0:
-        _q.append('换手 %.1f%%' % _tn)
+    # 换手不进数据行：判读句里每条都带换手（up 讲筹码松紧、dn 讲恐慌/没人接），
+    # 数据行塞 4 个字段在微信 375 宽必然折行，浪费纵向空间（用户 2026-12-13 明确反对）。
+    try:
+        _ps = float(pe_st) if pe_st is not None else 0.0
+    except Exception:
+        _ps = 0.0
+    # 静态 PE 不进数据行：微信 375 宽下第四项必然折出单独一行（用户反对纵向浪费），
+    # 改为判读句行首的估值锚，视觉更醒目、高度不增。
+    if abs(_ps) > 0:
+        _ps_html = '<b style="color:%s;">静PE %.1f</b>　' % (GOLD, _ps)
+    else:
+        _ps_html = ''
     if sec_pct is not None:
         _q.append('板块 %+.1f%%' % sec_pct)
+    _psay = ''
+    if abs(_ps) > 0:
+        # 只有估值处在极端才占判读字数（行首已给数值，这里不重复数字）：
+        # 亏钱（PE 负）、PE 60 倍以上。15~60 倍属正常区间，不再复述。
+        if _ps <= 0:
+            _psay = '上年是亏的，估值不成立，只看筹码'
+        elif _ps >= 120:
+            _psay = '这个估值买的是预期不是业绩'
+        elif _ps >= 60:
+            _psay = '这个估值只能当短线做'
     _say = ''
     if kind == 'up':
         _bits = [('量比 %.1f 倍是最猛一档放量' if _lb >= 4.0 else '量比 %.1f 倍温和放量') % _lb]
@@ -26036,9 +26056,19 @@ def _wr_one(x, kind, sec_pct=None):
             _act = '等它重新吃掉 %.2f 再动，别在半路接' % _hi
         else:
             _act = '回踩 %.2f 不破再上' % (_p * 0.985)
-        _say = '，'.join(_bits) + '；' + _act
+        _say = '，'.join(_bits) + '；' + ((_psay + '，') if _psay else '') + _act
     elif kind == 'dn':
         _bits = []
+        _psay_dn = ''
+        if abs(_ps) > 0:
+            if _ps <= 0:
+                _psay_dn = '上年是亏的，没有估值托底，反弹只是给你逃命'
+            elif _ps < 15:
+                _psay_dn = '估值很低，砸成这样是情绪不是基本面'
+            elif _ps < 40:
+                _psay_dn = '估值不算贵，但趋势坏了估值护不住'
+            else:
+                _psay_dn = '这个估值还这么砸，说明业绩预期在被砍'
         if _pct <= -9.5:
             _bits.append('跌停 %+.1f%%' % _pct)
         else:
@@ -26055,14 +26085,15 @@ def _wr_one(x, kind, sec_pct=None):
             _act = '日内低 %.2f 破了还有一轮，手上有的先减' % _lo
         else:
             _act = '别去接'
-        _say = '，'.join(_bits) + '；' + _act
+        _say = '，'.join(_bits) + '；' + ((_psay_dn + '，') if _psay_dn else '') + _act
     _row = ('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">'
             '<b style="color:#fff;">%s</b><span style="color:%s;">(%s)</span> '
             '<b style="color:%s;">%+.1f%%</b> <span style="color:%s;">%s</span></div>'
-            % (_nm, GREY, _cd, _c, _pct, GREY, '　'.join(_q)))
+            % (_nm, GREY, _cd, _c, _pct, GREY,
+               '　'.join('<span style="white-space:nowrap;">%s</span>' % x for x in _q)))
     if _say:
-        _row += ('<div style="font-size:12px;color:#9aa4b8;line-height:1.5;margin:0 0 3px 8px;">%s</div>'
-                 % _say)
+        _row += ('<div style="font-size:12px;color:#9aa4b8;line-height:1.5;margin:0 0 3px 8px;">%s%s</div>'
+                 % (_ps_html, _say))
     return _row
 
 
@@ -26230,15 +26261,27 @@ def _watch_radar_html(sn, rows_up, rows_dn, mem=None, days=None, mlabel='', msco
             if str(x.get('n') or '') and _wr_ok({'name': x.get('n'), 'code': x.get('c')})]
     _zbp.sort(key=lambda z: -int(z.get('zbc') or 0))
 
+    # 静态估值（腾讯 f[53]=总市值/上年年报归母，2026-12-13 已用年报自算核对）：
+    # 只给卡面真正展示的最多 6 只批量取一次，取不到就整行不带 PE，不摆 0 不写"未取"。
+    _vmap = {}
+    try:
+        _vc = [str(x.get('code') or '') for x in (_up[:2] + _dn[:2])]
+        _vc += [str(x.get('c') or '') for x in _zbp[:2]]
+        _vmap = _qt_batch([c for c in _vc if c])
+    except Exception as _ve:
+        print('[watch-radar] 估值批取异常: %s' % repr(_ve)[:50])
+
     _H.append(_SECST % (TEAL, '⚡ 个股 · 谁在放量拉，谁在放量砸'))
     for x in _up[:2]:
-        _H.append(_wr_one(x, 'up', _secpct(x)))
+        _H.append(_wr_one(x, 'up', _secpct(x),
+                          (_vmap.get(str(x.get('code') or '')) or {}).get('pe_st')))
     if not _up:
         _H.append('<div style="font-size:12px;color:%s;line-height:1.55;margin-top:3px;">'
                   '放量拉升：这一档 0 只（涨幅榜 %d 只里，2%%~7%%、量比 2 倍以上、'
                   '成交 2 亿以上的一条没有）</div>' % (GREY, len(rows_up or [])))
     for x in _dn[:2]:
-        _H.append(_wr_one(x, 'dn', _secpct(x)))
+        _H.append(_wr_one(x, 'dn', _secpct(x),
+                          (_vmap.get(str(x.get('code') or '')) or {}).get('pe_st')))
     if not _dn:
         _H.append('<div style="font-size:12px;color:%s;line-height:1.55;margin-top:3px;">'
                   '放量杀跌：这一档 0 只（跌幅榜 %d 只里，-2%% 以下、量比 1.2 倍以上、'
@@ -26252,10 +26295,12 @@ def _watch_radar_html(sn, rows_up, rows_dn, mem=None, days=None, mlabel='', msco
                 '看它明天能不能回封再说' % _zbc) if _zbc else '封上之后炸开，封单在撤'
         if _sec:
             _say = _sec + '｜' + _say
+        _pv = (_vmap.get(_cd) or {}).get('pe_st')
+        _pe_tag = (' <span style="color:%s;">静PE&nbsp;%.1f</span>' % (GREY, _pv)) if _pv and abs(_pv) > 0 else ''
         _H.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">'
                   '<b style="color:#fff;">%s</b><span style="color:%s;">(%s)</span>'
-                  ' <span style="color:%s;">炸板</span></div>'
-                  % (_nm, GREY, _cd, GOLD))
+                  ' <span style="color:%s;">炸板</span>%s</div>'
+                  % (_nm, GREY, _cd, GOLD, _pe_tag))
         _H.append('<div style="font-size:12px;color:#9aa4b8;line-height:1.5;margin:0 0 3px 8px;">%s</div>'
                   % _say)
     _H.append('</div>')
@@ -33574,7 +33619,11 @@ def _qt_batch(codes, chunk=50):
                           'amount': _fv(37) * 10000.0, 'high': _fv(33), 'low': _fv(34), 'avg': _avg,
                           # 2026-11-30 估值层：腾讯原始字段实测（88 段）
                           #   f[39]=市盈率TTM  f[52]=市盈率(动)  f[46]=市净率  f[45]=总市值(亿)  f[44]=流通市值(亿)
-                          'pe': _fv(39), 'pe_dyn': _fv(52), 'pb': _fv(46), 'tcap': _fv(45)}
+                          'pe': _fv(39), 'pe_dyn': _fv(52), 'pb': _fv(46), 'tcap': _fv(45),
+                          # 2026-12-13 静态估值层：f[53]=市盈率(静)，口径=总市值/上年年报归母。
+                          # 实测核对：华电能源 165.29 = 330.53亿/1.9997亿；春秋电子 22.26 = 63.41亿/2.8490亿。
+                          # 注意 f[39] 是 TTM（iFinD 校准 92.0233/57.8425 完全一致），不是静态，别混用。
+                          'pe_st': _fv(53)}
     return out
 
 
