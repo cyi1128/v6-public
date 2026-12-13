@@ -3803,6 +3803,9 @@ def _clist_losers():
                     'code': code, 'name': str(x.get('f14', '')).strip(),
                     'price': float(x.get('f2') or 0), 'pct': float(x.get('f3') or 0),
                     'turn': float(x.get('f8') or 0), 'lb': float(x.get('f10') or 0),
+                    'amount': float(x.get('f6') or 0),
+                    'high': float(x.get('f15') or 0), 'low': float(x.get('f16') or 0),
+                    'prev': float(x.get('f18') or 0), 'fcap': _mv_yi(x.get('f21')),
                     'industry': _safe_industry(x.get('f127')),
                 })
             except Exception:
@@ -25154,6 +25157,18 @@ def build_watch():
           f'conservative={health["conservative"]} confidence={health["confidence"]}')
     _bias = mlabel if mlabel in ('偏空',) else ('偏空' if mscore < 40 else '震荡')
     _dsrc = 'eastmoney' if health['confidence'] == '高' else ('cache' if health['confidence'] == '中' else 'eastmoney_abnormal')
+    # —— 2026-12-13 用户整改：异动卡先给「大盘 / 板块 / 个股」三段雷达，再给买点票；
+    #     没买点也不再静默，改推雷达（25 分钟冷却，避免 15 分钟档刷屏）。
+    #     构造放在所有提前 return 之前，保证退潮卡/板块启动卡/观察卡/新闻卡都带着盘面全景。——
+    _snw0 = _sn_brief(idx, d, mscore, mlabel)
+    _radar = ''
+    try:
+        _radar = _watch_radar_html(_snw0, _rows_b, _clist_losers(), mem=mem, days=days,
+                                   mlabel=mlabel, mscore=mscore)
+        print('[watch-radar] 三段雷达 %d 字符' % len(_radar))
+    except Exception as _re:
+        print('[watch-radar] 构建异常:', repr(_re)[:80])
+        _radar = ''
     # 退潮反向卡（独立于共振命中：曾推过正面卡且当前红盘<2）
     for _rtheme, _rprev in _detect_retreat(_rows_b, fired, today):
         print(f'[board] 退潮检测: {_rtheme} 红盘<2（此前{_rprev}）→ 推反向观察卡')
@@ -25164,7 +25179,7 @@ def build_watch():
                                     f'{_rtheme} 退潮：龙头炸板/红盘不足 2 只/资金撤离', _rprev,
                                     [], '红盘家数不足2只（代码统计）', '转弱事实已成立，具体动作见本卡 AI 判读',
                                     [], _dsrc, [], _board_reverse_card(_rtheme, _rprev)))
-        return _wrap(f'<div style="color:{RED};font-size:14px;font-weight:700;">↩️ {_bj_now().strftime("%H:%M")} 板块退潮 · 退出提醒</div>{_board_reverse_card(_rtheme, _rprev)}',
+        return _wrap(_radar + f'<div style="color:{RED};font-size:14px;font-weight:700;">↩️ {_bj_now().strftime("%H:%M")} 板块退潮 · 退出提醒</div>{_board_reverse_card(_rtheme, _rprev)}',
                      '↩️', '板块退潮提醒')
     if health['confidence'] != '低':
         board = _board_start(_rows_b, _bias, min_cnt=3 + (1 if health['conservative'] else 0),
@@ -25198,14 +25213,14 @@ def build_watch():
                                                 '转弱事实已成立，具体动作见本卡 AI 判读',
                                                 [], _dsrc, board.get('dirty', []),
                                                 _board_reverse_card(board['sec'], '发酵/高潮')))
-                    return _wrap(f'<div style="color:{RED};font-size:14px;font-weight:700;">↩️ {_bj_now().strftime("%H:%M")} 板块退潮 · 退出提醒</div>{_board_reverse_card(board["sec"], "发酵/高潮")}',
+                    return _wrap(_radar + f'<div style="color:{RED};font-size:14px;font-weight:700;">↩️ {_bj_now().strftime("%H:%M")} 板块退潮 · 退出提醒</div>{_board_reverse_card(board["sec"], "发酵/高潮")}',
                                  '↩️', '板块退潮提醒')
                 fired.add(key)
                 al['fired'] = list(fired)[-200:]
                 save_alerts(al)
                 _emotion = sentiment(idx, d)[0]
                 _card = _board_card(board, mscore, mlabel, confidence=health['confidence'], lifecycle=_lc, data_source=_dsrc, rows=_rows_b)
-                return _wrap(f'{_card}{pos_cap_line(_emotion, None, mscore)}',
+                return _wrap(_radar + f'{_card}{pos_cap_line(_emotion, None, mscore)}',
                              '🚀', '板块启动提醒')
     else:
         print('[board] confidence=低（数据异常且无缓存），禁推板块观察/启动卡')
@@ -25248,7 +25263,7 @@ def build_watch():
                     if not _card:
                         print('[board] LLM 未返回且已禁规则版，不推板块观察卡')
                         return None
-                    return _wrap(f'<div style="color:{TEAL};font-size:14px;font-weight:700;">👀 {_bj_now().strftime("%H:%M")} 板块观察 · 市场{mlabel}({mscore}分)</div>{_card}{pos_cap_line(_emotion, None, mscore)}',
+                    return _wrap(_radar + f'<div style="color:{TEAL};font-size:14px;font-weight:700;">👀 {_bj_now().strftime("%H:%M")} 板块观察 · 市场{mlabel}({mscore}分)</div>{_card}{pos_cap_line(_emotion, None, mscore)}',
                                  '👀', '板块观察')
                 else:
                     print(f'[board] 早期观察 {early["sec"]} 生命周期={_lc2}，跳过观察卡')
@@ -25384,9 +25399,28 @@ def build_watch():
                          + _lead_html
                          + '<div style="color:' + TEAL + ';font-size:12px;margin-top:6px;">👉 ' + ('板块已动，盯龙头，破-3%走' if item['merged'] else '暂未动，先加自选，板块放量再跟') + '</div></div>')
 
-            return _wrap(f'<div style="color:{GOLD};font-size:14px;font-weight:700;">⏰ {_bj_now().strftime("%H:%M")} 新闻风向</div>{cards}',
+            return _wrap(_radar + f'<div style="color:{GOLD};font-size:14px;font-weight:700;">⏰ {_bj_now().strftime("%H:%M")} 新闻风向</div>{cards}',
                          '📰', '新闻发酵')
-        return None
+        # 没买点、也没新新闻：把「大盘/板块/个股」雷达本身推出去（25 分钟内不重复）
+        if not _radar:
+            return None
+        _rt = al.setdefault('radar_ts', 0)
+        try:
+            _gap = bj.timestamp() - float(_rt or 0)
+        except (TypeError, ValueError):
+            _gap = 1e9
+        if _gap < 1500:
+            print('[watch-radar] 无买点且距上次雷达 %d 秒，静默' % int(_gap))
+            return None
+        al['radar_ts'] = bj.timestamp()
+        save_alerts(al)
+        _pn2 = _live_pool_names(_snw0, 5)
+        _tailn = ('<div style="font-size:12px;color:%s;line-height:1.7;margin-top:6px;">'
+                  '这档没扫出放量突破或回踩到位的买点，盘面就是上面三段：钱在哪、谁在崩、谁在放量。'
+                  '盯紧 %s，它们开板或封单松动，就是这条线要退的信号。</div>'
+                  % (GREY, '、'.join('%s(%s)' % (x['n'], x['c']) for x in _pn2[:3]) or '最高板那几只'))
+        return _wrap(f'<div style="color:{GOLD};font-size:14px;font-weight:700;">⏰ {bj.strftime("%H:%M")} · 涨停 {d["lu"]} / 炸板 {d["zb"]} / 跌停 {d.get("dt") or 0}</div>{_radar}{_tailn}',
+                     '🚨', '异动提醒')
     # 记录本次触发价/买入下沿（供回踩确认跨 run 使用）
     sig_ctx = al.setdefault('sig_ctx', {})
     for key, sg in new_cards:
@@ -25489,7 +25523,7 @@ def build_watch():
         build_intraday()
     except Exception as _e:
         print('[intra] 异常:', _e)
-    _body = cards + link_cards + pb + hr + piv
+    _body = _radar + cards + link_cards + pb + hr + piv
     if not _body.strip():
         # 2026-11-22 用户红线「异动提醒要实时说市场在做什么，不许用一个评分糊弄」：
         # 删掉「市场XX分、先看着不动」这句评分兜底，换成实时盘面事实 + 这条线的退潮信号票。
@@ -25883,7 +25917,8 @@ def _sn_brief(idx, d, mscore=None, mlabel=''):
         _s = (mscore or 50, mlabel or '', '')
     return {'idx': idx or [], 'lu': (d or {}).get('lu') or 0, 'zb': (d or {}).get('zb') or 0,
             'dt': (d or {}).get('dt') or 0, 'sectors': (d or {}).get('sectors') or {},
-            'score': _s, 'tops': (d or {}).get('tops') or []}
+            'score': _s, 'tops': (d or {}).get('tops') or [],
+            'zb_pool': (d or {}).get('zb_pool') or []}
 
 
 def _now_doing_html(sn, n_sec=3, n_pool=4):
@@ -25914,6 +25949,318 @@ def _now_doing_html(sn, n_sec=3, n_pool=4):
             + ''.join('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;margin-top:3px;">%s</div>' % r
                       for r in rows)
             + '</div>')
+
+
+def _wr_clean(s):
+    return re.sub(r'[行业板块概念及\-—\s]', '', str(s or ''))
+
+
+def _wr_sec_hit(name, cands):
+    """板块名模糊匹配：新浪板块名与涨停池 hybk 写法不一致（「半导体」对「半导体及元件」）。"""
+    n = _wr_clean(name)
+    if len(n) < 2:
+        return ''
+    best = ''
+    for c in (cands or []):
+        m = _wr_clean(c)
+        if len(m) < 2:
+            continue
+        if m == n:
+            return c
+        if (m in n or n in m):
+            if not best or len(str(c)) < len(str(best)):
+                best = c
+    return best
+
+
+def _wr_ok(x):
+    """异动个股红线：剔 ST / 退市 / 科创 / 北交所（用户铁律：不推接飞刀的票）。"""
+    nm = str(x.get('name') or '')
+    cd = str(x.get('code') or '')
+    if not nm or not cd:
+        return False
+    if 'ST' in nm.upper() or '退' in nm:
+        return False
+    if cd.startswith(('688', '689', '8', '4', '92')):
+        return False
+    return True
+
+
+def _wr_one(x, kind, sec_pct=None):
+    """个股量价异动一行：名称(代码) 现价 涨跌 量比 换手 + 一句按量比/换手/位置三档拼出的判读。
+    判读句由事实片段拼装（每票分支组合不同），不写一句万能模板。"""
+    _nm = str(x.get('name') or '')
+    _cd = str(x.get('code') or '')
+    _p = float(x.get('price') or 0)
+    _pct = float(x.get('pct') or 0)
+    _lb = float(x.get('lb') or 0)
+    _tn = float(x.get('turn') or 0)
+    _hi = float(x.get('high') or 0)
+    _lo = float(x.get('low') or 0)
+    _amt = float(x.get('amount') or 0)
+    _c = RED if _pct >= 0 else GREEN
+    _q = []
+    if _p > 0:
+        _q.append('现价 %.2f' % _p)
+    if _lb > 0:
+        _q.append('量比 %.1f' % _lb)
+    if _tn > 0:
+        _q.append('换手 %.1f%%' % _tn)
+    if sec_pct is not None:
+        _q.append('板块 %+.1f%%' % sec_pct)
+    _say = ''
+    if kind == 'up':
+        _bits = [('量比 %.1f 倍是最猛一档放量' if _lb >= 4.0 else '量比 %.1f 倍温和放量') % _lb]
+        _feat = ''
+        if 0 < _tn < 3:
+            _feat = '换手才 %.1f%%、筹码没松' % _tn
+        elif _tn >= 15:
+            _feat = '换手 %.1f%%、博弈盘换了一遍' % _tn
+        elif _hi > 0 and _p > 0 and _p < _hi * 0.998:
+            _feat = '离日内高 %.2f 还差 %.1f%%' % (_hi, (_hi / _p - 1) * 100)
+        elif _hi > 0:
+            _feat = '现价压在日内最高 %.2f' % _hi
+        elif _amt >= 8e8:
+            _feat = '成交 %.1f 亿、真金白银在推' % (_amt / 1e8)
+        if _feat:
+            _bits.append(_feat)
+        if _lb >= 4.0 and _tn >= 15:
+            _act = '换手这么大，要么一口气封死、要么尾盘炸开，只能等回踩 %.2f 不破才上' % (_p * 0.985)
+        elif _lb >= 4.0 and 0 < _tn < 3:
+            _act = '换手小、量能大，是钱在抢筹不是散户在对倒，回踩 %.2f 不破才上' % (_p * 0.985)
+        elif _lb >= 4.0:
+            _act = '这种要么一口气封板、要么当场砸，回踩 %.2f 不破才上' % (_p * 0.985)
+        elif _hi > 0 and _p >= _hi * 0.998:
+            _act = '回踩 %.2f 不破可以跟，破 %.2f 就是拉高出货' % (_p * 0.985, _p * 0.96)
+        elif _hi > 0:
+            _act = '等它重新吃掉 %.2f 再动，别在半路接' % _hi
+        else:
+            _act = '回踩 %.2f 不破再上' % (_p * 0.985)
+        _say = '，'.join(_bits) + '；' + _act
+    elif kind == 'dn':
+        _bits = []
+        if _pct <= -9.5:
+            _bits.append('跌停 %+.1f%%' % _pct)
+        else:
+            _bits.append('量比 %.1f 倍砸到 %+.1f%%' % (_lb, _pct))
+        if _tn >= 10:
+            _bits.append('换手 %.1f%%、恐慌盘在涌' % _tn)
+        elif 0 < _tn < 2:
+            _bits.append('换手才 %.1f%%、没人接' % _tn)
+        if _pct <= -9.5:
+            _act = '封死就是没人接，别猜底'
+        elif _pct <= -5.0:
+            _act = '这是出货不是洗盘，反弹是给你逃命的'
+        elif _lo > 0:
+            _act = '日内低 %.2f 破了还有一轮，手上有的先减' % _lo
+        else:
+            _act = '别去接'
+        _say = '，'.join(_bits) + '；' + _act
+    _row = ('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">'
+            '<b style="color:#fff;">%s</b><span style="color:%s;">(%s)</span> '
+            '<b style="color:%s;">%+.1f%%</b> <span style="color:%s;">%s</span></div>'
+            % (_nm, GREY, _cd, _c, _pct, GREY, '　'.join(_q)))
+    if _say:
+        _row += ('<div style="font-size:12px;color:#9aa4b8;line-height:1.5;margin:0 0 3px 8px;">%s</div>'
+                 % _say)
+    return _row
+
+
+
+def _watch_radar_html(sn, rows_up, rows_dn, mem=None, days=None, mlabel='', mscore=0):
+    """盘中异动「大盘 / 板块 / 个股」三段雷达（2026-12-13 用户整改：原异动卡只有买点票，
+    没买点就只剩一行评分，读起来刻板、看不到盘面在干什么）。
+    全部取实时数据；取不到的段直接不出，段尾写明未取得，绝不摆 0。"""
+    _lu = int(sn.get('lu') or 0)
+    _zb = int(sn.get('zb') or 0)
+    _dt = int(sn.get('dt') or 0)
+    _zbr = (_zb / float(_lu + _zb)) if (_lu + _zb) else 0.0
+    _lu_cnt = {str(k): len(v or []) for k, v in (sn.get('sectors') or {}).items()}
+    _idx = sn.get('idx') or []
+    _sh = next((float(x.get('pct') or 0) for x in _idx if '上证' in str(x.get('name') or '')), None)
+    _cy = next((float(x.get('pct') or 0) for x in _idx if '创业' in str(x.get('name') or '')), None)
+
+    _bdu = []
+    _seen = set()
+    for _kd, _arr in (('行业', 'industry'), ('概念', 'concept')):
+        try:
+            _bk = list(_sina_boards(_arr) or [])
+        except Exception as _be:
+            print('[watch-radar] 板块榜(%s)异常: %s' % (_arr, repr(_be)[:50]))
+            _bk = []
+        for _nm, _p, _ld in _bk:
+            _key = _wr_clean(_nm)
+            if not _key or _key in _seen:
+                continue
+            _seen.add(_key)
+            _bdu.append((_nm, float(_p or 0), str(_ld or ''), _kd))
+    _pos = sorted([x for x in _bdu if x[1] > 0], key=lambda t: -t[1])[:3]
+    _neg = sorted([x for x in _bdu if x[1] < 0], key=lambda t: t[1])[:3]
+    _pos_ind = [x for x in _pos if x[3] == '行业'] or _pos
+    _neg_ind = [x for x in _neg if x[3] == '行业'] or _neg
+
+    # —— 定调（先给影响）：按真实状态分支，用行业板块当主语 ——
+    _allred = bool(_idx) and all(float(x.get('pct') or 0) < 0 for x in _idx)
+    _tone = ''
+    if _zbr >= 0.40:
+        _tone = ('炸板率%.0f%%：封住的有一半被砸开，今天只有最强那一只能拿，跟风首板明天没溢价'
+                 % (_zbr * 100))
+    elif _pos and _allred:
+        _tone = ('指数全绿（上证%+.2f%%、创业%+.2f%%），只有%s这类少数方向还有钱进'
+                 % (_sh if _sh is not None else 0, _cy if _cy is not None else 0, _pos_ind[0][0]))
+    elif _pos and _cy is not None and _cy >= 0.8:
+        _tone = ('钱在%s（%+.2f%%）里加速，创业板%+.2f%%，接力干净，敢做最强的'
+                 % (_pos_ind[0][0], _pos_ind[0][1], _cy))
+    elif _pos and _sh is not None and _sh <= -0.5:
+        _tone = '指数在跌（上证%+.2f%%），%s是还有钱的角落，别的地方在失血' % (_sh, _pos_ind[0][0])
+    elif _pos and _neg:
+        _tone = ('钱在%s和%s之间倒手，指数%s，追一天就哑火'
+                 % (_pos_ind[0][0], _neg_ind[0][0],
+                    ('%+.2f%%' % _sh) if _sh is not None else '横着'))
+
+    _H = ['<div style="background:#161c28;border:1px solid #243044;border-radius:10px;'
+          'padding:8px 10px;margin:6px 0;">']
+    if _tone:
+        _H.append('<div style="font-size:13px;font-weight:800;color:%s;line-height:1.55;">%s</div>'
+                  % (GOLD, _tone))
+    _SECST = ('<div style="font-size:12px;font-weight:800;letter-spacing:.5px;margin-top:6px;'
+              'border-top:1px dashed #243044;padding-top:5px;color:%s;">%s</div>')
+
+    # 1) 大盘
+    _r1 = []
+    _il = _live_idx_line(sn)
+    if _il:
+        _r1.append('指数　' + _il)
+    _sc = sn.get('score') or (None, '', '')
+    _emo = ''
+    try:
+        if _sc[0] is not None and _sc[1]:
+            _emo = ('情绪 <b style="color:%s;">%s</b>（%.0f 分）　'
+                    % (RED if float(_sc[0]) >= 55 else GOLD, _sc[1], float(_sc[0])))
+    except Exception:
+        _emo = ''
+    _r1.append('%s涨停 <b>%d</b>　炸板 <b>%d</b>（炸板率 %.0f%%）　跌停 <b>%d</b>'
+               % (_emo, _lu, _zb, _zbr * 100, _dt))
+    _pn = _live_pool_names(sn, 3)
+    if _pn:
+        _r1.append('最高板　' + '、'.join('%s(%s·%d板)' % (x['n'], x['c'], x['lbc']) for x in _pn))
+    _H.append(_SECST % ('#66d9e8', '📡 大盘 · 现在是什么状态'))
+    for _x in _r1:
+        _H.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">%s</div>'
+                  % _x)
+
+    # 2) 板块红黑榜（板块指数口径，行业+概念全量）
+    _H.append(_SECST % (GOLD, '🔥 板块 · 谁在进钱，谁在失血'))
+    if _pos or _neg:
+        for _nm, _p, _ld, _kd in _pos:
+            _hit = _wr_sec_hit(_nm, list(_lu_cnt.keys()))
+            _lc = ('涨停 %d 只' % _lu_cnt[_hit]) if (_hit and _lu_cnt.get(_hit)) else ''
+            _tail = '　'.join([x for x in [_lc, ('领涨 ' + _ld) if _ld else ''] if x])
+            _H.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">'
+                      '<span style="color:#fff;">%s</span><span style="color:%s;font-size:11px;">（%s）</span>'
+                      ' <b style="color:%s;">%+.2f%%</b> <span style="color:%s;">%s</span></div>'
+                      % (_nm, GREY, _kd, RED, _p, GREY, _tail))
+        for _nm, _p, _ld, _kd in _neg:
+            _tail = ('领跌 ' + _ld) if _ld else ''
+            _H.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">'
+                      '<span style="color:#fff;">%s</span><span style="color:%s;font-size:11px;">（%s）</span>'
+                      ' <b style="color:%s;">%+.2f%%</b> <span style="color:%s;">%s</span></div>'
+                      % (_nm, GREY, _kd, GREEN, _p, GREY, _tail))
+    else:
+        _H.append('<div style="font-size:12px;color:%s;line-height:1.55;margin-top:3px;">'
+                  '板块榜未取得（新浪板块接口本轮无返回），这一档不判</div>' % GREY)
+    _ydays = [x for x in (days or []) if x]
+    _rot = ''
+    if len(_ydays) >= 2 and _bdu:
+        _ym = (mem or {}).get(_ydays[1]) or {}
+        _bits = []
+        for _s0 in [k for k in _ym.keys() if k][:4]:
+            _hit0 = _wr_sec_hit(_s0, [x[0] for x in _bdu])
+            if not _hit0:
+                continue
+            _p0 = next((x[1] for x in _bdu if x[0] == _hit0), None)
+            if _p0 is None:
+                continue
+            _st = '续强' if _p0 >= 2.0 else ('还在红、幅度缩了' if _p0 > 0 else '翻绿走软')
+            _bits.append('%s %+.2f%% %s' % (_hit0, _p0, _st))
+        if _bits:
+            _rot = '前一日强线　' + '　'.join(_bits)
+    if not _rot:
+        _zs = {}
+        for x in (sn.get('zb_pool') or []):
+            _s = str(x.get('hybk') or '')
+            if _s:
+                _zs[_s] = _zs.get(_s, 0) + 1
+        _zt = sorted(_zs.items(), key=lambda kv: -kv[1])[:3]
+        if _zt:
+            _rot = '炸板最密　' + '、'.join('%s %d只' % (k, v) for k, v in _zt)
+    if _rot:
+        _H.append('<div style="font-size:12px;color:#9aa4b8;line-height:1.55;margin-top:3px;">%s</div>'
+                  % _rot)
+
+    # 3) 个股量价（红线：不推已涨停/连板，不做接飞刀）
+    _bcands = [x[0] for x in _bdu]
+
+    def _secpct(x):
+        _s = str(x.get('industry') or '').strip()
+        if not _s or _s in ('其他', '—', '-'):
+            return None
+        _hit = _wr_sec_hit(_s, _bcands)
+        if not _hit:
+            return None
+        return next((y[1] for y in _bdu if y[0] == _hit), None)
+
+    _up = []
+    for x in (rows_up or []):
+        if not _wr_ok(x):
+            continue
+        if (2.0 <= float(x.get('pct') or 0) < 7.0 and float(x.get('lb') or 0) >= 2.0
+                and float(x.get('amount') or 0) >= 2e8):
+            _up.append(x)
+    _up.sort(key=lambda z: -float(z.get('lb') or 0))
+    _dn = []
+    for x in (rows_dn or []):
+        if not _wr_ok(x):
+            continue
+        if (float(x.get('pct') or 0) <= -2.0 and float(x.get('lb') or 0) >= 1.2
+                and (float(x.get('amount') or 0) <= 0 or float(x.get('amount') or 0) >= 1e8)):
+            _dn.append(x)
+    _dn.sort(key=lambda z: -(float(z.get('lb') or 0) * abs(float(z.get('pct') or 0))))
+    _zbp = [x for x in (sn.get('zb_pool') or [])
+            if str(x.get('n') or '') and _wr_ok({'name': x.get('n'), 'code': x.get('c')})]
+    _zbp.sort(key=lambda z: -int(z.get('zbc') or 0))
+
+    _H.append(_SECST % (TEAL, '⚡ 个股 · 谁在放量拉，谁在放量砸'))
+    for x in _up[:2]:
+        _H.append(_wr_one(x, 'up', _secpct(x)))
+    if not _up:
+        _H.append('<div style="font-size:12px;color:%s;line-height:1.55;margin-top:3px;">'
+                  '放量拉升：这一档 0 只（涨幅榜 %d 只里，2%%~7%%、量比 2 倍以上、'
+                  '成交 2 亿以上的一条没有）</div>' % (GREY, len(rows_up or [])))
+    for x in _dn[:2]:
+        _H.append(_wr_one(x, 'dn', _secpct(x)))
+    if not _dn:
+        _H.append('<div style="font-size:12px;color:%s;line-height:1.55;margin-top:3px;">'
+                  '放量杀跌：这一档 0 只（跌幅榜 %d 只里，-2%% 以下、量比 1.2 倍以上、'
+                  '成交 1 亿以上的一条没有）</div>' % (GREY, len(rows_dn or [])))
+    for x in _zbp[:2]:
+        _nm = str(x.get('n') or '')
+        _cd = str(x.get('c') or '')
+        _sec = str(x.get('hybk') or '')
+        _zbc = int(x.get('zbc') or 0)
+        _say = ('今天封过板又炸开 %d 次，封单在撤；这条线的跟风票今天别追，'
+                '看它明天能不能回封再说' % _zbc) if _zbc else '封上之后炸开，封单在撤'
+        if _sec:
+            _say = _sec + '｜' + _say
+        _H.append('<div style="font-size:12.5px;color:#dfe4ee;line-height:1.55;margin-top:3px;">'
+                  '<b style="color:#fff;">%s</b><span style="color:%s;">(%s)</span>'
+                  ' <span style="color:%s;">炸板</span></div>'
+                  % (_nm, GREY, _cd, GOLD))
+        _H.append('<div style="font-size:12px;color:#9aa4b8;line-height:1.5;margin:0 0 3px 8px;">%s</div>'
+                  % _say)
+    _H.append('</div>')
+    return ''.join(_H)
+
 
 
 def _live_fact_block(sn, extra=''):
