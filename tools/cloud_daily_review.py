@@ -35770,6 +35770,12 @@ def _zh_zhang(rows, shares):
     los = [r['v'] for r in rows[-20:] if r['c'] < r['o']]
     wr = (sum(win) / max(1, len(win)) / max(1e-9, sum(los) / max(1, len(los))) if win and los else 1.0)
     t5pct = (c / cls[-6] - 1) * 100.0 if n > 6 else 0.0
+    ma60 = _ma(60) if n >= 60 else ma20
+    ma120 = _ma(120) if n >= 120 else ma60
+    ma20up = ma20 > (sum(cls[-30:-10]) / 20.0) if n >= 31 else False
+    hi120 = max(r['h'] for r in rows[-120:])
+    lo120 = min(r['l'] for r in rows[-120:])
+    t60 = sum(r['turn'] for r in rows[-60:]) if n >= 60 else 0.0
 
     R, note = [], {}
     # 1 横盘吸筹：20 日振幅 ≤14%、阳线量比阴线量多 15%、20 日累计换手 30-260%、站上 ma20、位置 ≤62
@@ -35866,8 +35872,52 @@ def _zh_zhang(rows, shares):
                 v5r=round(last['v'] / (v5 or 1), 2), v10r=round(last['v'] / (v10 or 1), 2),
                 turn=round(last['turn'], 2), hi60=hi60, lo60=lo60, hi20=hi20, lo20=lo20,
                 ma5=ma5, ma10=ma10, ma20=ma20, t5pct=round(t5pct, 1), note=note,
+                ma60=round(ma60, 2), ma120=round(ma120, 2), ma20up=ma20up,
+                hi120=hi120, lo120=lo120, t60=round(t60, 0),
                 brk=([brk[1]['d'], round(brk[1]['c'], 2), round(brk[1]['pct'], 1), brk[2],
                       round(brk[3], 2)] if brk else None))
+
+
+def _zh_mtf(r):
+    """多周期视角：超短(1-3日)/短(3-10日)/中长(1-3月)/长线(半年+)各给一句结论+真实依据。
+    依据全部取自已算好的日K字段（量比、均线、位置分位），不从外部猜。"""
+    c = r['c']
+    ma5, ma10, ma20 = r['ma5'], r['ma10'], r['ma20']
+    ma60, ma120 = r.get('ma60') or ma20, r.get('ma120') or ma20
+    hi20 = r['hi20']
+    hi120 = r.get('hi120') or hi20
+    lo120 = r.get('lo120') or r['lo60']
+    pos, v5r, pct = r['pos'], r['v5r'], r['pct']
+    p120 = ((c - lo120) / (hi120 - lo120) * 100.0) if hi120 > lo120 else 50.0
+    gap20 = (hi20 - c) / c * 100.0
+    seg = []
+    if r['cls'] == 'A' and v5r >= 1.15 and pct > 0:
+        seg.append(('超短', '#ffa94d', '跟', '量 %.2f×5均，缩到 0.8 就撤' % v5r))
+    elif r['cls'] == 'A':
+        seg.append(('超短', '#ffa94d', '等回踩', '今量 %.2f×5均，没续量' % v5r))
+    elif v5r <= 0.85:
+        seg.append(('超短', '#ffa94d', '等确认', '缩到 %.2f×5均，等放量阳' % v5r))
+    else:
+        seg.append(('超短', '#ffa94d', '先看 ma5', '量 %.2f×5均，不追' % v5r))
+    if ma5 > ma10 and gap20 <= 8:
+        seg.append(('短', '#63e6be', '冲箱顶', '距高 %.0f%%，破了才加速' % gap20))
+    elif ma5 > ma10:
+        seg.append(('短', '#63e6be', '箱内磨', '距高 %.0f%%，等放量' % gap20))
+    else:
+        seg.append(('短', '#63e6be', '还在修', 'ma5 仍在 ma10 下方'))
+    if r.get('ma20up') and pos < 50:
+        seg.append(('中长', '#74c0fc', '往上抬', 'ma20 %.2f 抬头、位置 %.0f%%' % (ma20, pos)))
+    elif r.get('ma20up'):
+        seg.append(('中长', '#74c0fc', '半山腰', 'ma20 抬头但位置 %.0f%%' % pos))
+    else:
+        seg.append(('中长', '#74c0fc', '没转', 'ma20 走平或向下'))
+    if c >= ma120 and ma60 >= ma120:
+        seg.append(('长线', '#b9a7ff', '趋势在', '站上 ma120、ma60 在上方'))
+    elif p120 < 30:
+        seg.append(('长线', '#b9a7ff', '底部区', '120 日分位 %.0f%%' % p120))
+    else:
+        seg.append(('长线', '#b9a7ff', '修复中', '120 日分位 %.0f%%，别当长线拿' % p120))
+    return seg
 
 
 def _zh_levels(r):
@@ -35940,6 +35990,15 @@ def _zh_card(r, theme=''):
     _ln3 = ('<div style="font-size:11.5px;color:#63e6be;line-height:1.6;">'
             '回踩 <b>%.2f</b>（%s）不破再谈｜跌破 <b style="color:#ff6b6b;">%.2f</b> 划掉'
             '｜到 <b>%.2f</b> 先减</div>' % (_sup, _why, _stop, _res))
+    _mtf = _zh_mtf(r)
+
+    def _seg(s):
+        return ('<span style="color:%s;">%s</span> <b style="color:#dee2e6;font-weight:700;">%s</b>'
+                '<span style="color:#6c7a89;"> %s</span>' % (s[1], s[0], s[2], s[3]))
+    _lnm1 = ('<div style="font-size:10.5px;color:#6c7a89;line-height:1.5;margin-top:1px;">%s'
+             '<span style="color:#37404f;">｜</span>%s</div>' % (_seg(_mtf[0]), _seg(_mtf[1])))
+    _lnm2 = ('<div style="font-size:10.5px;color:#6c7a89;line-height:1.5;">%s'
+             '<span style="color:#37404f;">｜</span>%s</div>' % (_seg(_mtf[2]), _seg(_mtf[3])))
     _tail4 = []
     if r.get('brk'):
         _b = r['brk']
@@ -35950,7 +36009,8 @@ def _zh_card(r, theme=''):
     _ln4 = ('<div style="font-size:11px;color:#b9a7ff;line-height:1.55;">%s</div>'
             % ' · '.join(_tail4)) if _tail4 else ''
     return ('<div style="background:#161c27;border-left:3px solid %s;padding:5px 9px;margin:2px 0;'
-            'border-radius:0 5px 5px 0;">%s%s%s%s</div>' % (_col, _ln1, _ln2, _ln3, _ln4))
+            'border-radius:0 5px 5px 0;">%s%s%s%s%s%s</div>'
+            % (_col, _ln1, _ln2, _ln3, _lnm1, _lnm2, _ln4))
 
 
 def build_zhua(date_str=None):
@@ -36083,7 +36143,10 @@ def build_zhua(date_str=None):
             '控盘=20 日振幅 ≤9%% 且累计换手 40-190%%<br>'
             '突破=近 4 根里一根阳线涨 ≥2%%、量 ≥1.6×前 5 均、收盘过前 10 根高；'
             '换手=当日成交量/流通股本（按流通市值折股本算），是筹码转手量不是真持仓；'
-            '主力净流入接口在这台机器上取不到，不拿它冒充控盘</div>' % GREY)
+            '主力净流入接口在这台机器上取不到，不拿它冒充控盘<br>'
+            '多周期口径：超短看当日量对 5 日均量与 ma5；短看 ma5 与 ma10 排列、距 20 日高；'
+            '中长看 ma20 对前 10 根的均值（抬头=上行）与 60 日位置；长线看 ma60/ma120 排列与 120 日分位。'
+            '四个周期各自独立判，短期和长期结论不一致时以短周期优先执行</div>' % GREY)
 
     return _wrap(head + body + _tail + foot, '🐋', '庄家痕迹')
 
