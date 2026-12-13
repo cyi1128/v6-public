@@ -35878,6 +35878,106 @@ def _zh_zhang(rows, shares):
                       round(brk[3], 2)] if brk else None))
 
 
+_ZH_THS_PRE = re.compile(r'^据[^，。]{0,32}(投资者关系活动记录表|记录表|业绩说明会|发布会|说明会|路演'
+                         r'|调研|互动易|投资者关系|报道|公告|消息|显示|披露|介绍|记录'
+                         r'|年报|三季报|半年报|答问)[，,：:]?')
+
+
+def _zh_ths_trim(s, n=36):
+    """去掉同花顺原文里的「据XXXX报道，」与句首「公司」前缀，按句读截断，只删不改。"""
+    t = _ZH_THS_PRE.sub('', str(s or '')).strip('，,。； ')
+    t = re.sub(r'^公司(?:旗下|的)?', '', t)
+    t = re.sub(r'\s+', ' ', t)
+    _ss = [y for y in re.split(r'。', t) if len(y) >= 8]
+    if len(_ss) >= 2:
+        _cc = [y for y in _ss if '公司' in y]
+        if _cc:
+            t = max(_cc, key=len).strip()
+            t = re.sub(r'^公司(?:旗下|的)?', '', t)
+    if len(t) <= n:
+        return t
+    cut = t[:n]
+    for sep in ('。', '；', '，'):
+        p = cut.rfind(sep)
+        if p >= 16:
+            return cut[:p]
+    return cut.rstrip('，、；') + '…'
+
+
+def _zh_ths_line(r):
+    """同花顺异动解读口径的题材行：题材标签 + 行业原因 + 公司原因。
+    只认近 60 天那次涨停的解读当当下题材；更旧的只当历史标签，原因不给。
+    没有同花顺条目就退回东财披露的标签 + 当日板块真涨幅；两边都拿不到就明说没有，不编。"""
+    import html as _h
+    TEAL_S = '#63e6be'
+    SKIP = ('资金热捧', '炒作', '跟风', '字样', '市场传闻', '小道消息', '情绪面', '概念股', '题材股')
+    got = r.get('ths')
+    bds = [b for b in (r.get('boards') or []) if b][:2]
+    lab = '·'.join(bds)
+    a = b = ''
+    _nd, _tg, _ds = -1, '', ''
+    if got:
+        day, tag, ind, comp = (list(got) + ['', '', '', ''])[:4]
+        day = str(day or '')
+        _ds = ('%s/%s' % (day[4:6], day[6:8])) if len(day) == 8 else day
+        try:
+            _d0 = _bj_now().strptime(str(r.get('d') or ''), '%Y-%m-%d').date()
+            _nd = (_d0 - _bj_now().strptime(day, '%Y%m%d').date()).days
+        except Exception:
+            _nd = -1
+        _tg = '·'.join([w for w in re.split(r'[+＋、/,，]', str(tag or '')) if len(w) >= 2][:3])
+    if got and 0 <= _nd <= 60:
+        _when = '当天涨停' if _nd == 0 else '%d 天前涨停' % _nd
+        a = ('<span style="color:%s;">异动解读</span> %s %s'
+             '<span style="color:#5c6b80;">｜题材</span> <b style="color:#e9ecef;">%s</b>'
+             % (TEAL_S, _h.escape(_ds), _when, _h.escape(_tg or lab or '未取到')))
+        seg = []
+        _it = ''
+        for x in (ind or []) if _nd <= 30 else []:
+            if any(w in str(x) for w in SKIP):
+                continue
+            _it = _zh_ths_trim(x, 30)
+            if _it:
+                break
+        if _it:
+            seg.append('<span style="color:#5c6b80;">行业</span> ' + _h.escape(_it))
+        _ct = ''
+        for x in (comp or []):
+            if any(w in str(x) for w in SKIP):
+                continue
+            if '主营' in str(x)[:24]:
+                continue
+            _ct = _zh_ths_trim(x, 34)
+            if _ct:
+                break
+        if _ct:
+            seg.append('<span style="color:#5c6b80;">公司</span> ' + _h.escape(_ct))
+        b = '｜'.join(seg)
+    else:
+        if got and _nd > 60 and _tg:
+            _why = '同花顺 %d 天前那次涨停喊的是「%s」，离现在太远，只当历史标签' % (_nd, _tg)
+        else:
+            _why = '同花顺涨停池近一年无该票条目'
+        if not lab and not _tg:
+            return ''
+        a = ('<span style="color:%s;">异动题材</span> <b style="color:#e9ecef;">%s</b>'
+             '<span style="color:#5c6b80;">（东财披露；%s）</span>'
+             % (TEAL_S, _h.escape(lab or _tg), _h.escape(_why)))
+        seg = []
+        _p = _sector_pct_for(bds[0], r.get('sec') or {}) if bds else None
+        if _p is not None:
+            seg.append('<span style="color:#5c6b80;">行业</span> %s %+.2f%%'
+                       % (_h.escape(bds[0]), _p))
+        elif bds:
+            seg.append('<span style="color:#5c6b80;">行业</span> 今日板块榜未匹配')
+        b = '｜'.join(seg)
+    out = ('<div style="font-size:10.5px;color:#8a93a3;line-height:1.55;margin-top:1px;">%s</div>'
+           % a)
+    if b:
+        out += ('<div style="font-size:10.5px;color:#8a93a3;line-height:1.55;">%s</div>' % b)
+    return out
+
+
 def _zh_mtf(r):
     """多周期视角：超短(1-3日)/短(3-10日)/中长(1-3月)/长线(半年+)各给一句结论+真实依据。
     依据全部取自已算好的日K字段（量比、均线、位置分位），不从外部猜。"""
@@ -36004,13 +36104,12 @@ def _zh_card(r, theme=''):
         _b = r['brk']
         _tail4.append('放量阳 %s 收 %.2f（%+.1f%%）量 %.2f×前5均'
                       % (_b[0][5:].replace('-', '/'), _b[1], _b[2], _b[3]))
-    if theme:
-        _tail4.append('题材 ' + theme)
     _ln4 = ('<div style="font-size:11px;color:#b9a7ff;line-height:1.55;">%s</div>'
             % ' · '.join(_tail4)) if _tail4 else ''
+    _ln5 = _zh_ths_line(r)
     return ('<div style="background:#161c27;border-left:3px solid %s;padding:5px 9px;margin:2px 0;'
-            'border-radius:0 5px 5px 0;">%s%s%s%s%s%s</div>'
-            % (_col, _ln1, _ln2, _ln3, _lnm1, _lnm2, _ln4))
+            'border-radius:0 5px 5px 0;">%s%s%s%s%s%s%s</div>'
+            % (_col, _ln1, _ln2, _ln3, _lnm1, _lnm2, _ln4, _ln5))
 
 
 def build_zhua(date_str=None):
@@ -36074,16 +36173,43 @@ def build_zhua(date_str=None):
                      '不硬凑票给你。</div>', '🐋', '庄家痕迹')
 
     try:
+        _sb = _sina_boards('industry') + _sina_boards('concept')
+        _sec = {}
+        for _nm, _p, _l in _sb:
+            if _nm and _nm not in _sec:
+                _sec[_nm] = _p
+    except Exception as e:
+        print('[zhua] 板块榜异常: %s' % repr(e)[:40])
+        _sec = {}
+    try:
+        _ths_reason_index(5)
+    except Exception as e:
+        print('[zhua] 涨停原因库异常: %s' % repr(e)[:40])
+
+    def _zh_meta(code):
+        cp = _concept_of(code) or {}
+        ths = None
+        try:
+            ths = _ths_reason_get(_pure_code(code))
+        except Exception:
+            ths = None
+        return cp, ths
+
+    try:
         with ThreadPoolExecutor(max_workers=6) as _ex:
-            _fs = {_ex.submit(_concept_of, h['code']): h for h in hits}
-            for _f in as_completed(_fs, timeout=25):
+            _fs = {_ex.submit(_zh_meta, h['code']): h for h in hits}
+            for _f in as_completed(_fs, timeout=30):
                 try:
-                    _c = _f.result() or {}
+                    _cp, _ths = _f.result()
                 except Exception:
                     continue
-                _bd = [b for b in (_c.get('boards') or []) if b][:2]
-                _s = '·'.join(b.replace('概念', '') for b in _bd)
-                _fs[_f]['theme'] = _s[:20]
+                _h = _fs[_f]
+                _bd = [b for b in (_cp.get('boards') or []) if b][:2]
+                _h['theme'] = '·'.join(b.replace('概念', '') for b in _bd)[:20]
+                _h['boards'] = _bd
+                _h['themes'] = _cp.get('themes') or []
+                _h['ths'] = _ths
+                _h['sec'] = _sec
     except Exception as e:
         print('[zhua] 题材并行异常: %s' % repr(e)[:50])
 
