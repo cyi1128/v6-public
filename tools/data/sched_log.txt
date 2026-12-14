@@ -818,3 +818,9 @@
 12-14 13:25:11     watch| [stock_f10] conception 失败: 600475 Expecting value: line 1 column 1 (char 0)
 12-14 13:25:11     watch| [stock_f10] conception 失败: 003039 Expecting value: line 1 column 1 (char 0)
 12-14 13:25:11     watch| SLOT watch: 无异动或构建失败，不推送
+12-14 13:25:13 持久化(watch)：已推送
+12-14 13:25:13 <<< 完成槽位 watch，用时 602.3s
+12-14 13:25:13 >>> 执行槽位 break @ 13:25:13
+12-14 13:25:13 >>> 计划槽时刻 1322（去重键按此生成，防补跑重复推）
+12-14 13:25:13 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-14 13:29:30     break| SLOT break: 最近30分钟无新突发/政策，静默不推

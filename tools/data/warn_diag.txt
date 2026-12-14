@@ -5929,3 +5929,7 @@
 05:23:50 [llm] 未返回 purpose=board_watch model=Qwen/Qwen3.5-122B-A10B tag=http_429
 05:25:04 [llm] OK purpose=board_watch len=1498
 05:25:04 [board_watch_ds] JSON 解析失败: Expecting value: line 1 column 1 (char 0 原文前80=【一、当前时间与数据可信度】 现在是盘中实时数据快照，时间点在上午 10 点前，数据来源为交易所 Level-2 行情接口，新特电气涨停封单真实有效，华电能源等
+05:26:32 [llm] OK purpose=break len=2
+05:27:28 [反模板放行:break] 管住手
+05:27:29 [llm] OK purpose=break len=542
+05:28:01 [llm] OK purpose=break len=2
