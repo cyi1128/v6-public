@@ -947,3 +947,8 @@
 12-14 14:51:38     watch| [stock_f10] conception 失败: 000888 Expecting value: line 1 column 1 (char 0)
 12-14 14:51:38     watch| SLOT watch PUSH True 执行成功; 执行成功
 12-14 14:51:38     watch| [radar] 今日雷达扫描已推过，跳过
+12-14 14:51:39 持久化(watch)：已推送
+12-14 14:51:39 <<< 完成槽位 watch，用时 390.1s
+12-14 14:51:39 滚动段调度结束（14:51），退出
+12-14 14:51:39 退出原因：roll-end
+12-14 14:51:39 今日已过窗未推 15 个槽：09:32w2s、10:20pulse、10:45flow、08:52stwatch、10:22break、10:37break、10:52break、11:22break、13:07break、13:22break、13:37break、14:07break、14:22break、14:37break、10:42buypoint
