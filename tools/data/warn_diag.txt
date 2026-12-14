@@ -5839,3 +5839,8 @@
 01:27:32 [llm] 两波并发均无返回 purpose=confirm_ds
 01:27:32 [ask_deepseek] 首轮无返回即止损 purpose=confirm_ds
 01:27:32 [ask_deepseek] ModelScope 两次尝试均失败，purpose=confirm_ds
+01:41:08 [反模板放行:break] 主营收入占比
+01:41:09 [llm] OK purpose=break len=558
+01:41:57 [反模板放行:break] 管住手
+01:41:57 [llm] OK purpose=break len=363
+01:43:35 [llm] OK purpose=break len=312
