@@ -5955,3 +5955,8 @@
 06:55:01 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=stop
 06:55:18 [llm] OK purpose=break len=415
 06:56:02 [llm] OK purpose=break len=2
+07:14:17 [llm] OK purpose=theme_health_card len=605
+07:16:06 [llm] OK purpose=eod_review_ds len=1573
+07:17:07 [llm] OK purpose=eod len=969
+07:21:27 [llm] OK purpose=miss_deep len=959
+07:24:10 [llm] OK purpose=resonance_verdict len=238
