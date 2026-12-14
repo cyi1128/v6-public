@@ -1510,5 +1510,53 @@
   "close": 24.2,
   "pct": 14.37,
   "next_open_pct": -1.983471074380172
+ },
+ {
+  "date": "2026-12-14",
+  "code": "301172",
+  "name": "君逸数码",
+  "close": 16.25,
+  "pct": 15.17,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-14",
+  "code": "301368",
+  "name": "丰立智能",
+  "close": 39.53,
+  "pct": 13.66,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-14",
+  "code": "300804",
+  "name": "广康生化",
+  "close": 41.62,
+  "pct": 14.56,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-14",
+  "code": "301160",
+  "name": "翔楼新材",
+  "close": 29.8,
+  "pct": 11.65,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-14",
+  "code": "300915",
+  "name": "海融科技",
+  "close": 24.43,
+  "pct": 10.94,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-14",
+  "code": "300444",
+  "name": "双杰电气",
+  "close": 8.23,
+  "pct": 13.67,
+  "next_open_pct": null
  }
 ]
