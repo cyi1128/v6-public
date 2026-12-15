@@ -613,11 +613,12 @@ def _get(url, encoding='utf-8', timeout=15, _retries=3):
     raise _last
 
 
-def _getm(url, src, encoding='utf-8', timeout=15):
-    """带监控的请求：返回 (text|None, ok)。失败不抛，由调用方决定。"""
+def _getm(url, src, encoding='utf-8', timeout=15, _retries=3):
+    """带监控的请求：返回 (text|None, ok)。失败不抛，由调用方决定。
+    _retries 可压到 1（竞价快取源），避免网络挂起时 3 次退避把单页最坏时间放大。"""
     t0 = time.time()
     try:
-        txt = _get(url, encoding=encoding, timeout=timeout)
+        txt = _get(url, encoding=encoding, timeout=timeout, _retries=_retries)
         _record(src, True, time.time() - t0, f'{len(txt)}B')
         return txt, True
     except Exception as e:
@@ -635,7 +636,7 @@ def _hhmm(t):
 
 
 def _qt(code):
-    f = _get(f'http://qt.gtimg.cn/q={code}', encoding='gbk').split('~')
+    f = _get(f'http://qt.gtimg.cn/q={code}', encoding='gbk', timeout=5, _retries=1).split('~')
     if len(f) > 50:
         # 2026-11-30 修正（根因实测）：f51 就是真均价（688048=140.26/300652=34.14/600186=10.26 全对），优先用；
         # f35 的“现价/量/额”第2段单位沪市是“股”、深市是“手”，统一乘100会把沪市均价缩小100倍（曾印出均价线上方+10649%）。
@@ -3490,10 +3491,10 @@ def _clist_gainers():
             _rows = None
             for _try in (1, 2, 3):
                 try:
-                    txt, ok = _getm(url, 'clist_auction')
+                    txt, ok = _getm(url, 'clist_auction', timeout=6, _retries=1)
                     if not ok or not txt:
-                        if _try < 3:
-                            time.sleep(1.0)
+                        if _try < 2:
+                            time.sleep(0.8)
                             continue
                         break
                     d = json.loads(txt)
@@ -3685,7 +3686,8 @@ def _clist_gainers_alt(sort='changepercent', npages=None):
             url = ('https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/'
                    'Market_Center.getHQNodeData?page=%d&num=100&sort=%s&asc=0&node=hs_a'
                    '&symbol=&_s_r_a=page') % (pn, sort)
-            txt, ok = _getm(url, ('clist_alt_p%d' % pn) if sort == 'changepercent' else ('clist_turn_p%d' % pn))
+            txt, ok = _getm(url, ('clist_alt_p%d' % pn) if sort == 'changepercent' else ('clist_turn_p%d' % pn),
+                            timeout=8, _retries=1)
             if not ok or not txt:
                 continue
             d = json.loads(txt) or []
@@ -3739,7 +3741,8 @@ def _clist_gainers_alt(sort='changepercent', npages=None):
         cs = [('sh' if c.startswith('6') else 'sz') + c for c in [r['code'] for r in rows]]
         for i in range(0, len(cs), 60):
             try:
-                txt, ok = _getm('http://qt.gtimg.cn/q=' + ','.join(cs[i:i + 60]), 'clist_alt_lb', encoding='gbk')
+                txt, ok = _getm('http://qt.gtimg.cn/q=' + ','.join(cs[i:i + 60]), 'clist_alt_lb', encoding='gbk',
+                                timeout=6, _retries=1)
                 if not ok:
                     continue
                 for line in txt.strip().split(';'):
@@ -3859,7 +3862,7 @@ def _au_fetch(sym, n):
     """竞价链路专用快拉：短超时、单次重试，避免限流时串行拖满 45 秒。"""
     try:
         url = f'https://ifzq.gtimg.cn/appstock/app/fqkline/get?param={sym},day,,,{n},qfq'
-        d = json.loads(_get(url, timeout=6, _retries=1))
+        d = json.loads(_get(url, timeout=4, _retries=1))
         _data = d.get('data') or {}
         if isinstance(_data, dict):
             node = _data.get(sym, {}) or {}
@@ -3977,8 +3980,10 @@ def _au_cache_save():
         pass
 
 
-def _au_prefetch(rows, max_workers=8):
-    """并发预取粗滤后候选的 130 根日K。先吃当日磁盘缓存，只补缺的；拉完落盘。"""
+def _au_prefetch(rows, max_workers=12, deadline_sec=40):
+    """并发预取粗滤后候选的 130 根日K。先吃当日磁盘缓存，只补缺的；拉完落盘。
+    2026-12-15 超时修复：整体死线 deadline_sec 内没收完的票不再等，留空走闸门短超时放行，
+    避免云端到 ifzq 挂起时 8 并发×6s×几十批把 240s 进程上限吃光（竞价卡整段漏推）。"""
     _AU_KL_FAIL.clear()
     _AU_KL_CACHE.clear()
     _au_cache_load()
@@ -3997,12 +4002,18 @@ def _au_prefetch(rows, max_workers=8):
             _AU_KL_CACHE[sym] = arr
         elif sym not in _AU_KL_CACHE:
             _AU_KL_FAIL.add(sym)
+    ex = None
     try:
         if todo:
-            with ThreadPoolExecutor(max_workers=max_workers) as ex:
-                list(ex.map(_one, todo))
+            ex = ThreadPoolExecutor(max_workers=max_workers)
+            futs = {ex.submit(_one, sym): sym for sym in todo}
+            for fut in as_completed(futs, timeout=deadline_sec):
+                pass
     except Exception:
         pass
+    finally:
+        if ex is not None:
+            ex.shutdown(wait=False)
     _au_cache_save()
     print('[auction] K线缓存 %d 只，本轮候选 %d 只（补拉 %d）用时 %.1fs' % (
         len(_AU_KL_CACHE), len(syms), len(todo), time.time() - _t0))
@@ -8869,7 +8880,11 @@ def build_auction(title='竞价观察'):
     _alt_used = False
     _alt_note = ''
     rows_all = None
-    for attempt in range(6):
+    _t_fetch0 = time.time()
+    # 2026-12-15 超时修复：外层重试由 6 次×sleep20 压到 2 次×sleep5。
+    # 云端 runner 到东财/新浪偶发挂起时，旧参数最坏 6×(源内退避)+5×20s 直接吃满 240s 进程上限，
+    # 子进程被砍、竞价卡整段漏推（12-15 09:29:02 实测撞 240s）。源内已是短超时单次重试，外层不再重复放大。
+    for attempt in range(2):
         try:
             rows_all = _clist_gainers()
             if rows_all:
@@ -8886,7 +8901,9 @@ def build_auction(title='竞价观察'):
                 break
             return _wrap(own_section + '<div style="color:#e2e8f0;font-size:13px;margin-top:8px;">⚠️ 全市场竞价数据未按时就绪且当日盘面替代源未取得，本次不筛选股票；持仓诊断照常。下一时段：10:00 盘中解读。</div>',
                          '🔔', title, show_reson=False)
-        time.sleep(20)
+        if attempt == 0:
+            time.sleep(5)
+    print('[auction] 取数段完成 样本=%d 用时 %.1fs' % (len(rows_all or []), time.time() - _t_fetch0))
     if not rows_all:
         # 6 次重试都失败且未过截止（竞价为 09:25 前窗口）→ 也尝试替代源兜底
         rows_all = _clist_gainers_alt()
@@ -41889,7 +41906,7 @@ if __name__ == '__main__':
         print('SLOT radar PUSH', ok, msg)
         sys.exit(0)
     # —— 多点cron 当日去重（仅定时自动run；手动 --force 不受限，用于演示/验证）——
-    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint'):
+    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'stwatch'):
         _k = _slot_key(slot)
         if _slot_done(_k):
             print('SLOT %s 今日已推（slot_done.json 去重），跳过' % slot)
@@ -41904,7 +41921,7 @@ if __name__ == '__main__':
         print('SLOT', slot, '构建返回 None，不推送')
         sys.exit(0)
     ok, msg = push(html, f'{TITLES[slot]} {_bj_now().strftime("%m/%d %H:%M")}')
-    if ok and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint'):
+    if ok and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'stwatch'):
         # force 也标记（手动演示后同日定时不再重推——双推修复①）
         _mark_slot_done(_slot_key(slot))
     print('SLOT', slot, 'PUSH', ok, msg)
