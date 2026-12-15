@@ -907,9 +907,9 @@ def yesterday_premium():
     pcts, up, ldt = [], 0, 0
     for x in pool:
         q = now.get(x['c'])
-        if not q or not q[1]:
+        if not q or not q.get('prev'):
             continue
-        p = (q[0] / q[1] - 1) * 100
+        p = (q['price'] / q['prev'] - 1) * 100
         pcts.append(p)
         if p > 0:
             up += 1
@@ -999,7 +999,8 @@ def breadth_sample():
     """抽样广度：固定蓝筹篮子，统计涨跌比/MA20站上率。标注抽样。"""
     q = _qt_batch(SAMPLE_BASKET)
     up = down = flat = 0
-    for code, (price, prev) in q.items():
+    for code, qd in q.items():
+        price, prev = qd.get('price', 0), qd.get('prev', 0)
         if not prev:
             continue
         chg = (price / prev - 1) * 100
