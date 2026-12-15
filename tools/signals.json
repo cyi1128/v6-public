@@ -1,14 +1,6 @@
 [
  {
   "date": "2026-10-21",
-  "code": "688007",
-  "name": "光峰科技",
-  "close": 11.13,
-  "pct": 12.77,
-  "next_open_pct": 1.7969451931715952
- },
- {
-  "date": "2026-10-21",
   "code": "688579",
   "name": "地纬智能",
   "close": 8.71,
@@ -1558,5 +1550,53 @@
   "close": 8.23,
   "pct": 13.67,
   "next_open_pct": -2.7946537059538312
+ },
+ {
+  "date": "2026-12-15",
+  "code": "301667",
+  "name": "纳百川",
+  "close": 42.9,
+  "pct": 15.01,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-15",
+  "code": "688560",
+  "name": "明冠新材",
+  "close": 11.79,
+  "pct": 12.72,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-15",
+  "code": "688778",
+  "name": "厦钨新能",
+  "close": 39.23,
+  "pct": 14.24,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-15",
+  "code": "300509",
+  "name": "新美星",
+  "close": 7.94,
+  "pct": 10.28,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-15",
+  "code": "300258",
+  "name": "精锻科技",
+  "close": 11.49,
+  "pct": 12.65,
+  "next_open_pct": null
+ },
+ {
+  "date": "2026-12-15",
+  "code": "603370",
+  "name": "华新精科",
+  "close": 36.58,
+  "pct": 10.02,
+  "next_open_pct": null
  }
 ]
