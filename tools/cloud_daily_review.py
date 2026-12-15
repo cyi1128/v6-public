@@ -41922,8 +41922,14 @@ if __name__ == '__main__':
         print('SLOT', slot, '构建返回 None，不推送')
         sys.exit(0)
     ok, msg = push(html, f'{TITLES[slot]} {_bj_now().strftime("%m/%d %H:%M")}')
-    if ok and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'stwatch'):
-        # force 也标记（手动演示后同日定时不再重推——双推修复①）
+    if slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint'):
+        if ok:
+            # force 也标记（手动演示后同日定时不再重推——双推修复①）
+            _mark_slot_done(_slot_key(slot))
+    elif slot == 'stwatch':
+        # 2026-12-15 用户指令：ST 风险预警一天只推一次。公告/财报扫描当日重扫内容不变，
+        # 服务端 999 属稳定校验失败、重试同参数同样不发；跑完即写当日去重键，无论推送成败
+        # 都不再被 backfill 补跑第二趟。其余槽位仍保持「成功才写键」，失败允许漏推补救。
         _mark_slot_done(_slot_key(slot))
     print('SLOT', slot, 'PUSH', ok, msg)
 
