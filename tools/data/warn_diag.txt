@@ -6019,3 +6019,10 @@
 03:09:44 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 03:09:51 [llm] OK purpose=break len=2
 03:10:33 [llm] OK purpose=break len=380
+03:25:44 [llm] OK purpose=break len=2
+03:25:45 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:25:45 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:27:38 [llm] OK purpose=break len=259
+03:28:05 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:28:05 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:28:37 [llm] OK purpose=break len=409
