@@ -6455,3 +6455,8 @@
 07:30:24 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-122B-A10B tag=http_400
 07:30:24 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-35B-A3B tag=http_400
 07:30:49 [llm] OK purpose=resonance_verdict len=226
+07:34:49 [llm] 未返回 purpose=cycle model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:34:50 [llm] 未返回 purpose=cycle model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:39:49 [llm] 未返回 purpose=cycle model=Qwen/Qwen3.8-27B tag=timeout
+07:39:51 [llm] 未返回 purpose=cycle model=ZhipuAI/GLM-4.7-Flash tag=http_429
+07:41:48 [llm] OK purpose=cycle len=2832
