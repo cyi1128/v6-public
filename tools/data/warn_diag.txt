@@ -6263,3 +6263,6 @@
 02:31:08 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 02:31:08 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 02:31:30 [llm] OK purpose=break len=2
+02:33:00 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+02:33:00 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+02:37:02 [llm] OK purpose=warn_news_ds len=1928
