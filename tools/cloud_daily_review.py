@@ -18189,6 +18189,7 @@ def build_darkline():
 
 # ============ 产业专题·新概念/新题材拆解（themetopic） ============
 _TP_RELS = ('参股公司', '联合研发', '采购合作', '股权投资', '投资合作', '真机验证', '外围关联')
+_TP_GRADES = ('实受益', '沾边', '纯蹭')
 _TP_CAP_MIN = 30.0
 _TP_MAX_ITEMS = 12
 _TP_MAX_EVENTS = 5
@@ -18308,18 +18309,8 @@ def _tp_candidates(name, bk):
         pct = float(q.get('pct') or 0)
         if pct >= 8.5:
             continue
-        _rep, its = _mainop_of(code)
-        if its:
-            biz = '、'.join('%s(%.0f%%)' % (i[0], i[1]) for i in its[:2])
-        else:
-            biz = '主营未披露'
-        try:
-            concepts = [c[0] for c in (_concepts_of(code) or [])[:5]]
-        except Exception:
-            concepts = []
         out.append({'code': code, 'name': nm, 'pct': pct, 'flowcap': float(q['flowcap']),
-                    'turn': float(q.get('turn') or 0), 'lb': float(q.get('lb') or 0),
-                    'biz': biz, 'concepts': concepts})
+                    'turn': float(q.get('turn') or 0), 'lb': float(q.get('lb') or 0)})
     out.sort(key=lambda r: -r['pct'])
     return out[:_TP_MAX_ITEMS]
 
@@ -18370,29 +18361,36 @@ def _tp_normalize_items(items, cands):
         rel = str(it.get('rel') or '').strip()
         if rel not in rel_ok:
             rel = '外围关联'
-        line1 = str(it.get('line1') or '').strip() or c['biz']
-        line2 = str(it.get('line2') or '').strip() or '仅见概念归属，未见公告/合作披露'
+        grade = str(it.get('grade') or '').strip()
+        if grade not in _TP_GRADES:
+            grade = '纯蹭' if rel == '外围关联' else '沾边'
+        # 纯蹭关系压到外围层，不拔高
+        if grade == '纯蹭':
+            rel = '外围关联'
+        line1 = str(it.get('line1') or '').strip()
+        line2 = str(it.get('line2') or '').strip() or '未见直接公告/合作披露'
         why = str(it.get('why') or '').strip()
         out.append({'code': code, 'name': c['name'], 'flowcap': c['flowcap'],
-                    'pct': c['pct'], 'rel': rel, 'line1': line1[:60], 'line2': line2[:60],
-                    'why': why[:110]})
+                    'pct': c['pct'], 'rel': rel, 'grade': grade,
+                    'line1': line1[:60], 'line2': line2[:60], 'why': why[:110]})
     return out
 
 
 def _tp_fallback(cands):
     return {
         'headline': '当日资金聚焦的产业方向',
-        'plain': '该题材指一批围绕同一技术或产品方向展开的上市公司，各家业务卡位与参与深度见下方关系分层。',
-        'example': '同一方向下，有的做上游部件、有的做整机、有的参股技术公司，绑定程度差别很大。',
-        'tags': [{'label': '产业链环节', 'note': '按业务卡位分层'},
-                 {'label': '参与深度', 'note': '参股/合作/供货/外围'},
+        'plain': '该题材指一批围绕同一技术或产品方向展开的上市公司，各家与题材的关系深浅见下方反推分层。',
+        'example': '同一方向下，有的有直接业务或股权绑定，有的仅挂概念标签，成色差别很大。',
+        'tags': [{'label': '关系类型', 'note': '参股/合作/供货/外围'},
+                 {'label': '成色档位', 'note': '实受益/沾边/纯蹭'},
                  {'label': '盘面响应', 'note': '看当日涨幅与成交'}],
-        'items': [{'code': c['code'], 'name': c['name'], 'rel': '外围关联',
-                   'line1': c['biz'],
-                   'line2': '仅见概念归属，未见公告/合作披露',
-                   'why': '主营为%s，与题材仅见概念归属，未见具体产品、参股或合作落地；先观察后续是否有新增业务或合同披露。' % c['biz']}
+        'verdict': '本地无模型核验，下列仅为板块成员名单，关系未经公告或合作证实，一律按纯蹭看待。',
+        'items': [{'code': c['code'], 'name': c['name'], 'rel': '外围关联', 'grade': '纯蹭',
+                   'line1': '',
+                   'line2': '未见直接公告/合作披露',
+                   'why': '仅凭板块成员身份纳入，未见直接业务、参股或合作证据；后续若无新增公告或合作，这层关系不成立。'}
                   for c in cands],
-        'focus': '龙头各自看什么，要落到具体产品、客户或合同；没有实质进展的不追。',
+        'focus': '能留下的必须落到具体产品、参股或合作；只有概念标签、没有实质进展的不追。',
         'risk': '概念归属不等于自研或供货，评测排名、框架合作不能证明业务落地，采购计划要看实际交付。',
     }
 
@@ -18404,6 +18402,14 @@ def _tp_rel_color(rel):
         return TEAL
     if rel == '采购合作':
         return RED
+    return GREY
+
+
+def _tp_grade_color(grade):
+    if grade == '实受益':
+        return TEAL
+    if grade == '沾边':
+        return GOLD
     return GREY
 
 
@@ -18456,6 +18462,16 @@ def _tp_html(topic, data, items, events, date_str):
         rows = []
         for it in items:
             rc = _tp_rel_color(it['rel'])
+            gc = _tp_grade_color(it.get('grade') or '')
+            rel_tag = ('<span style="display:inline-block;padding:1px 7px;border-radius:4px;'
+                       'background:#242c38;border:1px solid %s;color:%s;font-size:11px;font-weight:800;">%s</span>'
+                       % (rc, rc, it['rel']))
+            grade_tag = ('<span style="display:inline-block;padding:1px 7px;border-radius:4px;margin-left:5px;'
+                         'background:#242c38;border:1px solid %s;color:%s;font-size:11px;font-weight:800;">%s</span>'
+                         % (gc, gc, it.get('grade') or ''))
+            line1_txt = str(it.get('line1') or '').strip()
+            line1_html = ('<div style="margin-top:4px;font-size:11.5px;color:#e2e8f0;line-height:1.6;">%s</div>' % line1_txt) \
+                if line1_txt else ''
             why_txt = str(it.get('why') or '').strip()
             why_html = ('<div style="margin-top:4px;background:#1c2530;border-radius:7px;padding:6px 8px;'
                         'font-size:11px;color:#cbd5e1;line-height:1.6;">🔍 反推：%s</div>' % why_txt) \
@@ -18465,21 +18481,27 @@ def _tp_html(topic, data, items, events, date_str):
                 '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">'
                 '<div style="font-size:13px;font-weight:800;color:#fff;">%s <span style="color:%s;font-weight:400;">%s</span></div>'
                 '<div style="font-size:10.5px;color:%s;">流通 %.1f 亿</div></div>'
-                '<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 7px;border-radius:4px;'
-                'background:#242c38;border:1px solid %s;color:%s;font-size:11px;font-weight:800;">%s</span></div>'
-                '<div style="margin-top:4px;font-size:11.5px;color:#e2e8f0;line-height:1.6;">%s</div>'
+                '<div style="margin-top:4px;">%s%s</div>'
+                '%s'
                 '<div style="margin-top:2px;font-size:11px;color:%s;line-height:1.6;">%s</div>'
                 '%s'
                 '</div>'
                 % (it['name'], GREY, it['code'], GREY, it['flowcap'],
-                   rc, rc, it['rel'], it['line1'], GREY, it['line2'], why_html))
+                   rel_tag, grade_tag, line1_html, GREY, it['line2'], why_html))
         parts.append('<div style="margin-top:12px;">'
                      '<div style="display:flex;justify-content:space-between;align-items:center;">'
                      '<div style="font-size:12.5px;font-weight:800;color:%s;">%d 家 A 股公司与 %s 的关系</div>'
                      '<div style="font-size:10px;color:%s;">流通市值按 %s 实时计</div></div>'
                      '<div style="margin-top:6px;">%s</div></div>'
                      % (GOLD, len(items), topic, GREY, date_str, ''.join(rows)))
-    # ⑥ 结论 + 风险
+    # ⑥ 反推合理性（题材成色 + 证据强度）
+    verdict = str(data.get('verdict') or '').strip()
+    if verdict:
+        parts.append('<div style="margin-top:10px;background:#161d27;border-left:3px solid %s;border-radius:10px;padding:9px 11px;">'
+                     '<div style="font-size:12px;font-weight:800;color:%s;">🔎 反推合理性</div>'
+                     '<div style="margin-top:4px;font-size:12px;color:#e2e8f0;line-height:1.7;">%s</div></div>'
+                     % (TEAL, TEAL, verdict))
+    # 结论 + 风险
     focus = str(data.get('focus') or '').strip()
     risk = str(data.get('risk') or '').strip()
     concl = []
@@ -18502,26 +18524,28 @@ def _tp_html(topic, data, items, events, date_str):
 
 
 def _tp_llm(topic, cands, events):
-    facts = ['%s %s｜涨幅%.2f%%｜流通%.1f亿｜换手%.1f%%｜量比%.1f｜主营:%s｜概念:%s' % (
-        c['code'], c['name'], c['pct'], c['flowcap'], c['turn'], c['lb'], c['biz'],
-        '、'.join(c.get('concepts') or []) or '未披露') for c in cands]
+    facts = ['%s %s｜涨幅%.2f%%｜流通%.1f亿｜换手%.1f%%｜量比%.1f' % (
+        c['code'], c['name'], c['pct'], c['flowcap'], c['turn'], c['lb']) for c in cands]
     evline = '；'.join('%s %s' % (e[0], e[1]) for e in events) or '近14天未见命中公告/快讯'
     payload = {'topic': topic, 'candidates': facts, 'events': evline, 'rels': list(_TP_RELS)}
     sys_txt = (
-        '你是A股产业专题拆解员，做反推式深度拆解，只依据所给候选股主营（含占比）、概念归属与命中公告/快讯标题判断，'
-        '不编涨幅、市值、客户名与合作金额。\n'
-        '【关系判定铁律】①关系必须落到具体产品/参股/合作/供货/样机/客户/合同事实，禁止用「相关/涉及/布局/受益于」糊弄；'
-        '②区分主营沾边与非主营延伸，延伸业务写清是什么、进展到哪一阶段；'
-        '③证据不足一律标「外围关联」，不许拔高；④关联类型必须从给定七类里选一个。\n'
-        '【why反推拆解】每只票用一段大白话讲清：在题材产业链的卡位环节、真实关联成色（实沾/沾边/纯蹭）、'
-        '判断依据来自主营还是公告还是概念归属、后续跟踪什么验证信号；挖不出明确关联就如实写「仅见概念归属，未见实质落地」，'
-        '60-100字，不编客户、金额、订单。\n'
-        '输出 JSON 结构：{"headline":"题材一句话大白话定位","plain":"概念是什么+解释,连贯一句",'
-        '"example":"同一方向不同环节的例子",'
-        '"tags":[{"label":"环节","note":"说明"},{"label":"深度","note":"说明"},{"label":"盘面","note":"说明"}],'
-        '"items":[{"code":"候选代码","name":"名称","rel":"七类之一","line1":"业务卡位/主营(含占比)",'
-        '"line2":"参股/合作/供货依据,无则写仅见概念归属","why":"反推拆解60-100字"}],'
-        '"focus":"各龙头分别看什么验证点","risk":"概念不等于自研/落地的风险"}。'
+        '你是A股产业专题的反推核验员，任务是反推这张专题卡的合理性，而不是罗列个股主营。'
+        '只依据所给盘面数据与命中公告/快讯标题判断，不编涨幅、市值、客户名与合作金额。\n'
+        '【题材成色·verdict】先反推这个题材：是有新催化或新业绩方向的新题材，还是老题材情绪翻炒；'
+        '资金聚焦有没有硬证据（命中公告/快讯的条数与要点）；一句话说清这张卡的题材成色靠不靠谱。\n'
+        '【个股关系反推·items】对每只票反推归入关系的证据链：是公告/参股/合作/供货/样机/客户实锤，'
+        '还是仅凭概念标签或名称联想；判定成色档位 grade=实受益/沾边/纯蹭；'
+        'line1 只写与题材相关的延伸动作（参股/合作/供货/样机/客户/订单，禁写主营与占比，无则留空）；'
+        'line2 写证据出自哪条公告/快讯要点，无则写未见直接公告/合作披露；'
+        'why 一段反推：这层关系站不站得住、链条落在哪一环、破灭点是什么（什么信号出现就证伪），50-90字。\n'
+        '【硬约束】禁止罗列主营业务、禁止报占比与报告期；禁止用「相关/涉及/布局/受益于」糊弄；'
+        '证据不足一律标外围关联+纯蹭，不拔高；不编客户、金额、订单。\n'
+        '输出 JSON：{"headline":"题材一句话定位","plain":"概念是什么+解释","example":"不同成色的例子",'
+        '"tags":[{"label":"关系类型","note":"说明"},{"label":"成色档位","note":"说明"},{"label":"盘面响应","note":"说明"}],'
+        '"verdict":"题材成色反推一句话",'
+        '"items":[{"code":"候选代码","name":"名称","rel":"七类之一","grade":"实受益/沾边/纯蹭",'
+        '"line1":"延伸动作或空","line2":"证据依据","why":"反推+破灭点"}],'
+        '"focus":"能留下的看什么验证点","risk":"概念不等于自研/落地的风险"}。'
         '只输出一个 JSON，不要解释、不要 Markdown。')
     t = ask_deepseek(payload, purpose='themetopic', system_text=sys_txt)
     return _tp_parse(t)
