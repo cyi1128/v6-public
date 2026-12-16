@@ -4840,5 +4840,29 @@
     "pct": 7.8
    }
   ]
+ },
+ {
+  "ts": "2026-12-16 10:24:20",
+  "theme_name": "半导体",
+  "card_type": "启动卡",
+  "confidence": "高",
+  "lifecycle_status": "萌芽",
+  "board_snapshot": [
+   {
+    "code": "300608",
+    "name": "思特奇",
+    "pct": 20.0
+   },
+   {
+    "code": "002212",
+    "name": "天融信",
+    "pct": 9.9
+   },
+   {
+    "code": "603232",
+    "name": "格尔软件",
+    "pct": 7.3
+   }
+  ]
  }
 ]
