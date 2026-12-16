@@ -18479,7 +18479,7 @@ def _tp_html(topic, data, items, events, date_str):
     parts.append(''.join(concl))
     # ⑦ 页脚
     parts.append('<div style="margin-top:10px;font-size:10px;color:%s;line-height:1.6;">'
-                 '资料来源：公司公告与互动易、项目论文、公开快讯及公开行情｜仅供题材研究，不构成投资建议</div>'
+                 '资料来源：公司公告与互动易、项目论文、公开快讯及公开行情｜题材研究参考</div>'
                  % GREY)
     return ''.join(parts)
 
