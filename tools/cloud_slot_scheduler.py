@@ -912,7 +912,7 @@ def _selftest() -> int:
     _today = datetime.datetime.now(BJ).strftime('%Y-%m-%d')
     expect('10:05 已完成不补',
            [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], ['stage'])
-    expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['ext'])
+    expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['themetopic', 'ext'])
 
     # 班次判定
     expect('08:05 班次', (current_session(at(8, 5)) or ('', None))[0], 'am')
