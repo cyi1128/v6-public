@@ -3033,7 +3033,7 @@ def ask_deepseek(payload, purpose='eod', system_text=None):
     system_text 缺省用全局 _ASK_DS_SYS；特殊场景可传独立系统提示词。"""
     global _DS_EXHAUSTED, _DS_FAILED
     system_text = system_text or _ASK_DS_SYS
-    if purpose not in ('zforce_radar', 'deep6', 'board', 'risk_card', 'theme_health_card', 'factor_weekly_card', 'board_reverse', 'ext_window'):
+    if purpose not in ('zforce_radar', 'deep6', 'board', 'risk_card', 'theme_health_card', 'factor_weekly_card', 'board_reverse', 'ext_window', 'themetopic'):
         # 全局「股票深挖铁律」注入所有模块（主力雷达 ZSYS 已有等价 bottom_logic 必填、deep6 手动完整版、board 小白通俗150字硬限 不注入）
         # risk_card/theme_health_card/factor_weekly_card 是大盘级/统计级判读、不含个股，注入个股深挖铁律会诱导编造个股，故豁免
         system_text = _DEEP_DIG_RULE + '\n' + system_text
@@ -18183,6 +18183,356 @@ def build_darkline():
         inner += ('<div style="font-size:13px;line-height:1.8;color:#e2e8f0;margin-top:6px;">'
                   '今天没有能对上产品暗线的票，宁可不报也不硬凑。</div>')
     return _wrap(inner, '🔍', '暗线情报')
+
+# ============ 产业专题·新概念/新题材拆解（themetopic） ============
+_TP_RELS = ('参股公司', '联合研发', '采购合作', '股权投资', '投资合作', '真机验证', '外围关联')
+_TP_CAP_MIN = 30.0
+_TP_MAX_ITEMS = 12
+_TP_MAX_EVENTS = 5
+_TP_NOISE = ('董事会', '监事会', '股东会', '决议', '募集资金', '管理办法', '持股计划', '员工持股',
+             '会计师', '章程', '内幕信息', '投资者关系', '信息披露', '分红', '担保', '制度',
+             '细则', '关联交易', '聘任', '续聘', '过户', '减持', '质押', '回购', '延期', '更正',
+             '提示性公告', '预案', '询价', '回复', '问询', '审计', '法律意见', '保荐')
+
+
+def _tp_clean(t):
+    return re.sub(r'<[^>]+>', '', str(t or '')).strip()
+
+
+def _tp_core_words(name):
+    s = re.sub(r'[（(].*?[)）]', '', str(name or '')).strip()
+    s = re.sub(r'(概念|板块|题材|指数|指数基金)$', '', s).strip()
+    words = [w for w in re.split(r'[/、·\s]+', s) if len(w) >= 2]
+    return words or [s]
+
+
+def _tp_hit(title, words):
+    t = str(title or '')
+    return any(w and w in t for w in words)
+
+
+def _tp_timeline(name):
+    words = _tp_core_words(name)
+    events, seen = [], set()
+
+    def _add(date, t, src):
+        t = _tp_clean(t)
+        if not t or any(k in t for k in _TP_NOISE):
+            return
+        if not _tp_hit(t, words):
+            return
+        sig = t[:14]
+        if sig in seen:
+            return
+        seen.add(sig)
+        events.append((str(date)[:10] or '今日', t[:70], src))
+
+    try:
+        for x in (_an_news_all() or []):
+            _add(x.get('ts'), x.get('title'), str(x.get('src') or '快讯'))
+    except Exception as e:
+        print('[tp] 快讯时间线异常:', e)
+    try:
+        for dt, _code, cname, ti in (_st_market_ann(12) or []):
+            if _tp_hit(cname, words) and not _tp_hit(ti, words):
+                ti = '%s：%s' % (cname, ti)
+            _add(dt, ti, '公告')
+    except Exception as e:
+        print('[tp] 公告时间线异常:', e)
+    events.sort(key=lambda e: e[0], reverse=True)
+    return events[:_TP_MAX_EVENTS]
+
+
+def _tp_fallback_pool(name):
+    """push2 成分不可达时的兜底成员池：同花顺涨停板块同名成员 + 腾讯板块同名领涨股。返回 [(code,name)]，去重。"""
+    pool = {}
+    try:
+        for b in _pulse_boards(30):
+            bn = str(b.get('name') or '')
+            if bn and (bn == name or name in bn):
+                for s in (b.get('list') or []):
+                    c = str(s.get('code') or '').strip()
+                    n = str(s.get('name') or '').strip()
+                    if c.isdigit() and n:
+                        pool.setdefault(c, n)
+    except Exception as e:
+        print('[tp] 同花顺兜底成员异常:', e)
+    try:
+        for kind in ('gn', 'hy'):
+            d = json.loads(_ixt(
+                'https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank?board_type=%s'
+                '&sort_type=price&direct=down&offset=0&count=200' % kind))
+            for x in (d.get('data') or {}).get('rank_list') or []:
+                xn = str(x.get('name') or '')
+                if xn and (xn == name or name in xn):
+                    lg = x.get('lzg') or {}
+                    c = str(lg.get('code') or '')
+                    n = str(lg.get('name') or '')
+                    if c[:2] in ('sh', 'sz'):
+                        c = c[2:]
+                    if c.isdigit() and n:
+                        pool.setdefault(c, n)
+    except Exception as e:
+        print('[tp] 腾讯兜底领涨异常:', e)
+    return list(pool.items())
+
+
+def _tp_candidates(name, bk):
+    mem = _wk_members(bk) if bk else []
+    if mem:
+        raw = [(str(x.get('f12') or ''), str(x.get('f14') or '').strip()) for x in mem]
+    else:
+        raw = _tp_fallback_pool(name)
+    if not raw:
+        return []
+    codes = [c for c, _ in raw if c.isdigit()]
+    qm = {}
+    try:
+        qm = _qt_full_batch(codes)
+    except Exception as e:
+        print('[tp] 行情批量异常:', e)
+    out = []
+    for code, nm in raw:
+        if not code.isdigit():
+            continue
+        if not nm or 'ST' in nm.upper() or '退' in nm:
+            continue
+        q = qm.get(code) or {}
+        if not q or q.get('flowcap') is None:
+            continue
+        if float(q['flowcap']) < _TP_CAP_MIN:
+            continue
+        pct = float(q.get('pct') or 0)
+        if pct >= 8.5:
+            continue
+        _rep, its = _mainop_of(code)
+        biz = '、'.join(str(i[0]) for i in its[:2]) or '主营未披露'
+        out.append({'code': code, 'name': nm, 'pct': pct, 'flowcap': float(q['flowcap']),
+                    'turn': float(q.get('turn') or 0), 'lb': float(q.get('lb') or 0),
+                    'biz': biz})
+    out.sort(key=lambda r: -r['pct'])
+    return out[:_TP_MAX_ITEMS]
+
+
+def _tp_parse(t):
+    raw = str(t or '').strip()
+    if not raw:
+        return None
+    cands = []
+    for x in re.findall(r'```(?:json)?\s*(.*?)```', raw, re.S):
+        if x.strip():
+            cands.append(x.strip())
+    cands.append(raw)
+    for c in list(cands):
+        i, j = c.find('{'), c.rfind('}')
+        if i >= 0 and j > i:
+            cands.append(c[i:j + 1])
+    seen = set()
+    for c in cands:
+        if not c or c in seen:
+            continue
+        seen.add(c)
+        v1 = c.replace('“', '"').replace('”', '"').replace('‘', "'").replace('’', "'")
+        v2 = re.sub(r',\s*}', '}', re.sub(r',\s*]', ']', c))
+        for variant in (c, v1, v2):
+            try:
+                o = json.loads(variant)
+            except Exception:
+                continue
+            if isinstance(o, list):
+                o = {'items': o}
+            if isinstance(o, dict) and isinstance(o.get('items'), list):
+                return o
+    return None
+
+
+def _tp_normalize_items(items, cands):
+    cm = {c['code']: c for c in cands}
+    rel_ok = set(_TP_RELS)
+    out = []
+    for it in (items or []):
+        if not isinstance(it, dict):
+            continue
+        code = str(it.get('code') or '').strip()
+        if code not in cm:
+            continue
+        c = cm[code]
+        rel = str(it.get('rel') or '').strip()
+        if rel not in rel_ok:
+            rel = '外围关联'
+        line1 = str(it.get('line1') or '').strip() or c['biz']
+        line2 = str(it.get('line2') or '').strip() or '仅见概念归属，未见公告/合作披露'
+        out.append({'code': code, 'name': c['name'], 'flowcap': c['flowcap'],
+                    'pct': c['pct'], 'rel': rel, 'line1': line1[:60], 'line2': line2[:60]})
+    return out
+
+
+def _tp_fallback(cands):
+    return {
+        'headline': '当日资金聚焦的产业方向',
+        'plain': '该题材指一批围绕同一技术或产品方向展开的上市公司，各家业务卡位与参与深度见下方关系分层。',
+        'example': '同一方向下，有的做上游部件、有的做整机、有的参股技术公司，绑定程度差别很大。',
+        'tags': [{'label': '产业链环节', 'note': '按业务卡位分层'},
+                 {'label': '参与深度', 'note': '参股/合作/供货/外围'},
+                 {'label': '盘面响应', 'note': '看当日涨幅与成交'}],
+        'items': [{'code': c['code'], 'name': c['name'], 'rel': '外围关联',
+                   'line1': c['biz'], 'line2': '仅见概念归属，未见公告/合作披露'} for c in cands],
+        'focus': '龙头各自看什么，要落到具体产品、客户或合同；没有实质进展的不追。',
+        'risk': '概念归属不等于自研或供货，评测排名、框架合作不能证明业务落地，采购计划要看实际交付。',
+    }
+
+
+def _tp_rel_color(rel):
+    if rel in ('参股公司', '股权投资', '投资合作'):
+        return GOLD
+    if rel in ('联合研发', '真机验证'):
+        return TEAL
+    if rel == '采购合作':
+        return RED
+    return GREY
+
+
+def _tp_html(topic, data, items, events, date_str):
+    def _chip(label, note, color):
+        return ('<div style="flex:1;min-width:0;background:#161d27;border-radius:10px;padding:9px 10px;">'
+                '<div style="font-size:12px;font-weight:800;color:%s;">%s</div>'
+                '<div style="font-size:10.5px;color:%s;margin-top:3px;line-height:1.5;">%s</div></div>'
+                % (color, label, GREY, note))
+
+    parts = []
+    # ① 顶栏
+    parts.append('<div style="display:flex;justify-content:space-between;align-items:center;">'
+                 '<div style="font-size:12px;font-weight:800;color:%s;">产业专题 · %s</div>'
+                 '<div style="font-size:11px;color:%s;">%s</div></div>' % (GOLD, topic, GREY, date_str))
+    # ② 大标题 + 定义（概念名金色前缀，不用【】包裹，避免被通用出口 _BR_TWO 兜底剥除）
+    parts.append('<div style="margin-top:10px;font-size:19px;font-weight:800;line-height:1.4;">'
+                 '<span style="color:%s;">%s</span> <span style="color:#fff;">%s</span></div>'
+                 % (GOLD, topic, str(data.get('headline') or '').strip()))
+    parts.append('<div style="margin-top:7px;font-size:13px;color:#e2e8f0;line-height:1.7;">%s</div>'
+                 % str(data.get('plain') or '').strip())
+    ex = str(data.get('example') or '').strip()
+    if ex:
+        parts.append('<div style="margin-top:5px;font-size:11.5px;color:%s;line-height:1.6;background:#161d27;border-radius:8px;padding:7px 9px;">'
+                     '举例：%s</div>' % (GREY, ex))
+    # ③ 三标签
+    tags = data.get('tags') or []
+    if tags:
+        chips = []
+        for t in tags[:3]:
+            if not isinstance(t, dict):
+                continue
+            chips.append(_chip(str(t.get('label') or ''), str(t.get('note') or ''), TEAL))
+        if chips:
+            parts.append('<div style="display:flex;gap:8px;margin-top:10px;">' + ''.join(chips) + '</div>')
+    # ④ 催化时间线
+    if events:
+        ev_rows = []
+        for dt, t, src in events:
+            ev_rows.append('<div style="margin-top:6px;font-size:12px;line-height:1.6;">'
+                           '<span style="color:%s;font-weight:800;">%s</span> '
+                           '<span style="color:#e2e8f0;">%s</span> '
+                           '<span style="color:%s;font-size:10px;">[%s]</span></div>' % (GOLD, dt, t, GREY, src))
+        parts.append('<div style="margin-top:12px;background:#161d27;border-left:3px solid %s;border-radius:10px;padding:9px 11px;">'
+                     '<div style="font-size:12.5px;font-weight:800;color:%s;">🗂 核心催化与时间线</div>'
+                     '<div style="display:flex;gap:10px;margin-top:6px;">'
+                     '<div style="flex:0 0 108px;min-height:86px;border:1px dashed %s;border-radius:8px;'
+                     'display:flex;align-items:center;justify-content:center;color:%s;font-size:10px;text-align:center;">配图位<br>待接素材</div>'
+                     '<div style="flex:1;min-width:0;">%s</div></div></div>'
+                     % (GOLD, GOLD, GREY, GREY, ''.join(ev_rows)))
+    # ⑤ A股关系分层表
+    if items:
+        rows = []
+        for it in items:
+            rc = _tp_rel_color(it['rel'])
+            rows.append(
+                '<div style="display:flex;gap:9px;padding:9px 0;border-top:1px solid #232a35;">'
+                '<div style="flex:0 0 34px;height:34px;border:1px dashed %s;border-radius:7px;'
+                'display:flex;align-items:center;justify-content:center;color:%s;font-size:10px;">图</div>'
+                '<div style="flex:1;min-width:0;">'
+                '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">'
+                '<div style="font-size:13px;font-weight:800;color:#fff;">%s <span style="color:%s;font-weight:400;">%s</span></div>'
+                '<div style="font-size:10.5px;color:%s;">流通 %.1f 亿</div></div>'
+                '<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 7px;border-radius:4px;'
+                'background:#242c38;border:1px solid %s;color:%s;font-size:11px;font-weight:800;">%s</span></div>'
+                '<div style="margin-top:4px;font-size:11.5px;color:#e2e8f0;line-height:1.6;">%s</div>'
+                '<div style="margin-top:2px;font-size:11px;color:%s;line-height:1.6;">%s</div>'
+                '</div></div>'
+                % (GREY, GREY, it['name'], GREY, it['code'], GREY, it['flowcap'],
+                   rc, rc, it['rel'], it['line1'], GREY, it['line2']))
+        parts.append('<div style="margin-top:12px;">'
+                     '<div style="display:flex;justify-content:space-between;align-items:center;">'
+                     '<div style="font-size:12.5px;font-weight:800;color:%s;">%d 家 A 股公司与 %s 的关系</div>'
+                     '<div style="font-size:10px;color:%s;">流通市值按 %s 收盘计</div></div>'
+                     '<div style="margin-top:6px;">%s</div></div>'
+                     % (GOLD, len(items), topic, GREY, date_str, ''.join(rows)))
+    # ⑥ 结论 + 风险
+    focus = str(data.get('focus') or '').strip()
+    risk = str(data.get('risk') or '').strip()
+    concl = []
+    if focus:
+        concl.append('<div style="margin-top:10px;background:#161d27;border-left:3px solid %s;border-radius:10px;padding:9px 11px;">'
+                     '<div style="font-size:12px;font-weight:800;color:%s;">🏆 结论聚焦</div>'
+                     '<div style="margin-top:4px;font-size:12px;color:#e2e8f0;line-height:1.7;">%s</div></div>'
+                     % (GOLD, GOLD, focus))
+    if risk:
+        concl.append('<div style="margin-top:8px;background:#161d27;border-left:3px solid %s;border-radius:10px;padding:9px 11px;">'
+                     '<div style="font-size:12px;font-weight:800;color:%s;">⚠️ 风险提示</div>'
+                     '<div style="margin-top:4px;font-size:12px;color:#e2e8f0;line-height:1.7;">%s</div></div>'
+                     % (RED, RED, risk))
+    parts.append(''.join(concl))
+    # ⑦ 页脚
+    parts.append('<div style="margin-top:10px;font-size:10px;color:%s;line-height:1.6;">'
+                 '资料来源：公司公告与互动易、项目论文、公开快讯及公开行情｜配图为示意图，仅供题材研究，不构成投资建议</div>'
+                 % GREY)
+    return ''.join(parts)
+
+
+def _tp_llm(topic, cands, events):
+    facts = ['%s %s｜涨幅%.2f%%｜流通%.1f亿｜主营:%s' % (
+        c['code'], c['name'], c['pct'], c['flowcap'], c['biz']) for c in cands]
+    evline = '；'.join('%s %s' % (e[0], e[1]) for e in events) or '近14天未见命中公告/快讯'
+    payload = {'topic': topic, 'candidates': facts, 'events': evline, 'rels': list(_TP_RELS)}
+    sys_txt = ('你是A股产业专题拆解员，只依据所给候选股主营与命中公告/快讯标题写关系，'
+               '不编涨幅、市值、客户名与合作金额。关联类型必须从给定七类里选一个。'
+               '只输出一个 JSON，不要解释、不要 Markdown。')
+    t = ask_deepseek(payload, purpose='themetopic', system_text=sys_txt)
+    return _tp_parse(t)
+
+
+def build_themetopic():
+    """产业专题：自动选当日最强新题材，按参考卡结构拆概念/时间线/A股分层/结论风险。"""
+    if not is_trading_day():
+        return None
+    mains = _ext_mainlines(10)
+    if not mains:
+        print('[tp] 主线为空，今日不出产业专题')
+        return None
+    topic = str(mains[0][0] or '').strip()
+    if not topic:
+        return None
+    _, bk = _wk_bk_for(topic)
+    cands = _tp_candidates(topic, bk)
+    if not cands:
+        print('[tp] 候选股为空，今日不出产业专题')
+        return None
+    events = _tp_timeline(topic)
+    data = None
+    try:
+        data = _tp_llm(topic, cands, events)
+    except Exception as e:
+        print('[tp] LLM 异常:', e)
+        data = None
+    if not data:
+        data = _tp_fallback(cands)
+    items = _tp_normalize_items(data.get('items') or [], cands)
+    if not items:
+        print('[tp] 分层后无有效个股，今日不出产业专题')
+        return None
+    date_str = _bj_now().strftime('%Y-%m-%d')
+    inner = _tp_html(topic, data, items, events, date_str)
+    print('[tp] 产业专题「%s」%d 只 / 时间线 %d 条' % (topic, len(items), len(events)))
+    return _wrap(inner, '🧩', '产业专题')
+
 # ============ 跟涨三步走·埋伏补涨（follow） ============
 _FOLLOW_MIN_FUND = 5e7          # 龙头封单资金下限（元，约5000万）
 _FOLLOW_MIN_SECTOR = 3          # 板块涨停家数 ≥3 才算强势板块
@@ -36860,7 +37210,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '竞价抢筹', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'stwatch': 'ST风险预警'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '竞价抢筹', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'stwatch': 'ST风险预警', 'themetopic': '产业专题'}
 
 
 BUILDERS['warn'] = build_warn
@@ -36877,6 +37227,7 @@ BUILDERS['pool'] = build_zhua   # 2026-12-13 竞价抢筹 → 庄家痕迹（bui
 BUILDERS['atrack'] = build_auction_track   # 17:00 竞价账本·15日跟踪（2026-11-29 新增）
 BUILDERS['break'] = build_break   # 盘中突发实时（2026-11-30 新增）
 BUILDERS['idx30'] = build_index_profile   # 指数四度空间·半小时档（2026-12-03 新增）
+BUILDERS['themetopic'] = build_themetopic  # 产业专题·新概念/新题材拆解（2026-12-16 新增）
 
 
 
@@ -41907,7 +42258,7 @@ if __name__ == '__main__':
         print('SLOT radar PUSH', ok, msg)
         sys.exit(0)
     # —— 多点cron 当日去重（仅定时自动run；手动 --force 不受限，用于演示/验证）——
-    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'stwatch'):
+    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'stwatch', 'themetopic'):
         _k = _slot_key(slot)
         if _slot_done(_k):
             print('SLOT %s 今日已推（slot_done.json 去重），跳过' % slot)
@@ -41922,7 +42273,7 @@ if __name__ == '__main__':
         print('SLOT', slot, '构建返回 None，不推送')
         sys.exit(0)
     ok, msg = push(html, f'{TITLES[slot]} {_bj_now().strftime("%m/%d %H:%M")}')
-    if slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint'):
+    if slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'themetopic'):
         if ok:
             # force 也标记（手动演示后同日定时不再重推——双推修复①）
             _mark_slot_done(_slot_key(slot))
