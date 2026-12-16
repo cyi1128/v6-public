@@ -1,4 +1,84 @@
 {
+ "2026-12-16": {
+  "汽车零部": {
+   "leaders": [
+    "铁流股份",
+    "双环传动",
+    "新坐标"
+   ],
+   "reason": "3只涨停·龙头铁流股份",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 104418,
+   "divergence": false
+  },
+  "房地产开": {
+   "leaders": [
+    "首开股份",
+    "广宇集团"
+   ],
+   "reason": "2只涨停·龙头首开股份",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92501,
+   "divergence": false
+  },
+  "电机Ⅱ": {
+   "leaders": [
+    "兆威机电",
+    "鸣志电器"
+   ],
+   "reason": "2只涨停·龙头兆威机电",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 93139,
+   "divergence": false
+  },
+  "计算机设": {
+   "leaders": [
+    "维宏股份",
+    "卡莱特"
+   ],
+   "reason": "2只涨停·龙头维宏股份",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93209,
+   "divergence": false
+  },
+  "环境治理": {
+   "leaders": [
+    "华控赛格",
+    "金圆股份"
+   ],
+   "reason": "2只涨停·龙头华控赛格",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93542,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "天融信",
+    "思特奇"
+   ],
+   "reason": "2只涨停·龙头天融信",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 94254,
+   "divergence": false
+  },
+  "造纸": {
+   "leaders": [
+    "青山纸业",
+    "宜宾纸业"
+   ],
+   "reason": "2只涨停·龙头青山纸业",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 110147,
+   "divergence": false
+  }
+ },
  "2026-12-15": {
   "半导体": {
    "leaders": [
@@ -816,104 +896,6 @@
    "strength": 10,
    "max_lbc": 3,
    "fbt": 95721,
-   "divergence": false
-  }
- },
- "2026-12-02": {
-  "IT服务Ⅱ": {
-   "leaders": [
-    "常山北明",
-    "荣联科技",
-    "神州数码"
-   ],
-   "reason": "13只涨停·龙头常山北明",
-   "strength": 10,
-   "max_lbc": 5,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "软件开发": {
-   "leaders": [
-    "拓维信息",
-    "直真科技",
-    "格尔软件"
-   ],
-   "reason": "6只涨停·龙头拓维信息",
-   "strength": 10,
-   "max_lbc": 5,
-   "fbt": 112700,
-   "divergence": false
-  },
-  "通用设备": {
-   "leaders": [
-    "山东威达",
-    "先锋电子",
-    "神驰机电"
-   ],
-   "reason": "4只涨停·龙头山东威达",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "通信设备": {
-   "leaders": [
-    "光迅科技",
-    "大唐电信",
-    "通宇通讯"
-   ],
-   "reason": "4只涨停·龙头光迅科技",
-   "strength": 10,
-   "max_lbc": 4,
-   "fbt": 94327,
-   "divergence": false
-  },
-  "元件": {
-   "leaders": [
-    "兴森科技",
-    "方邦股份",
-    "方正科技"
-   ],
-   "reason": "4只涨停·龙头兴森科技",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 94312,
-   "divergence": false
-  },
-  "专用设备": {
-   "leaders": [
-    "北矿科技",
-    "新时达",
-    "合锻智能"
-   ],
-   "reason": "3只涨停·龙头北矿科技",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93009,
-   "divergence": false
-  },
-  "通信服务": {
-   "leaders": [
-    "南凌科技",
-    "数据港",
-    "嘉环科技"
-   ],
-   "reason": "3只涨停·龙头南凌科技",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93042,
-   "divergence": false
-  },
-  "消费电子": {
-   "leaders": [
-    "波导股份",
-    "东尼电子",
-    "恒铭达"
-   ],
-   "reason": "3只涨停·龙头波导股份",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 95622,
    "divergence": false
   }
  }
