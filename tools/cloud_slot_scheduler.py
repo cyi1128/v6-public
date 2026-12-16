@@ -130,8 +130,9 @@ FIXED_SLOTS = [
     # 2026-12-15 用户指令：ST 风险预警每天只推一次（20:00），盘前 08:52 补扫槽整槽摘除。
     # 原先 08:52 槽 + 主程序未把 stwatch 纳入 slot_done 去重，推送后不写键，下一棒 backfill 又当漏槽补跑，
     # 一天被推多次。现在去重键由主程序在推送成功后写入（与 auction/pre 等同口径），盘前补扫不再保留。
-    (21, 15, 'themetopic', 20, 40),  # 产业专题·新概念/新题材拆解（2026-12-16 新增）：当日最强新题材分层解读，
-                                   #   避开 stwatch20:00/notice20:05/ext21:38；窗口 20 分钟，最晚补跑 40 分钟
+    # 产业专题·盘中实时监控（2026-12-16 由晚 21:15 复盘档改为盘中三档）：当日最强新题材分层解读。
+    # 10:25 紧跟 pulse10:20；13:25 避开 newsfire13:30；14:25 避开 preclose14:30。窗口 15 分钟，最晚补跑 40 分钟。
+    (10, 25, 'themetopic', 15, 40), (13, 25, 'themetopic', 15, 40), (14, 25, 'themetopic', 15, 40),
     (21, 38, 'ext', 10, 40),       # 外盘窗口（原先裸靠 cron）
     (22, 38, 'ext', 10, 40),
     (22, 50, 'evening', 20, 60),   # 晚间消息汇总（原先裸靠 cron）
@@ -494,6 +495,9 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
     if slot == 'buypoint':
         # 盘中买点一天 3 档，按计划时刻分档（与主程序 _slot_key 的 buypoint 分支一致）
         return 'buypoint|%s|%02d%02d' % (today, hour, minute)
+    if slot == 'themetopic':
+        # 产业专题盘中三档（10:25/13:25/14:25），按计划时刻分档（与主程序 _slot_key 一致）
+        return 'themetopic|%s|%02d%02d' % (today, hour, minute)
     if slot == 'news2h':
         tag = {(12, 0): '1200', (14, 1): '1400', (16, 0): '1600'}.get((hour, minute))
         return 'news2h|%s|%s' % (today, tag) if tag else None
@@ -882,6 +886,7 @@ def _selftest() -> int:
                          (11, 40, 'news'), (12, 0, 'news'), (14, 1, 'hourly'), (13, 50, 'pulse'),
                          (14, 50, 'tail3'), (15, 2, 'eod'), (15, 20, 'cycle'),
                          (16, 0, 'pool'), (16, 25, 'darkline'),
+                         (10, 25, 'themetopic'), (13, 25, 'themetopic'), (14, 25, 'themetopic'),
                          (21, 38, 'ext'), (22, 38, 'ext'),
                          (22, 50, 'evening')):
         expect(f'{hh:02d}:{mm:02d} 选槽', pick_slot(at(hh, mm), set()), want)
@@ -912,7 +917,7 @@ def _selftest() -> int:
     _today = datetime.datetime.now(BJ).strftime('%Y-%m-%d')
     expect('10:05 已完成不补',
            [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], ['stage'])
-    expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['themetopic', 'ext'])
+    expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['ext'])
 
     # 班次判定
     expect('08:05 班次', (current_session(at(8, 5)) or ('', None))[0], 'am')

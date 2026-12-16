@@ -12132,6 +12132,9 @@ def _slot_key(slot):
     if slot == 'buypoint':
         # 盘中买点一天 3 档（10:42/13:42/14:42），每档扫到新买点推一次，按计划时刻分开去重
         return 'buypoint|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
+    if slot == 'themetopic':
+        # 产业专题改盘中实时监控（10:25/13:25/14:25 三档），按计划时刻分档去重，不能按天
+        return 'themetopic|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
     if slot == 'hourly':
         if _ph:
             return 'hourly|%s|%02d' % (today, int(_ph[:2]))
@@ -18402,7 +18405,7 @@ def _tp_html(topic, data, items, events, date_str):
     parts = []
     # ① 顶栏
     parts.append('<div style="display:flex;justify-content:space-between;align-items:center;">'
-                 '<div style="font-size:12px;font-weight:800;color:%s;">产业专题 · %s</div>'
+                 '<div style="font-size:12px;font-weight:800;color:%s;">产业专题 · 盘中监控 · %s</div>'
                  '<div style="font-size:11px;color:%s;">%s</div></div>' % (GOLD, topic, GREY, date_str))
     # ② 大标题 + 定义（概念名金色前缀，不用【】包裹，避免被通用出口 _BR_TWO 兜底剥除）
     parts.append('<div style="margin-top:10px;font-size:19px;font-weight:800;line-height:1.4;">'
@@ -18424,7 +18427,7 @@ def _tp_html(topic, data, items, events, date_str):
             chips.append(_chip(str(t.get('label') or ''), str(t.get('note') or ''), TEAL))
         if chips:
             parts.append('<div style="display:flex;gap:8px;margin-top:10px;">' + ''.join(chips) + '</div>')
-    # ④ 催化时间线
+    # ④ 催化时间线（无图版：事件全宽排列，不保留配图占位）
     if events:
         ev_rows = []
         for dt, t, src in events:
@@ -18434,21 +18437,15 @@ def _tp_html(topic, data, items, events, date_str):
                            '<span style="color:%s;font-size:10px;">[%s]</span></div>' % (GOLD, dt, t, GREY, src))
         parts.append('<div style="margin-top:12px;background:#161d27;border-left:3px solid %s;border-radius:10px;padding:9px 11px;">'
                      '<div style="font-size:12.5px;font-weight:800;color:%s;">🗂 核心催化与时间线</div>'
-                     '<div style="display:flex;gap:10px;margin-top:6px;">'
-                     '<div style="flex:0 0 108px;min-height:86px;border:1px dashed %s;border-radius:8px;'
-                     'display:flex;align-items:center;justify-content:center;color:%s;font-size:10px;text-align:center;">配图位<br>待接素材</div>'
-                     '<div style="flex:1;min-width:0;">%s</div></div></div>'
-                     % (GOLD, GOLD, GREY, GREY, ''.join(ev_rows)))
+                     '<div style="margin-top:6px;">%s</div></div>'
+                     % (GOLD, GOLD, ''.join(ev_rows)))
     # ⑤ A股关系分层表
     if items:
         rows = []
         for it in items:
             rc = _tp_rel_color(it['rel'])
             rows.append(
-                '<div style="display:flex;gap:9px;padding:9px 0;border-top:1px solid #232a35;">'
-                '<div style="flex:0 0 34px;height:34px;border:1px dashed %s;border-radius:7px;'
-                'display:flex;align-items:center;justify-content:center;color:%s;font-size:10px;">图</div>'
-                '<div style="flex:1;min-width:0;">'
+                '<div style="padding:9px 0;border-top:1px solid #232a35;">'
                 '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">'
                 '<div style="font-size:13px;font-weight:800;color:#fff;">%s <span style="color:%s;font-weight:400;">%s</span></div>'
                 '<div style="font-size:10.5px;color:%s;">流通 %.1f 亿</div></div>'
@@ -18456,13 +18453,13 @@ def _tp_html(topic, data, items, events, date_str):
                 'background:#242c38;border:1px solid %s;color:%s;font-size:11px;font-weight:800;">%s</span></div>'
                 '<div style="margin-top:4px;font-size:11.5px;color:#e2e8f0;line-height:1.6;">%s</div>'
                 '<div style="margin-top:2px;font-size:11px;color:%s;line-height:1.6;">%s</div>'
-                '</div></div>'
-                % (GREY, GREY, it['name'], GREY, it['code'], GREY, it['flowcap'],
+                '</div>'
+                % (it['name'], GREY, it['code'], GREY, it['flowcap'],
                    rc, rc, it['rel'], it['line1'], GREY, it['line2']))
         parts.append('<div style="margin-top:12px;">'
                      '<div style="display:flex;justify-content:space-between;align-items:center;">'
                      '<div style="font-size:12.5px;font-weight:800;color:%s;">%d 家 A 股公司与 %s 的关系</div>'
-                     '<div style="font-size:10px;color:%s;">流通市值按 %s 收盘计</div></div>'
+                     '<div style="font-size:10px;color:%s;">流通市值按 %s 实时计</div></div>'
                      '<div style="margin-top:6px;">%s</div></div>'
                      % (GOLD, len(items), topic, GREY, date_str, ''.join(rows)))
     # ⑥ 结论 + 风险
@@ -18482,7 +18479,7 @@ def _tp_html(topic, data, items, events, date_str):
     parts.append(''.join(concl))
     # ⑦ 页脚
     parts.append('<div style="margin-top:10px;font-size:10px;color:%s;line-height:1.6;">'
-                 '资料来源：公司公告与互动易、项目论文、公开快讯及公开行情｜配图为示意图，仅供题材研究，不构成投资建议</div>'
+                 '资料来源：公司公告与互动易、项目论文、公开快讯及公开行情｜仅供题材研究，不构成投资建议</div>'
                  % GREY)
     return ''.join(parts)
 
@@ -18528,9 +18525,9 @@ def build_themetopic():
     if not items:
         print('[tp] 分层后无有效个股，今日不出产业专题')
         return None
-    date_str = _bj_now().strftime('%Y-%m-%d')
+    date_str = _bj_now().strftime('%m/%d %H:%M')
     inner = _tp_html(topic, data, items, events, date_str)
-    print('[tp] 产业专题「%s」%d 只 / 时间线 %d 条' % (topic, len(items), len(events)))
+    print('[tp] 产业专题·盘中监控「%s」%d 只 / 时间线 %d 条' % (topic, len(items), len(events)))
     return _wrap(inner, '🧩', '产业专题')
 
 # ============ 跟涨三步走·埋伏补涨（follow） ============
