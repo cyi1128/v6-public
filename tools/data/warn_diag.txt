@@ -6740,3 +6740,6 @@
 07:28:45 [llm] 未返回 purpose=cycle model=Qwen/Qwen3.5-35B-A3B tag=http_400
 07:28:45 [llm] 未返回 purpose=cycle model=Qwen/Qwen3.5-122B-A10B tag=http_400
 07:31:41 [llm] OK purpose=cycle len=2778
+08:26:41 [llm] 未返回 purpose=darkline model=Qwen/Qwen3.5-35B-A3B tag=http_400
+08:26:42 [llm] 未返回 purpose=darkline model=Qwen/Qwen3.5-122B-A10B tag=http_400
+08:30:15 [llm] OK purpose=darkline len=3277
