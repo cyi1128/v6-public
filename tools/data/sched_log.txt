@@ -958,3 +958,8 @@
 12-17 20:16:03     notice| [ann_prof] conception 失败 601991 JSONDecodeError('Expecting value: line 1 column 1
 12-17 20:16:03     notice| [ann_prof] conception 失败 002601 JSONDecodeError('Expecting value: line 1 column 1
 12-17 20:16:03     notice| SLOT notice PUSH True 执行成功; 执行成功; 执行成功
+12-17 20:16:05 持久化(notice)：已推送
+12-17 20:16:05 <<< 完成槽位 notice，用时 616.7s
+12-17 20:16:05 滚动段调度结束（20:16），退出
+12-17 20:16:05 退出原因：roll-end
+12-17 20:16:05 今日已过窗未推 18 个槽：09:32w2s、10:45flow、14:50tail3、15:10news、10:25themetopic、13:25themetopic、14:25themetopic、10:08idx30、11:08idx30、11:38idx30、10:07break、10:22break、13:22break、13:37break、13:52break、14:37break、10:42buypoint、13:42buypoint
