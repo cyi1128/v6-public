@@ -1557,7 +1557,7 @@
   "name": "汉马科技",
   "close": 3.43,
   "pct": 8.54,
-  "next_open_pct": null
+  "next_open_pct": -5.830903790087472
  },
  {
   "date": "2026-12-16",
@@ -1565,7 +1565,7 @@
   "name": "金钟股份",
   "close": 24.97,
   "pct": 14.54,
-  "next_open_pct": null
+  "next_open_pct": -1.2815378454144932
  },
  {
   "date": "2026-12-16",
@@ -1573,7 +1573,7 @@
   "name": "*ST帅电",
   "close": 9.06,
   "pct": 9.95,
-  "next_open_pct": null
+  "next_open_pct": 1.4348785871964642
  },
  {
   "date": "2026-12-16",
@@ -1581,7 +1581,7 @@
   "name": "*ST联翔",
   "close": 12.15,
   "pct": 9.86,
-  "next_open_pct": null
+  "next_open_pct": 0.08230452674897748
  },
  {
   "date": "2026-12-16",
@@ -1589,7 +1589,7 @@
   "name": "兆龙互连",
   "close": 35.85,
   "pct": 10.41,
-  "next_open_pct": null
+  "next_open_pct": -1.9525801952580246
  },
  {
   "date": "2026-12-16",
@@ -1597,6 +1597,6 @@
   "name": "矽电股份",
   "close": 205.53,
   "pct": 11.59,
-  "next_open_pct": null
+  "next_open_pct": 0.7152240548824906
  }
 ]
