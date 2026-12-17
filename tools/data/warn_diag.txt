@@ -6719,3 +6719,21 @@
 07:00:28 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 07:00:28 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 07:00:35 [llm] OK purpose=break len=2
+07:14:19 [llm] 未返回 purpose=theme_health_card model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:14:19 [llm] 未返回 purpose=theme_health_card model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:15:00 [llm] OK purpose=theme_health_card len=634
+07:15:21 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:15:21 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:16:18 [llm] OK purpose=signal_review len=217
+07:16:22 [llm] 未返回 purpose=eod_review_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:16:22 [llm] 未返回 purpose=eod_review_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:17:52 [llm] OK purpose=eod_review_ds len=1295
+07:17:54 [llm] 未返回 purpose=eod model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:17:54 [llm] 未返回 purpose=eod model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:21:51 [llm] OK purpose=eod len=884
+07:23:30 [llm] 未返回 purpose=miss_deep model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:23:30 [llm] 未返回 purpose=miss_deep model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:23:51 [llm] OK purpose=miss_deep len=442
+07:25:17 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:25:17 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:25:30 [llm] OK purpose=resonance_verdict len=223
