@@ -6776,3 +6776,11 @@
 00:31:45 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
 00:31:45 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
 00:36:42 [llm] OK purpose=event_dark len=397
+01:12:14 [build_warn] 进入；新闻条数=20
+01:12:14 [build_warn] LLM key: MODELSCOPE=True DEEPSEEK=True
+01:12:17 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+01:12:17 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+01:17:16 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.8-27B tag=timeout
+01:17:18 [llm] 未返回 purpose=warn_news_ds model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:21:12 [llm] OK purpose=warn_news_ds len=1737
+01:21:12 [build_warn] LLM 返回长度=1737
