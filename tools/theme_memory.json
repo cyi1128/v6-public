@@ -1,4 +1,99 @@
 {
+ "2026-12-18": {
+  "电力": {
+   "leaders": [
+    "露笑科技",
+    "梅雁吉祥",
+    "华电辽能"
+   ],
+   "reason": "4只涨停·龙头露笑科技",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 93142,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "太极股份",
+    "思创智联",
+    "捷顺科技"
+   ],
+   "reason": "4只涨停·龙头太极股份",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 105018,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "汇源通信",
+    "海能达",
+    "东信和平"
+   ],
+   "reason": "3只涨停·龙头汇源通信",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 93003,
+   "divergence": false
+  },
+  "化学制药": {
+   "leaders": [
+    "康芝药业",
+    "海南海药",
+    "双成药业"
+   ],
+   "reason": "3只涨停·龙头康芝药业",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 95236,
+   "divergence": false
+  },
+  "半导体": {
+   "leaders": [
+    "康强电子",
+    "诚邦股份",
+    "至纯科技"
+   ],
+   "reason": "3只涨停·龙头康强电子",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 101306,
+   "divergence": false
+  },
+  "消费电子": {
+   "leaders": [
+    "国光电器",
+    "茂硕电源"
+   ],
+   "reason": "2只涨停·龙头国光电器",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "房地产开": {
+   "leaders": [
+    "粤宏远Ａ",
+    "电子城"
+   ],
+   "reason": "2只涨停·龙头粤宏远Ａ",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 93003,
+   "divergence": false
+  },
+  "旅游及景": {
+   "leaders": [
+    "凯撒旅业",
+    "峨眉山Ａ"
+   ],
+   "reason": "2只涨停·龙头凯撒旅业",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93051,
+   "divergence": false
+  }
+ },
  "2026-12-17": {
   "通信设备": {
    "leaders": [
@@ -834,65 +929,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93411,
-   "divergence": false
-  }
- },
- "2026-12-04": {
-  "IT服务Ⅱ": {
-   "leaders": [
-    "神州信息",
-    "信雅达",
-    "华胜天成"
-   ],
-   "reason": "3只涨停·龙头神州信息",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "计算机设": {
-   "leaders": [
-    "电科网安",
-    "三未信安",
-    "中国长城"
-   ],
-   "reason": "3只涨停·龙头电科网安",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "软件开发": {
-   "leaders": [
-    "格尔软件",
-    "创意信息"
-   ],
-   "reason": "2只涨停·龙头格尔软件",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 92501,
-   "divergence": false
-  },
-  "半导体": {
-   "leaders": [
-    "上海贝岭",
-    "成都华微"
-   ],
-   "reason": "2只涨停·龙头上海贝岭",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93752,
-   "divergence": false
-  },
-  "纺织制造": {
-   "leaders": [
-    "华孚时尚",
-    "华升股份"
-   ],
-   "reason": "2只涨停·龙头华孚时尚",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 105218,
    "divergence": false
   }
  }
