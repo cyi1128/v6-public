@@ -1133,3 +1133,12 @@
 12-18 09:52:13 >>> 计划槽时刻 0952（去重键按此生成，防补跑重复推）
 12-18 09:52:13 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-18 09:58:59     break| SLOT break: 最近30分钟无新突发/政策，静默不推
+12-18 09:59:00 持久化(break)：已推送
+12-18 09:59:00 <<< 完成槽位 break，用时 407.2s
+12-18 10:00:00 >>> 执行槽位 hourly @ 10:00:00
+12-18 10:00:00 >>> 计划槽时刻 1000（去重键按此生成，防补跑重复推）
+12-18 10:00:00 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-18 10:02:36     hourly| [pulse] 板块榜第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
+12-18 10:02:36     hourly| [pulse] 板块榜第2次失败: <HTTPError 502: 'Bad Gateway'>
+12-18 10:02:36     hourly| [pulse] 板块榜第3次失败: TimeoutError('The read operation timed out')
+12-18 10:02:36     hourly| SLOT hourly PUSH True 执行成功
