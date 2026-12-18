@@ -6923,3 +6923,13 @@
 05:40:10 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 05:40:10 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 05:41:50 [llm] OK purpose=break len=2
+05:53:17 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:53:17 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:53:55 [llm] OK purpose=break len=2
+05:53:56 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:53:56 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:55:56 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:56:20 [llm] OK purpose=break len=2
+05:56:21 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:56:21 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:56:35 [llm] OK purpose=break len=2
