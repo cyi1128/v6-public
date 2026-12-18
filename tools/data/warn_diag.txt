@@ -6945,3 +6945,14 @@
 06:10:37 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 06:12:37 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
 06:13:43 [llm] OK purpose=break len=357
+06:22:23 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:22:23 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:23:38 [llm] OK purpose=break len=2
+06:23:39 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:23:39 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:25:38 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:25:40 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+06:27:39 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-Flash-Next tag=timeout
+06:27:39 [llm] 两波并发均无返回 purpose=break
+06:27:39 [ask_deepseek] 首轮无返回即止损 purpose=break
+06:27:39 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
