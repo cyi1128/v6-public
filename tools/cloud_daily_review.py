@@ -521,7 +521,7 @@ AUCTION_DIG_BUDGET = 150.0  # 展开耗时上限（秒）；超时的票在卡�
 # ===== 2026-12-08 用户指令：集合竞价闸门（严格按这 7 条） =====
 AU_PCT_MIN = -2.0        # ① 竞价涨幅 -2% ~ 7.5%
 AU_PCT_MAX = 7.5
-AU_LB_MIN = 1.0          # ② 量比 > 1
+AU_LB_MIN = 1.5          # ② 量比 > 1.5
 AU_TURN_MIN = 0.3        # ③ 竞价换手 0.3% ~ 4.0%
 AU_TURN_MAX = 4.0
 AU_VQ_MIN = 4.5          # ⑦ 竞价量/昨日量 > 4.5%（公式已修正为手/手直算百分数）
@@ -3893,7 +3893,7 @@ def _au_klines(sym, n):
 
 def _auction_cheap_pass(s, today):
     """本地粗滤（零网络）：严格按 2026-12-08 用户给定的集合竞价 7 条口径。
-    ① 竞价涨幅 -2%~7.5%   ② 量比 >1   ③ 竞价换手 0.3%~4.0%
+    ① 竞价涨幅 -2%~7.5%   ② 量比 >1.5   ③ 竞价换手 0.3%~4.0%
     ⑥ 仅沪深主板+创业板（剔科创/北交所）   ⑤ 剔 ST/退
     ⑦ 竞价量/昨量 >4.5% 与 ④ 竞昨成交比 >0.10% 需要昨量，放在 _auction_filter（有日K）里判。
     旧闸门（次新<365天 / 竞价额≥1000万 / 总市值30~800亿 / 近5日涨幅>25%）由 AU_LEGACY_GATES 控制，默认关闭。
@@ -3918,7 +3918,7 @@ def _auction_cheap_pass(s, today):
     # ① 竞价涨幅 -2% ~ 7.5%
     if not (AU_PCT_MIN <= s['pct'] <= AU_PCT_MAX):
         return False
-    # ② 量比 > 1（本轮量比字段不可用时不设，卡面会写明）
+    # ② 量比 > 1.5（本轮量比字段不可用时不设，卡面会写明）
     if _AU_LB_OK and float(s.get('lb') or 0) <= AU_LB_MIN:
         return False
     # ③ 竞价换手 0.3% ~ 4.0%：优先自算 = 竞价量 ÷ 流通股本（与同花顺竞价换手率同定义），
@@ -4182,7 +4182,7 @@ def _auction_filter(rows, zt_lbc=None):
 
 
 def _auction_base_pass(s, today=None):
-    """兜底档（只在七条全过 0 只时启用）：只看 ① 涨幅 -2~7.5 + ② 量比>1 + ⑤ 非ST + ⑥ 主板创业板。
+    """兜底档（只在七条全过 0 只时启用）：只看 ① 涨幅 -2~7.5 + ② 量比>1.5 + ⑤ 非ST + ⑥ 主板创业板。
     去掉 ③ 竞价换手 / ④ 竞昨成交比 / ⑦ 竞价量·昨量 三条依赖竞价量字段的条件 ——
     竞价量在 09:25 若未刷新，这三条必然为 0，会把整张卡打成空白。"""
     code, name = s.get('code'), s.get('name')
@@ -8974,7 +8974,7 @@ def build_auction(title='竞价观察'):
                     s['_fallback'] = True
                 _fb_note = ('<div style="color:#e6a23c;font-size:12px;margin-top:6px;line-height:1.7;">'
                             '⚠️ 七条全过 <b>0 只</b>。以下 %d 只是<b>兜底档</b>：去掉「竞价换手 / 竞价量·昨量 / '
-                            '竞昨成交比」三条依赖竞价量的条件，只按「涨幅 -2~7.5 + 量比>1 + 主板创业板 + 非ST」筛，'
+                            '竞昨成交比」三条依赖竞价量的条件，只按「涨幅 -2~7.5 + 量比>1.5 + 主板创业板 + 非ST」筛，'
                             '不是七条口径的合格票，别当原口径看。</div>' % len(cands))
         except Exception as _fbe:
             print('[auction] 兜底档异常', repr(_fbe)[:50])
@@ -9396,7 +9396,7 @@ def build_auction(title='竞价观察'):
         _fn_txt = ''
     _au_off = []
     if not _AU_LB_OK:
-        _au_off.append('量比>1')
+        _au_off.append('量比>1.5')
     if not _AU_TURN_OK:
         _au_off.append('竞价换手 0.3~4.0%')
     if not _AU_VOL_OK:
