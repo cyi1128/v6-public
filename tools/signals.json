@@ -1557,7 +1557,7 @@
   "name": "天键股份",
   "close": 25.29,
   "pct": 10.92,
-  "next_open_pct": null
+  "next_open_pct": -0.8303677342823335
  },
  {
   "date": "2026-12-17",
@@ -1565,7 +1565,7 @@
   "name": "线上线下",
   "close": 63.0,
   "pct": 12.16,
-  "next_open_pct": null
+  "next_open_pct": -0.07936507936507908
  },
  {
   "date": "2026-12-17",
@@ -1573,7 +1573,7 @@
   "name": "向日葵",
   "close": 2.8,
   "pct": 10.24,
-  "next_open_pct": null
+  "next_open_pct": 0.3571428571428559
  },
  {
   "date": "2026-12-17",
@@ -1581,7 +1581,7 @@
   "name": "ST新元",
   "close": 5.72,
   "pct": 19.92,
-  "next_open_pct": null
+  "next_open_pct": 1.5734265734265618
  },
  {
   "date": "2026-12-17",
@@ -1589,7 +1589,7 @@
   "name": "正海磁材",
   "close": 14.93,
   "pct": 10.67,
-  "next_open_pct": null
+  "next_open_pct": 1.8084393837910273
  },
  {
   "date": "2026-12-17",
@@ -1597,6 +1597,6 @@
   "name": "酷特智能",
   "close": 16.66,
   "pct": 14.34,
-  "next_open_pct": null
+  "next_open_pct": 2.220888355342132
  }
 ]
