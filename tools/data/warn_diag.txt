@@ -6977,3 +6977,23 @@
 07:02:46 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
 07:02:48 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 07:03:42 [llm] OK purpose=break len=472
+07:20:01 [llm] 未返回 purpose=theme_health_card model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:20:01 [llm] 未返回 purpose=theme_health_card model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:21:12 [llm] OK purpose=theme_health_card len=544
+07:21:37 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:21:38 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:22:26 [llm] OK purpose=signal_review len=280
+07:22:30 [llm] 未返回 purpose=eod_review_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:22:30 [llm] 未返回 purpose=eod_review_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:26:13 [llm] OK purpose=eod_review_ds len=1226
+07:26:14 [llm] 未返回 purpose=eod model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:26:14 [llm] 未返回 purpose=eod model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:30:45 [llm] 未返回 purpose=eod model=Qwen/Qwen3.8-27B tag=stop
+07:30:47 [llm] 未返回 purpose=eod model=ZhipuAI/GLM-4.7-Flash tag=http_429
+07:31:31 [llm] OK purpose=eod len=901
+07:33:30 [llm] 未返回 purpose=miss_deep model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:33:30 [llm] 未返回 purpose=miss_deep model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:36:53 [llm] OK purpose=miss_deep len=752
+07:37:55 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:37:55 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:38:16 [llm] OK purpose=resonance_verdict len=201
