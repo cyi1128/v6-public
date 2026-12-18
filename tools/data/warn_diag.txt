@@ -6997,3 +6997,6 @@
 07:37:55 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-35B-A3B tag=http_400
 07:37:55 [llm] 未返回 purpose=resonance_verdict model=Qwen/Qwen3.5-122B-A10B tag=http_400
 07:38:16 [llm] OK purpose=resonance_verdict len=201
+08:26:32 [llm] 未返回 purpose=darkline model=Qwen/Qwen3.5-35B-A3B tag=http_400
+08:26:32 [llm] 未返回 purpose=darkline model=Qwen/Qwen3.5-122B-A10B tag=http_400
+08:28:34 [llm] OK purpose=darkline len=2484
