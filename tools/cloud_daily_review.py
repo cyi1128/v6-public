@@ -1229,27 +1229,30 @@ def _kl_vol_fix(arr):
 
 
 def _get_klines_raw(code, n=20):
-    url = f'https://ifzq.gtimg.cn/appstock/app/fqkline/get?param={code},day,,,{n},qfq'
+    sym = _qt_sym(code)
+    url = f'https://ifzq.gtimg.cn/appstock/app/fqkline/get?param={sym},day,,,{n},qfq'
     try:
         d = json.loads(_get(url))
         _data = d.get('data') or {}
         if isinstance(_data, dict):
-            node = _data.get(code, {}) or {}
+            node = _data.get(sym, {}) or _data.get(code, {}) or {}
             ks = node.get('qfqday') or node.get('day') or []
             if ks:
                 return _kl_vol_fix(ks)
     except Exception:
         pass
-    # 腾讯接口限流/异常（HTTP 501）时回退东财，再退新浪；两家以上都给不出才认失败
+    # 腾讯接口限流/异常（HTTP 501）时回退东财，再退新浪；两家以上都给不出才认失败。
+    # 兜底源内部按带前缀 sym 处理 secid/新浪 symbol，必须传 sym 而非裸 code（2026-12-19 休市实测：
+    # 裸 code 会让东财 secid 前缀错配、新浪 symbol 无市场段，兜底恒空）。
     for _ in range(2):
         try:
-            k = _klines_em(code, n)
+            k = _klines_em(sym, n)
             if k:
                 return _kl_vol_fix(k)
         except Exception:
             time.sleep(0.4)
     try:
-        return _kl_vol_fix(_klines_sina(code, n) or [])
+        return _kl_vol_fix(_klines_sina(sym, n) or [])
     except Exception:
         return []
 
@@ -40183,11 +40186,14 @@ def build_indbuy():
         tier, reason = _indbuy_classify(kdj, macd, ma5, ma20, price, pct5, prev_hist, m_prev)
         if tier == 0:
             continue
+        _ind = str(s.get('industry') or '')
+        if not _ind or _ind == '其他':
+            _ind = _stock_industry(c) or '其他'
         picked.append({
             'code': c, 'name': str(s.get('name') or c), 'price': price,
             'pct': float(s.get('pct') or 0), 'lb': float(s.get('lb') or 0),
             'turn': float(s.get('turn') or 0), 'fc': float(s.get('fcap') or 0),
-            'ind': str(s.get('industry') or ''),
+            'ind': _ind,
             'kdj': kdj, 'macd': macd, 'ma5': ma5, 'ma20': ma20, 'pct5': pct5,
             'tier': tier,
         })
