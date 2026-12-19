@@ -158,6 +158,9 @@ FIXED_SLOTS = [
     # 三档 10:42（上午分时约 72 根，滚动四度空间可出图）/13:42/14:42（避开 14:50 tail3）。
     # 每档只扫一次、窗口 6 分钟、最晚补 15 分钟；过点不补（盘中买点时效短）。
     (10, 42, 'buypoint', 6, 15), (13, 42, 'buypoint', 6, 15), (14, 42, 'buypoint', 6, 15),
+    # 指标共振买入·实时（2026-12-19 新增）：KDJ(13,3,3)+MACD(8,21,5) 双指标共振，纯规则不调模型。
+    # :43 紧跟 buypoint(:42) 错峰 1 分钟串行，避开 watch(:45) 与 break(:37/:52)；三档 10:43/13:43/14:43。
+    (10, 43, 'indbuy', 6, 15), (13, 43, 'indbuy', 6, 15), (14, 43, 'indbuy', 6, 15),
 ]
 
 # 班次：(起, 止, 名称) 分钟制
@@ -189,6 +192,7 @@ SLOT_BUDGET = {
     'break':   (600, 120, 750),    # 盘中突发实时，15 分钟一扫
     'idx30':   (600, 120, 750),    # 指数四度空间，纯规则+腾讯接口，每半小时一档
     'buypoint': (600, 120, 750),   # 盘中买点，纯规则+腾讯接口，每档扫昨日首板回踩，不调模型
+    'indbuy':   (600, 120, 750),   # 指标共振买入，纯规则+日K/行情接口，KDJ+MACD 双共振，不调模型
     'w2s':      (300, 120, 420),   # 09:33 起跑，纯规则不调模型，7 分钟内必须落地
     'open':     (1200, 300, 1500),  # 09:35 起跑，10:00 hourly 之前落地
     'pmopen':   (900, 300, 1200),   # 13:10 起跑，13:30 newsfire 之前落地
@@ -495,6 +499,9 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
     if slot == 'buypoint':
         # 盘中买点一天 3 档，按计划时刻分档（与主程序 _slot_key 的 buypoint 分支一致）
         return 'buypoint|%s|%02d%02d' % (today, hour, minute)
+    if slot == 'indbuy':
+        # 指标共振买入一天 3 档，按计划时刻分档（与主程序 _slot_key 的 indbuy 分支一致）
+        return 'indbuy|%s|%02d%02d' % (today, hour, minute)
     if slot == 'themetopic':
         # 产业专题盘中三档（10:25/13:25/14:25），按计划时刻分档（与主程序 _slot_key 一致）
         return 'themetopic|%s|%02d%02d' % (today, hour, minute)
@@ -958,6 +965,9 @@ def _selftest() -> int:
     expect('buypoint 10:42 键', slot_done_key(10, 42, 'buypoint'), f'buypoint|{_t}|1042')
     expect('buypoint 13:42 键', slot_done_key(13, 42, 'buypoint'), f'buypoint|{_t}|1342')
     expect('buypoint 14:42 键', slot_done_key(14, 42, 'buypoint'), f'buypoint|{_t}|1442')
+    expect('indbuy 10:43 键', slot_done_key(10, 43, 'indbuy'), f'indbuy|{_t}|1043')
+    expect('indbuy 13:43 键', slot_done_key(13, 43, 'indbuy'), f'indbuy|{_t}|1343')
+    expect('indbuy 14:43 键', slot_done_key(14, 43, 'indbuy'), f'indbuy|{_t}|1443')
     # 09:38 / 14:38 必须选中 idx30（:38 紧跟 break:37，不与 watch 的 :45 抢）
     for _hh, _mm in ((9, 38), (14, 38)):
         _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
@@ -966,6 +976,10 @@ def _selftest() -> int:
     for _hh, _mm in ((10, 42), (13, 42), (14, 42)):
         _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
         expect(f'{_hh:02d}:{_mm:02d} 选中 buypoint', _pick, 'buypoint')
+    # 10:43 / 13:43 / 14:43 必须选中 indbuy（:43 紧跟 buypoint:42 错峰）
+    for _hh, _mm in ((10, 43), (13, 43), (14, 43)):
+        _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
+        expect(f'{_hh:02d}:{_mm:02d} 选中 indbuy', _pick, 'indbuy')
 
     print(f'\n[SELFTEST] 失败 {fails} 项')
     return 0 if fails == 0 else 1

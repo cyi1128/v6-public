@@ -12132,6 +12132,9 @@ def _slot_key(slot):
     if slot == 'buypoint':
         # 盘中买点一天 3 档（10:42/13:42/14:42），每档扫到新买点推一次，按计划时刻分开去重
         return 'buypoint|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
+    if slot == 'indbuy':
+        # 指标共振买入一天 3 档（10:42/13:42/14:42），按计划时刻分档去重，单票当天只推一次
+        return 'indbuy|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
     if slot == 'themetopic':
         # 产业专题改盘中实时监控（10:25/13:25/14:25 三档），按计划时刻分档去重，不能按天
         return 'themetopic|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
@@ -32085,6 +32088,41 @@ def _macd(closes, fast=8, slow=21, signal=5):
             'above': bool(dif[-1] > dea[-1]), 'red': hist[-1] > 0}
 
 
+def _kdj(highs, lows, closes, n=13, m1=3, m2=3):
+    """KDJ(n, m1, m2)，默认 13,3,3。口径对齐本地 utils/indicators.calc_kdj：
+    RSV=(C−Ln)/(Hn−Ln)×100；K=2/3·Kprev+1/3·RSV；D=2/3·Dprev+1/3·K；J=3K−2D。
+    窗口不足 n 根时按可用长度取高低（min_periods=1）。返回 dict(k/d/j/golden/dead/above/prev_k/prev_d)；
+    序列不足 2 根返回 None。"""
+    if not highs or not lows or not closes:
+        return None
+    L = min(len(highs), len(lows), len(closes))
+    if L < 2:
+        return None
+    highs = highs[-L:]; lows = lows[-L:]; closes = closes[-L:]
+    k_list, d_list = [], []
+    k_prev = d_prev = None
+    a1 = 1.0 / m1
+    a2 = 1.0 / m2
+    for i in range(L):
+        lo = min(lows[max(0, i - n + 1):i + 1])
+        hi = max(highs[max(0, i - n + 1):i + 1])
+        c = closes[i]
+        rsv = 50.0 if hi <= lo else (c - lo) / (hi - lo) * 100.0
+        rsv = max(0.0, min(100.0, rsv))
+        k = rsv if k_prev is None else a1 * rsv + (1 - a1) * k_prev
+        d = k if d_prev is None else a2 * k + (1 - a2) * d_prev
+        k_list.append(k); d_list.append(d)
+        k_prev, d_prev = k, d
+    k, d = k_list[-1], d_list[-1]
+    j = 3 * k - 2 * d
+    pk, pd = k_list[-2], d_list[-2]
+    golden = pk <= pd and k > d
+    dead = pk >= pd and k < d
+    return {'k': round(k, 2), 'd': round(d, 2), 'j': round(j, 2),
+            'golden': bool(golden), 'dead': bool(dead), 'above': bool(k > d),
+            'prev_k': round(pk, 2), 'prev_d': round(pd, 2)}
+
+
 def _pulse_tech_kctx(code):
     """模块三技术面核验：MA5 贴近/缠绕 MA20（接触）+ MACD(8,21,5) 红柱或刚金叉 + 放量。
     返回 dict 或 None。涨幅/市值/涨停门槛由候选初筛层把关，本函数只核技术形态。"""
@@ -37262,7 +37300,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵', 'risk': '盘中风险体检',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '竞价抢筹', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'stwatch': 'ST风险预警', 'themetopic': '产业专题'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '竞价抢筹', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'stage': '主线档位', 'buypoint': '盘中买点', 'indbuy': '指标共振买入', 'stwatch': 'ST风险预警', 'themetopic': '产业专题'}
 
 
 BUILDERS['warn'] = build_warn
@@ -40018,6 +40056,184 @@ def build_buypoint():
 BUILDERS['buypoint'] = build_buypoint   # 盘中买点·实时（2026-12-03 新增）
 
 
+# ============ 盘中指标买入·KDJ(13,3,3)+MACD(8,21,5) 双共振（2026-12-19 新增） ============
+_INDBUY_SEEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'indbuy_seen.json')
+
+
+def _indbuy_load():
+    try:
+        with open(_INDBUY_SEEN, encoding='utf-8') as f:
+            obj = json.load(f)
+            return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def _indbuy_seen():
+    return _indbuy_load().get(_bj_now().strftime('%Y-%m-%d'), {})
+
+
+def _indbuy_mark(code):
+    d = _indbuy_load()
+    today = _bj_now().strftime('%Y-%m-%d')
+    d.setdefault(today, {})[str(code)] = _bj_now().strftime('%H:%M')
+    try:
+        with open(_INDBUY_SEEN, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _indbuy_hard_pass(s):
+    """双指标买入法硬门槛：仅沪深主板+创业板，剔 ST/退；涨幅 1.0%~7.5%；量比≥1.5；
+    换手 0.3%~20%；流通市值 30~800 亿。指标形态由 build_indbuy 内 KDJ/MACD 判定。"""
+    code, name = s.get('code'), s.get('name')
+    if not code or not name:
+        return False
+    if code.startswith(('688', '689', '8', '4', '920', '92')):
+        return False
+    if not (code.startswith('6') or code.startswith(('000', '001', '002', '003', '300', '301'))):
+        return False
+    if 'ST' in name.upper() or '退' in name:
+        return False
+    pct = float(s.get('pct') or 0)
+    if not (1.0 <= pct <= 7.5):
+        return False
+    if float(s.get('lb') or 0) < 1.5:
+        return False
+    turn = float(s.get('turn') or 0)
+    if not (0.3 <= turn <= 20.0):
+        return False
+    fc = float(s.get('fcap') or 0)
+    if not (30 <= fc <= 800):
+        return False
+    return True
+
+
+def _indbuy_classify(kdj, macd, ma5, ma20, price, pct5, prev_hist, m_prev):
+    """双指标共振档位纯判定。返回 (tier, reason)：tier 0=剔除，1/2/3=档位。
+    风险剔除优先于档位：超买、MACD死叉、近5日涨>25%、破MA20且绿柱扩大一律 0。"""
+    if kdj['k'] > 80 or kdj['j'] > 100:
+        return 0, '超买'
+    if prev_hist is not None and m_prev and m_prev['dif'] >= m_prev['dea'] and macd['dif'] < macd['dea']:
+        return 0, 'MACD死叉'
+    if pct5 > 25.0:
+        return 0, '近5日涨幅过大'
+    if price < ma20 and macd['macd'] < 0 and prev_hist is not None and macd['macd'] < prev_hist:
+        return 0, '破MA20绿柱扩大'
+    k_g = kdj['golden']
+    k_long = kdj['above']
+    k_lowup = kdj['k'] < 20 and kdj['k'] > kdj['prev_k']
+    m_g = macd['golden']
+    m_red_exp = macd['red'] and (prev_hist is None or macd['macd'] > prev_hist)
+    m_above0 = macd['dif'] > 0
+    m_green_shrink = (not macd['red']) and prev_hist is not None and macd['macd'] > prev_hist
+    if k_g and m_g and m_above0 and m_red_exp and price > ma5 and price > ma20:
+        return 3, '强共振'
+    if (k_g and (m_red_exp or (m_g and not m_above0))) or (m_g and k_long):
+        return 2, '标准共振'
+    if (k_g or m_g) and (k_lowup or m_green_shrink):
+        return 1, '观察档'
+    return 0, '无共振信号'
+
+
+def build_indbuy():
+    """盘中指标买入法：KDJ(13,3,3) 与 MACD(8,21,5) 双指标共振选股。
+    三档：★★★ 强共振（KDJ金叉+MACD零轴上金叉+红柱扩大+价在MA5/MA20之上）；
+    ★★ 标准共振（KDJ金叉配MACD红柱扩大/零轴下金叉，或MACD金叉配KDJ多头）；
+    ★ 观察（单指标金叉+另一指标超卖拐头/绿柱收窄）。
+    风险剔除：K>80/J>100 超买、MACD死叉、近5日涨>25%、破MA20且绿柱扩大。
+    每只票当天只推一次；无达标返回 None，不硬凑。"""
+    if not _in_session(_bj_now()):
+        print('[indbuy] 非盘中时段，跳过')
+        return None
+    rows = _clist_gainers() or []
+    seen = _indbuy_seen()
+    picked = []
+    for s in rows:
+        c = str(s.get('code') or '')
+        if not c or c in seen:
+            continue
+        if not _indbuy_hard_pass(s):
+            continue
+        kl = get_klines(c, 40)
+        if not kl or len(kl) < 30:
+            continue
+        try:
+            closes = [float(r[2]) for r in kl]
+            highs = [float(r[3]) for r in kl]
+            lows = [float(r[4]) for r in kl]
+        except Exception:
+            continue
+        price = float(s.get('price') or 0) or closes[-1]
+        if price <= 0:
+            continue
+        closes[-1] = price
+        highs[-1] = max(highs[-1], price)
+        lows[-1] = min(lows[-1], price)
+        kdj = _kdj(highs, lows, closes)
+        macd = _macd(closes)
+        if not kdj or not macd:
+            continue
+        m_prev = _macd(closes[:-1]) if len(closes) > 2 else None
+        prev_hist = m_prev['macd'] if m_prev else None
+        ma5 = sum(closes[-5:]) / 5.0
+        ma20 = sum(closes[-20:]) / 20.0
+        pct5 = (closes[-1] / closes[-6] - 1) * 100 if len(closes) >= 6 else 0.0
+        tier, reason = _indbuy_classify(kdj, macd, ma5, ma20, price, pct5, prev_hist, m_prev)
+        if tier == 0:
+            continue
+        picked.append({
+            'code': c, 'name': str(s.get('name') or c), 'price': price,
+            'pct': float(s.get('pct') or 0), 'lb': float(s.get('lb') or 0),
+            'turn': float(s.get('turn') or 0), 'fc': float(s.get('fcap') or 0),
+            'ind': str(s.get('industry') or ''),
+            'kdj': kdj, 'macd': macd, 'ma5': ma5, 'ma20': ma20, 'pct5': pct5,
+            'tier': tier,
+        })
+    if not picked:
+        return None
+    picked.sort(key=lambda x: (-x['tier'], x['pct']))
+    picked = picked[:10]
+    tier_label = {3: ('★★★ 强共振', '#ffd43b'), 2: ('★★ 标准共振', '#ffa94d'), 1: ('★ 观察档', '#8b96a8')}
+    rows_html = []
+    for t in picked:
+        k = t['kdj']; m = t['macd']
+        lab, col = tier_label[t['tier']]
+        op_txt = ('回踩 <b style="color:#69db7c;">%.2f</b>（MA5）不破再接；'
+                  '站稳 <b style="color:#74c0fc;">%.2f</b>（MA20）且 MACD 红柱继续放大才算确认；'
+                  '跌破 <b style="color:#ff6b6b;">%.2f</b>（MA20 下方 6%%）当天走。'
+                  % (t['ma5'], t['ma20'], round(t['ma20'] * 0.94, 2)))
+        sig_txt = ('KDJ(13,3,3) K <b style="color:#fff;">%.1f</b> / D <b style="color:#fff;">%.1f</b> / J <b style="color:#fff;">%.1f</b>；'
+                   'MACD(8,21,5) DIF <b style="color:#fff;">%.3f</b> / DEA <b style="color:#fff;">%.3f</b> / 柱 <b style="color:%s;">%+.3f</b>；'
+                   '近5日 <b style="color:%s;">%+.1f%%</b>'
+                   % (k['k'], k['d'], k['j'], m['dif'], m['dea'],
+                      RED if m['macd'] > 0 else GREEN, m['macd'],
+                      RED if t['pct5'] >= 0 else GREEN, t['pct5']))
+        rows_html.append(
+            '<div style="background:#1a2130;border-radius:9px;padding:9px 10px;margin:8px 0;">'
+            '<div style="font-size:13px;font-weight:800;color:#fff;line-height:1.4;">'
+            '%s　<span style="color:#8b96a8;font-weight:500;font-size:11px;">%s</span>'
+            '　<span style="color:%s;font-size:12px;">%+.2f%%</span>'
+            '　<span style="color:%s;font-weight:700;font-size:11px;">%s</span></div>'
+            '<div style="font-size:11px;color:#c9d1e0;line-height:1.7;margin-top:3px;">'
+            '现价 <b style="color:#fff;">%.2f</b>　量比 <b style="color:#ffa94d;">%.1f</b>　'
+            '换手 <b style="color:#74c0fc;">%.1f%%</b>　流通 %.0f 亿　%s</div>'
+            '<div style="font-size:11.5px;color:#adb5bd;line-height:1.7;margin-top:3px;">%s</div>'
+            '<div style="font-size:11.5px;color:#c9d1e0;line-height:1.75;margin-top:5px;">%s</div></div>'
+            % (t['name'], t['code'], RED if t['pct'] >= 0 else GREEN, t['pct'],
+               col, lab, t['price'], t['lb'], t['turn'], t['fc'], t['ind'] or '—',
+               sig_txt, op_txt))
+        _indbuy_mark(t['code'])
+    head = ('<div style="font-size:11.5px;color:#8b96a8;line-height:1.7;margin-bottom:4px;">'
+            '盘中实时：KDJ(13,3,3) 与 MACD(8,21,5) 双指标共振，只取低位拐头/金叉、未超买、未放量追高的票；'
+            '已涨停连板不进，每只当天只提醒一次。</div>')
+    return _wrap(head + ''.join(rows_html), '📈', '指标共振买入')
+
+
+BUILDERS['indbuy'] = build_indbuy   # 指标共振买入·实时（2026-12-19 新增）
+
+
 # ============ 休市日新闻汇总：去重 + 组装（2026-10-19 新增） ============
 NEWS_PUSH_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'last_news_push.json')
 # 跨窗口新闻去重账本：同一类卡当天已上过版面的标题指纹。
@@ -42310,7 +42526,7 @@ if __name__ == '__main__':
         print('SLOT radar PUSH', ok, msg)
         sys.exit(0)
     # —— 多点cron 当日去重（仅定时自动run；手动 --force 不受限，用于演示/验证）——
-    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'stwatch', 'themetopic'):
+    if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'indbuy', 'stwatch', 'themetopic'):
         _k = _slot_key(slot)
         if _slot_done(_k):
             print('SLOT %s 今日已推（slot_done.json 去重），跳过' % slot)
@@ -42325,7 +42541,7 @@ if __name__ == '__main__':
         print('SLOT', slot, '构建返回 None，不推送')
         sys.exit(0)
     ok, msg = push(html, f'{TITLES[slot]} {_bj_now().strftime("%m/%d %H:%M")}')
-    if slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'themetopic'):
+    if slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'risk', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'stage', 'health', 'sigbook', 'buypoint', 'indbuy', 'themetopic'):
         if ok:
             # force 也标记（手动演示后同日定时不再重推——双推修复①）
             _mark_slot_done(_slot_key(slot))
