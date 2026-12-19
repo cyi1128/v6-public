@@ -12817,8 +12817,9 @@ _EOD_DARK_OVR = {
 }
 
 
-def _eod_dark_of(code, name):
-    """非主营的那条腿：产品/技术 → 产业延伸方向。取不到真对应就返回空，不拿主营占比凑数。"""
+def _eod_dark_of(code, name, min_ratio=15):
+    """非主营的那条腿：产品/技术 → 产业延伸方向。取不到真对应就返回空，不拿主营占比凑数。
+    min_ratio: 交叉表主营项占比门槛；eod 复盘链沿用 15，暗线情报层按决策下调到 8。"""
     _c6 = _pure_code(code)
     if _c6 in _EOD_DARK_OVR:
         _p0, _d0, _w0 = _EOD_DARK_OVR[_c6]
@@ -12831,7 +12832,7 @@ def _eod_dark_of(code, name):
     for kws, direction, why in _BOARD_DARK_LINK:
         for n, r0 in _it:
             try:
-                if float(r0 or 0) < 15:
+                if float(r0 or 0) < min_ratio:
                     continue
             except Exception:
                 continue
@@ -17957,7 +17958,8 @@ def _dl_dark_parts(code, name, theme, body, old=None):
     """暗线三分量：(产品/技术, 非主营方向, 说明)。取不到真延伸就返回空，不硬凑。"""
     s = ''
     try:
-        s = _eod_dark_of(code, name)
+        # 暗线情报层占比门槛按决策下调到 8%（eod 复盘链仍走默认 15）
+        s = _eod_dark_of(code, name, min_ratio=8)
     except Exception:
         s = ''
     if s:
@@ -18143,13 +18145,15 @@ def _dl_html_text(rows, mains_line):
     return ''.join(out)
 
 
-def build_darkline():
-    """暗线情报全量输出：文本源抓预期差 → LLM 判暗线 → 行情只补全不过滤。"""
+def build_darkline(_days=1, _shadow=False):
+    """暗线情报全量输出：文本源抓预期差 → LLM 判暗线 → 行情只补全不过滤。
+    _days/_shadow 仅供本地影子验收：默认线上 days=1 且只收当日；_shadow=True 时按 _days 窗口不过滤日期。"""
     bj = _bj_now()
     today = bj.strftime('%Y-%m-%d')
     # 2026-11-22 用户红线「暗线情报要实时的，不要过去的」：只收当日发布的调研纪要/公告/研报，
     # 旧闻一条都不进卡（原来 days=5 会把 11-13、11-17 的旧料混进来）。当天没有就直说没有。
-    cands = [c for c in _dl_text_candidates(days=1) if str(c.get('date') or '')[:10] == today]
+    cands_all = _dl_text_candidates(days=_days)
+    cands = cands_all if _shadow else [c for c in cands_all if str(c.get('date') or '')[:10] == today]
     print('[dl] 当日候选 %d 条（日期过滤 %s）' % (len(cands), today))
     if not cands:
         return _wrap('<div style="margin-top:8px;font-size:13px;line-height:1.8;color:#e2e8f0;">'
@@ -18169,9 +18173,9 @@ def build_darkline():
             continue
         _c6 = str(code)
         _nm0 = str(c.get('name') or '')
-        # 板块与名称硬闸：仅沪深主板 + 创业板，剔科创板/北交所/ST/退市（与买入层口径一致）
-        if _c6.startswith(('688', '689', '8', '4', '920', '92')):
-            print('[dl] 剔除非主板/创业板 %s %s' % (_c6, _nm0))
+        # 板块与名称硬闸：保留科创板线索，仅剔北交所/ST/退市（2026-12-19 决策放开科创板）
+        if _c6.startswith(('8', '4', '920', '92')):
+            print('[dl] 剔除北交所 %s %s' % (_c6, _nm0))
             continue
         if 'ST' in _nm0.upper() or '退' in _nm0:
             print('[dl] 剔除 ST/退市 %s %s' % (_c6, _nm0))
