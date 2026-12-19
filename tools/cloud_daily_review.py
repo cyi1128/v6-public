@@ -40138,15 +40138,15 @@ def _indbuy_classify(kdj, macd, ma5, ma20, price, pct5, prev_hist, m_prev):
 
 
 def build_indbuy():
-    """盘中指标买入法：KDJ(13,3,3) 与 MACD(8,21,5) 双指标共振选股。
+    """指标共振买入法：KDJ(13,3,3) 与 MACD(8,21,5) 双指标共振选股。
+    不限盘中：盘前/盘中/盘后均可跑，非盘中自动取最近交易日日K与收盘行情做复盘式筛选；
     三档：★★★ 强共振（KDJ金叉+MACD零轴上金叉+红柱扩大+价在MA5/MA20之上）；
     ★★ 标准共振（KDJ金叉配MACD红柱扩大/零轴下金叉，或MACD金叉配KDJ多头）；
     ★ 观察（单指标金叉+另一指标超卖拐头/绿柱收窄）。
     风险剔除：K>80/J>100 超买、MACD死叉、近5日涨>25%、破MA20且绿柱扩大。
     每只票当天只推一次；无达标返回 None，不硬凑。"""
     if not _in_session(_bj_now()):
-        print('[indbuy] 非盘中时段，跳过')
-        return None
+        print('[indbuy] 非盘中时段，按最近交易日日K与收盘行情复盘筛选')
     rows = _clist_gainers() or []
     seen = _indbuy_seen()
     picked = []
