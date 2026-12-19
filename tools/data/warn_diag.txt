@@ -7025,3 +7025,9 @@
 14:56:56 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
 14:56:56 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
 14:59:00 [llm] OK purpose=holiday_ds len=1673
+13:00:48 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.5-35B-A3B tag=http_400
+13:00:48 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.5-122B-A10B tag=http_400
+13:02:48 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.8-27B tag=timeout
+13:02:49 [llm] 未返回 purpose=wk_plan model=ZhipuAI/GLM-4.7-Flash tag=http_429
+13:04:48 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.8-Flash-Next tag=timeout
+13:04:48 [llm] 两波并发均无返回 purpose=wk_plan
