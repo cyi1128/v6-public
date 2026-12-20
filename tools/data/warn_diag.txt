@@ -7037,3 +7037,6 @@
 13:03:04 [llm] 未返回 purpose=wk_plan model=ZhipuAI/GLM-4.7-Flash tag=http_429
 13:05:03 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.8-Flash-Next tag=timeout
 13:05:03 [llm] 两波并发均无返回 purpose=wk_plan
+23:50:29 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-35B-A3B tag=http_400
+23:50:29 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-122B-A10B tag=http_400
+23:51:12 [llm] OK purpose=ext_window len=592
