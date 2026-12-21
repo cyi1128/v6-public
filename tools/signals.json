@@ -1557,7 +1557,7 @@
   "name": "海南高速",
   "close": 4.08,
   "pct": 9.38,
-  "next_open_pct": null
+  "next_open_pct": -3.9215686274509887
  },
  {
   "date": "2026-12-18",
@@ -1565,7 +1565,7 @@
   "name": "科创信息",
   "close": 10.54,
   "pct": 13.21,
-  "next_open_pct": null
+  "next_open_pct": -2.4667931688804545
  },
  {
   "date": "2026-12-18",
@@ -1573,7 +1573,7 @@
   "name": "必创科技",
   "close": 16.48,
   "pct": 8.99,
-  "next_open_pct": null
+  "next_open_pct": -1.8203883495145678
  },
  {
   "date": "2026-12-18",
@@ -1581,7 +1581,7 @@
   "name": "飞鹿股份",
   "close": 7.08,
   "pct": 9.43,
-  "next_open_pct": null
+  "next_open_pct": -2.401129943502822
  },
  {
   "date": "2026-12-18",
@@ -1589,7 +1589,7 @@
   "name": "维海德",
   "close": 23.25,
   "pct": 9.51,
-  "next_open_pct": null
+  "next_open_pct": -1.0752688172043001
  },
  {
   "date": "2026-12-18",
@@ -1597,6 +1597,6 @@
   "name": "*ST利源",
   "close": 0.79,
   "pct": 9.72,
-  "next_open_pct": null
+  "next_open_pct": 10.126582278481
  }
 ]
