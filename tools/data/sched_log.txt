@@ -653,3 +653,14 @@
 12-21 20:05:08     stwatch| [push] FAIL code=999 msg=服务端验证错误 title=ST风险预警 12/21 20:04（补 13/14）
 12-21 20:05:08     stwatch| [push] FAIL code=999 msg=服务端验证错误 title=ST风险预警 12/21 20:04（补 14/14）
 12-21 20:05:08     stwatch| SLOT stwatch PUSH False 执行成功; 执行成功; 执行成功; 执行成功; 执行成功; 服务端验证错误; 服务端验证错误; 服务端验证错误; 服务端验证错误
+12-21 20:05:10 持久化(stwatch)：已推送
+12-21 20:05:10 <<< 完成槽位 stwatch，用时 303.7s
+12-21 20:05:10 >>> 执行槽位 notice @ 20:05:10
+12-21 20:05:10 >>> 计划槽时刻 2005（去重键按此生成，防补跑重复推）
+12-21 20:05:10 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-21 20:15:45     notice| [ann_prof] conception 失败 301335 JSONDecodeError('Expecting value: line 1 column 1
+12-21 20:15:45     notice| [ann_prof] conception 失败 002753 JSONDecodeError('Expecting value: line 1 column 1
+12-21 20:15:45     notice| [ann_prof] conception 失败 002080 JSONDecodeError('Expecting value: line 1 column 1
+12-21 20:15:45     notice| [ann_prof] conception 失败 605507 JSONDecodeError('Expecting value: line 1 column 1
+12-21 20:15:45     notice| [ann_prof] conception 失败 300255 JSONDecodeError('Expecting value: line 1 column 1
+12-21 20:15:45     notice| SLOT notice PUSH True 执行成功; 执行成功; 执行成功; 执行成功; 执行成功
