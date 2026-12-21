@@ -7169,3 +7169,16 @@
 05:08:02 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 05:08:02 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 05:09:22 [llm] OK purpose=break len=2
+05:27:28 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:27:28 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:29:27 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:29:29 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:29:37 [llm] OK purpose=break len=2
+05:29:39 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:29:39 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:31:38 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:31:40 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:31:50 [llm] OK purpose=break len=2
+05:31:51 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:31:51 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:32:59 [llm] OK purpose=break len=2
