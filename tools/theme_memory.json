@@ -1,4 +1,52 @@
 {
+ "2026-12-22": {
+  "汽车零部": {
+   "leaders": [
+    "埃泰克",
+    "圣龙股份",
+    "广东鸿图"
+   ],
+   "reason": "6只涨停·龙头埃泰克",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 143416,
+   "divergence": false
+  },
+  "农化制品": {
+   "leaders": [
+    "百傲化学",
+    "红太阳",
+    "红四方"
+   ],
+   "reason": "3只涨停·龙头百傲化学",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 0,
+   "divergence": false
+  },
+  "休闲食品": {
+   "leaders": [
+    "来伊份",
+    "良品铺子"
+   ],
+   "reason": "2只涨停·龙头来伊份",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 100313,
+   "divergence": false
+  },
+  "调味发酵": {
+   "leaders": [
+    "安记食品",
+    "日辰股份"
+   ],
+   "reason": "2只涨停·龙头安记食品",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 105349,
+   "divergence": false
+  }
+ },
  "2026-12-21": {
   "软件开发": {
    "leaders": [
@@ -835,104 +883,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93821,
-   "divergence": false
-  }
- },
- "2026-12-08": {
-  "通用设备": {
-   "leaders": [
-    "夏厦精密",
-    "泰嘉股份",
-    "利欧股份"
-   ],
-   "reason": "11只涨停·龙头夏厦精密",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 143530,
-   "divergence": false
-  },
-  "汽车零部": {
-   "leaders": [
-    "新坐标",
-    "兆丰股份",
-    "圣龙股份"
-   ],
-   "reason": "8只涨停·龙头新坐标",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 111437,
-   "divergence": false
-  },
-  "房地产开": {
-   "leaders": [
-    "荣丰控股",
-    "黑牡丹",
-    "光明地产"
-   ],
-   "reason": "7只涨停·龙头荣丰控股",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 95454,
-   "divergence": false
-  },
-  "半导体": {
-   "leaders": [
-    "诚邦股份",
-    "博通集成",
-    "瑞芯微"
-   ],
-   "reason": "6只涨停·龙头诚邦股份",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 93041,
-   "divergence": false
-  },
-  "专用设备": {
-   "leaders": [
-    "银宝山新",
-    "兰石重装",
-    "合锻智能"
-   ],
-   "reason": "5只涨停·龙头银宝山新",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 93406,
-   "divergence": false
-  },
-  "一般零售": {
-   "leaders": [
-    "中央商场",
-    "上海九百",
-    "南宁百货"
-   ],
-   "reason": "3只涨停·龙头中央商场",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93001,
-   "divergence": false
-  },
-  "通信服务": {
-   "leaders": [
-    "二六三",
-    "中嘉博创",
-    "梦网科技"
-   ],
-   "reason": "3只涨停·龙头二六三",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93224,
-   "divergence": false
-  },
-  "航空装备": {
-   "leaders": [
-    "航发科技",
-    "博云新材",
-    "爱乐达"
-   ],
-   "reason": "3只涨停·龙头航发科技",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 94408,
    "divergence": false
   }
  }
