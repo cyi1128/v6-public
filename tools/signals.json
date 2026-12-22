@@ -1557,7 +1557,7 @@
   "name": "三角防务",
   "close": 17.01,
   "pct": 13.02,
-  "next_open_pct": null
+  "next_open_pct": -0.6466784244562152
  },
  {
   "date": "2026-12-21",
@@ -1565,7 +1565,7 @@
   "name": "万兴科技",
   "close": 46.56,
   "pct": 12.95,
-  "next_open_pct": null
+  "next_open_pct": 0.30068728522336663
  },
  {
   "date": "2026-12-21",
@@ -1573,7 +1573,7 @@
   "name": "迪普科技",
   "close": 17.55,
   "pct": 13.08,
-  "next_open_pct": null
+  "next_open_pct": 3.703703703703698
  },
  {
   "date": "2026-12-21",
@@ -1581,7 +1581,7 @@
   "name": "西测测试",
   "close": 69.08,
   "pct": 13.86,
-  "next_open_pct": null
+  "next_open_pct": -0.11580775911985697
  },
  {
   "date": "2026-12-21",
@@ -1589,7 +1589,7 @@
   "name": "和顺科技",
   "close": 28.63,
   "pct": 13.84,
-  "next_open_pct": null
+  "next_open_pct": 2.0957038071952594
  },
  {
   "date": "2026-12-21",
@@ -1597,6 +1597,6 @@
   "name": "南山智尚",
   "close": 11.13,
   "pct": 13.34,
-  "next_open_pct": null
+  "next_open_pct": 0.0
  }
 ]
