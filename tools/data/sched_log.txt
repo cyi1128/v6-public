@@ -844,3 +844,14 @@
 12-22 09:30:03 退出原因：roll-end
 12-22 09:30:03 今日已过窗未推 1 个槽：09:25auction
 12-22 09:30:50 启动调度器 v6，当前北京时间 2026-12-22 09:30:50 星期二
+12-22 09:30:53 持久化(sched-active)：已推送
+12-22 09:30:53 已占用 2026-12-22 roll-0930 段调度权（至 14:50）
+12-22 09:30:53 滚动段 roll-0930 调度至 14:50，共可覆盖约 320 分钟
+12-22 09:30:53 >>> 执行槽位 watch @ 09:30:53
+12-22 09:30:53 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-22 09:40:23     watch| [stock_f10] conception 失败: 300473 Expecting value: line 1 column 1 (char 0)
+12-22 09:40:23     watch| [stock_f10] survey 失败: 003029 Expecting value: line 1 column 1 (char 0)
+12-22 09:40:23     watch| [stock_f10] conception 失败: 003029 Expecting value: line 1 column 1 (char 0)
+12-22 09:40:23     watch| [stock_f10] conception 失败: 301368 Expecting value: line 1 column 1 (char 0)
+12-22 09:40:23     watch| SLOT watch PUSH True 执行成功; 执行成功
+12-22 09:40:23     watch| [radar] 无达标个股或构建失败，不推送雷达扫描
