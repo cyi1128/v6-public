@@ -7376,3 +7376,36 @@
 03:31:35 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 03:31:35 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 03:33:18 [llm] OK purpose=break len=325
+03:35:32 [llm] 未返回 purpose=noon_extra_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:35:32 [llm] 未返回 purpose=noon_extra_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:37:46 [llm] OK purpose=noon_extra_dark len=1006
+03:37:48 [llm] 未返回 purpose=mf_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:37:49 [llm] 未返回 purpose=mf_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:41:09 [llm] OK purpose=mf_dark len=764
+03:41:16 [llm] 未返回 purpose=noon_v4 model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:41:16 [llm] 未返回 purpose=noon_v4 model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:46:16 [llm] 未返回 purpose=noon_v4 model=Qwen/Qwen3.8-27B tag=timeout
+03:46:18 [llm] 未返回 purpose=noon_v4 model=ZhipuAI/GLM-4.7-Flash tag=http_429
+03:47:15 [llm] OK purpose=noon_v4 len=240
+03:47:17 [llm] 未返回 purpose=noon_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:47:17 [llm] 未返回 purpose=noon_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:51:03 [llm] 未返回 purpose=noon_dark model=Qwen/Qwen3.8-27B tag=stop
+03:51:04 [llm] 未返回 purpose=noon_dark model=ZhipuAI/GLM-4.7-Flash tag=http_429
+03:52:36 [llm] OK purpose=noon_dark len=947
+03:52:37 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:52:37 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:57:37 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.8-27B tag=timeout
+03:57:38 [llm] 未返回 purpose=event_dark model=ZhipuAI/GLM-4.7-Flash tag=http_429
+04:01:07 [llm] OK purpose=event_dark len=525
+04:01:13 [llm] 未返回 purpose=health_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+04:01:13 [llm] 未返回 purpose=health_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+04:03:05 [llm] OK purpose=health_dark len=202
+04:03:09 [llm] 未返回 purpose=newfire_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+04:03:09 [llm] 未返回 purpose=newfire_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+04:04:17 [llm] OK purpose=newfire_dark len=152
+04:04:19 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.5-35B-A3B tag=http_400
+04:04:19 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.5-122B-A10B tag=http_400
+04:05:27 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.8-27B tag=timeout
+04:05:27 [llm] 截止已过停产 purpose=batch_deep
+04:05:27 [ask_deepseek] 首轮无返回即止损 purpose=batch_deep
+04:05:27 [ask_deepseek] ModelScope 两次尝试均失败，purpose=batch_deep
