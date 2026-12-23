@@ -7694,3 +7694,13 @@
 06:05:26 [ask_deepseek] ModelScope 两次尝试均失败，purpose=eod
 06:07:35 [llm] 全局预算用尽 used=1240s purpose=miss_deep
 06:11:02 [llm] 全局预算用尽 used=1447s purpose=resonance_verdict
+06:12:53 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:12:53 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:14:53 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:15:02 [llm] OK purpose=break len=2
+06:15:03 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:15:03 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:16:58 [llm] OK purpose=break len=2
+06:17:00 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:17:00 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:17:22 [llm] OK purpose=break len=2
