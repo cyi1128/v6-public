@@ -89,16 +89,13 @@ FIXED_SLOTS = [
                                    #   （约 08:58）本段下一轮就轮到 ext，卡仍在 09:12 warn 之前落地）
     (8, 30, 'pre', 20, 60),        # 盘前速递
     (9, 25, 'auction', 3, 2),      # 竞价观察：严格 09:25-09:27，超窗绝不补
-    (9, 45, 'stage', 8, 20),       # 主线档位：启动/加速/分歧/退潮，开盘 15 分钟看承接，一句话定今天出不出手
-                                   #   （2026-12-03 新增。放 09:45 是因为 open 09:35 跑完、10:00 hourly 之前，
-                                   #    盘前判档只能用昨日数据，开盘后才是今天真实的封板节奏）
+    # 2026-12-23 用户指令：删除主线档位（09:45 stage）与盘中风险体检（10:35/13:35 risk）两个槽，整槽摘掉。
     (9, 32, 'w2s', 5, 8),        # 弱转强捕获：创业板平开/低开走高。09:32 起跑（lag=0 先于 09:35 open），
                                    #   窗口到 09:37、最晚补到 09:40；再晚买点已失效
     (9, 35, 'open', 5, 10),       # 开盘验证·30分钟定调（过点不补：10 分钟后已没意义）
     (10, 0, 'hourly', 20, 60),     # 盘中解读
     (10, 20, 'pulse', 15, 60),      # 盘中全景四览（涨跌全景/板块轮动/技术池/暗线）
     (10, 30, 'newsfire', 20, 60),  # 新闻发酵
-    (10, 35, 'risk', 20, 60),      # 风险体检（绿档静默）
     (10, 45, 'flow', 6, 0),
     (11, 0, 'hourly', 20, 60),
     (11, 30, 'noon', 20, 60),      # 午间作战
@@ -107,7 +104,6 @@ FIXED_SLOTS = [
                                    #   过点不补，别撞 13:30 newsfire）
     (13, 0, 'hourly', 20, 60),
     (13, 30, 'newsfire', 20, 60),
-    (13, 35, 'risk', 20, 60),
     (13, 50, 'pulse', 10, 60),      # 盘中全景四览（午后档）
     (14, 0, 'hourly', 20, 60),
     (14, 30, 'preclose', 5, 10),  # 尾盘定调·今晚留不留（2026-12-14 重设计，过点不补，15:00 后再推是废卡）
@@ -205,7 +201,6 @@ SLOT_BUDGET = {
     'news':    (1800, 300, 2400),
     'news2h':  (1800, 300, 2400),
     'newsfire': (1800, 300, 2400),
-    'risk':    (1200, 300, 1500),
     'follow':  (1800, 300, 2400),
     'cycle':   (1800, 300, 2400),
     'pulse':   (1800, 300, 2400),
@@ -215,7 +210,6 @@ SLOT_BUDGET = {
     'stwatch': (300, 60, 420),     # ST 风险预警：纯公告标题匹配，不调模型，7 分钟必须落地
     'themetopic': (1800, 300, 2400),  # 产业专题：LLM 七类关系分层，参考暗线/晚报档位，允许一轮深挖
     # 'sigbook': (900, 180, 1200),   # 信号账本：2026-12-11 用户指令删除推送，超时项一并摘除
-    'stage':   (600, 120, 750),    # 主线档位：东财三池 + 指数，纯规则
     'ext':     (1200, 300, 1500),
     'evening': (1800, 300, 2400),
 }
@@ -477,8 +471,6 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
     today = bj_now().strftime('%Y-%m-%d')
     if slot == 'hourly':
         return 'hourly|%s|%02d' % (today, hour)
-    if slot == 'risk':
-        return 'risk|%s|%s' % (today, '1035' if hour == 10 else '1335')
     if slot == 'news':
         tag = {(11, 40): '1140', (15, 10): '1510', (15, 35): '1535'}.get((hour, minute))
         return 'news|%s|%s' % (today, tag) if tag else None
@@ -889,7 +881,7 @@ def _selftest() -> int:
 
     # 正点选槽（executed 为空）
     for hh, mm, want in ((9, 12, 'warn'), (8, 30, 'pre'), (9, 26, 'auction'),
-                         (10, 0, 'hourly'), (10, 20, 'pulse'), (10, 31, 'newsfire'), (10, 36, 'risk'),
+                         (10, 0, 'hourly'), (10, 20, 'pulse'), (10, 31, 'newsfire'),
                          (11, 40, 'news'), (12, 0, 'news'), (14, 1, 'hourly'), (13, 50, 'pulse'),
                          (14, 50, 'tail3'), (15, 2, 'eod'), (15, 20, 'cycle'),
                          (16, 0, 'pool'), (16, 25, 'darkline'),
@@ -920,10 +912,13 @@ def _selftest() -> int:
     # 补跑宽容窗（warn 09:12+45=09:57 还没过窗，09:30 时 pre 与 warn 都要补）
     expect('09:30 补跑清单', [x[2] for x in backfill_pending(at(9, 30), set(), done={})],
            ['pre', 'warn'])
-    expect('10:05 补跑清单', [x[2] for x in backfill_pending(at(10, 5), set(), done={})], ['stage', 'hourly'])
+    expect('10:05 补跑清单', [x[2] for x in backfill_pending(at(10, 5), set(), done={})], ['hourly'])
     _today = datetime.datetime.now(BJ).strftime('%Y-%m-%d')
     expect('10:05 已完成不补',
-           [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], ['stage'])
+           [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], [])
+    # 2026-12-23 用户指令删除 risk/stage：10:36 落到 newsfire 窗口，09:45 没有正点槽、轮到异动扫描
+    expect('10:36 不再选 risk（落在 newsfire 窗口）', pick_slot(at(10, 36), set()), 'newsfire')
+    expect('09:45 不再选 stage（正点窗口为空，让位 watch 扫描）', pick_slot(at(9, 45), set()), 'watch')
     expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['ext'])
 
     # 班次判定
