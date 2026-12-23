@@ -1,4 +1,63 @@
 {
+ "2026-12-23": {
+  "家居用品": {
+   "leaders": [
+    "蒙娜丽莎",
+    "爱丽家居",
+    "东鹏控股"
+   ],
+   "reason": "3只涨停·龙头蒙娜丽莎",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93000,
+   "divergence": false
+  },
+  "汽车零部": {
+   "leaders": [
+    "广东鸿图",
+    "绿控传动",
+    "一彬科技"
+   ],
+   "reason": "3只涨停·龙头广东鸿图",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93403,
+   "divergence": false
+  },
+  "包装印刷": {
+   "leaders": [
+    "嘉美包装",
+    "劲嘉股份"
+   ],
+   "reason": "2只涨停·龙头嘉美包装",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "恒宝股份",
+    "东信和平"
+   ],
+   "reason": "2只涨停·龙头恒宝股份",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93057,
+   "divergence": false
+  },
+  "军工电子": {
+   "leaders": [
+    "银河电子",
+    "奥普光电"
+   ],
+   "reason": "2只涨停·龙头银河电子",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93533,
+   "divergence": false
+  }
+ },
  "2026-12-22": {
   "汽车零部": {
    "leaders": [
@@ -789,100 +848,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93106,
-   "divergence": false
-  }
- },
- "2026-12-09": {
-  "汽车零部": {
-   "leaders": [
-    "新坐标",
-    "友升股份",
-    "新泉股份"
-   ],
-   "reason": "4只涨停·龙头新坐标",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 95756,
-   "divergence": false
-  },
-  "计算机设": {
-   "leaders": [
-    "电科网安",
-    "中国长城",
-    "飞天诚信"
-   ],
-   "reason": "3只涨停·龙头电科网安",
-   "strength": 10,
-   "max_lbc": 5,
-   "fbt": 93448,
-   "divergence": false
-  },
-  "IT服务Ⅱ": {
-   "leaders": [
-    "中科金财",
-    "竞业达",
-    "神州信息"
-   ],
-   "reason": "3只涨停·龙头中科金财",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93527,
-   "divergence": false
-  },
-  "自动化设": {
-   "leaders": [
-    "快克智能",
-    "伟创电气",
-    "大豪科技"
-   ],
-   "reason": "3只涨停·龙头快克智能",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 94202,
-   "divergence": false
-  },
-  "酒店餐饮": {
-   "leaders": [
-    "西安饮食",
-    "华天酒店"
-   ],
-   "reason": "2只涨停·龙头西安饮食",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "软件开发": {
-   "leaders": [
-    "中安科",
-    "吉大正元"
-   ],
-   "reason": "2只涨停·龙头中安科",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93113,
-   "divergence": false
-  },
-  "通信设备": {
-   "leaders": [
-    "大唐电信",
-    "东信和平"
-   ],
-   "reason": "2只涨停·龙头大唐电信",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93416,
-   "divergence": false
-  },
-  "照明设备": {
-   "leaders": [
-    "星光股份",
-    "海洋王"
-   ],
-   "reason": "2只涨停·龙头星光股份",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93821,
    "divergence": false
   }
  }
