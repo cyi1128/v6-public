@@ -1,5 +1,17 @@
 {
  "2026-12-23": {
+  "汽车零部": {
+   "leaders": [
+    "广东鸿图",
+    "绿控传动",
+    "一彬科技"
+   ],
+   "reason": "4只涨停·龙头广东鸿图",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93403,
+   "divergence": false
+  },
   "家居用品": {
    "leaders": [
     "蒙娜丽莎",
@@ -12,16 +24,15 @@
    "fbt": 93000,
    "divergence": false
   },
-  "汽车零部": {
+  "小家电": {
    "leaders": [
-    "广东鸿图",
-    "绿控传动",
-    "一彬科技"
+    "德豪润达",
+    "九阳股份"
    ],
-   "reason": "3只涨停·龙头广东鸿图",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93403,
+   "reason": "2只涨停·龙头德豪润达",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 92500,
    "divergence": false
   },
   "包装印刷": {
@@ -44,17 +55,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93057,
-   "divergence": false
-  },
-  "军工电子": {
-   "leaders": [
-    "银河电子",
-    "奥普光电"
-   ],
-   "reason": "2只涨停·龙头银河电子",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93533,
    "divergence": false
   }
  },
