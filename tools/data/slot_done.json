@@ -1248,5 +1248,6 @@
  "newsfire|2026-12-23": true,
  "hourly|2026-12-23|11": true,
  "break|2026-12-23|1107": true,
- "break|2026-12-23|1122": true
+ "break|2026-12-23|1122": true,
+ "noon|2026-12-23": true
 }
