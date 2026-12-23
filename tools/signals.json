@@ -1557,7 +1557,7 @@
   "name": "贝斯美",
   "close": 5.91,
   "pct": 9.65,
-  "next_open_pct": null
+  "next_open_pct": -3.5532994923857864
  },
  {
   "date": "2026-12-22",
@@ -1565,7 +1565,7 @@
   "name": "新天地",
   "close": 9.2,
   "pct": 13.58,
-  "next_open_pct": null
+  "next_open_pct": -4.021739130434776
  },
  {
   "date": "2026-12-22",
@@ -1573,7 +1573,7 @@
   "name": "海达股份",
   "close": 9.67,
   "pct": 14.03,
-  "next_open_pct": null
+  "next_open_pct": 6.204756980351589
  },
  {
   "date": "2026-12-22",
@@ -1581,7 +1581,7 @@
   "name": "嘉戎技术",
   "close": 52.8,
   "pct": 16.38,
-  "next_open_pct": null
+  "next_open_pct": 1.0795454545454497
  },
  {
   "date": "2026-12-22",
@@ -1589,7 +1589,7 @@
   "name": "我爱我家",
   "close": 2.91,
   "pct": 9.4,
-  "next_open_pct": null
+  "next_open_pct": -3.7800687285223455
  },
  {
   "date": "2026-12-22",
@@ -1597,6 +1597,6 @@
   "name": "ST交昂",
   "close": 4.73,
   "pct": 10.0,
-  "next_open_pct": null
+  "next_open_pct": -1.0570824524313016
  }
 ]
