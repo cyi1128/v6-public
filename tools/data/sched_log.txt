@@ -1688,3 +1688,8 @@
 12-23 14:45:39 >>> 执行槽位 watch @ 14:45:39
 12-23 14:45:39 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-23 14:58:09 槽位 watch 撞到子进程硬上限 750s，跳过（下个槽不会被它拖住）
+12-23 14:58:11 持久化(watch)：已推送
+12-23 14:58:11 <<< 完成槽位 watch，用时 751.5s
+12-23 14:58:11 滚动段调度结束（14:58），退出
+12-23 14:58:11 退出原因：roll-end
+12-23 14:58:11 今日已过窗未推 28 个槽：09:25auction、09:32w2s、10:45flow、11:40news、13:35risk、13:50pulse、10:25themetopic、13:25themetopic、10:38idx30、11:08idx30、11:38idx30、09:37break、09:52break、10:07break、10:22break、10:37break、10:52break、13:07break、13:22break、13:37break、13:52break、14:07break、14:22break、14:52break、10:42buypoint、13:42buypoint、14:42buypoint、10:43indbuy
