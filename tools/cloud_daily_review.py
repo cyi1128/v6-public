@@ -36656,6 +36656,58 @@ def _zh_zhang(rows, shares):
     sc = min(sc, 58) + (26 if klass == 'A' else 20) + round((78 - pos) / 78 * 16)
     if brk:
         sc += max(0, 3 - (n - 1 - brk[0])) * 2 + (8 if brk[0] == n - 1 else 0)
+
+    # 主力建仓段（2026-12-23）：成本锚 / 建仓进度 / 所处阶段 / 出货迹象排除
+    # 成本锚：从 60 日最低那一根起，把每根成交按（高+低+收）/3 记到价格上，
+    # 成交量占 15%~85% 的价格带就是筹码密集区，50% 分位当主力成本。只跟成交量有关，不猜持仓。
+    _b0 = min(range(max(0, n - 60), n), key=lambda i: rows[i]['l'])
+    _prof = sorted(((r['h'] + r['l'] + r['c']) / 3.0, r['v']) for r in rows[_b0:])
+    _tv = sum(x[1] for x in _prof) or 1.0
+    _cum, _q = 0.0, {}
+    for _tp, _v in _prof:
+        _cum += _v
+        for _k in (0.15, 0.5, 0.85):
+            if _k not in _q and _cum / _tv >= _k:
+                _q[_k] = _tp
+    cost = round(_q.get(0.5, c), 2)
+    cost_lo, cost_hi = round(_q.get(0.15, cost), 2), round(_q.get(0.85, cost), 2)
+    nb = n - _b0
+    t_base = sum(r['turn'] for r in rows[_b0:])
+    cost_off = (c / cost - 1) * 100.0
+    if brk and brk[0] == n - 1:
+        stage = '放量启动'
+    elif brk:
+        stage = '突破后回踩'
+    elif '试盘' in R:
+        stage = '试盘'
+    elif '黄金坑' in R or '缩量洗盘' in R:
+        stage = '洗盘'
+    else:
+        stage = '吸筹'
+    # 出货迹象：中了任何一条就不进卡（高位放量长上影 / 连续两天放量下跌 / 放量跌破成本区）
+    _up = last['h'] - max(last['c'], last['o'])
+    _bd = abs(last['c'] - last['o']) + 1e-9
+    _veto = ''
+    if pos >= 60 and _up / _bd >= 2.0 and last['v'] >= 1.8 * v5 and last['pct'] <= 2.0:
+        _veto = '高位放量长上影'
+    elif (n >= 2 and rows[-1]['pct'] <= -2.0 and rows[-2]['pct'] <= -2.0
+          and rows[-1]['v'] >= 1.2 * v5 and rows[-2]['v'] >= 1.2 * v5):
+        _veto = '连续两天放量下跌'
+    elif c < cost_lo * 0.97 and last['v'] >= 1.2 * v5:
+        _veto = '放量跌破成本区'
+    if _veto:
+        _ZH_VETO[_veto] = _ZH_VETO.get(_veto, 0) + 1
+        return None
+    _add = 0
+    if -5.0 <= cost_off <= 12.0:
+        _add += 6
+    if nb >= 20 and amp20 <= 0.12:
+        _add += 4
+    if wr >= 1.4:
+        _add += 3
+    if 60 <= t_base <= 300:
+        _add += 3
+    sc = min(sc + _add, 99)
     return dict(t=R, cls=klass, sc=sc, pos=round(pos, 0), space=round(space, 0),
                 amp=round(amp20 * 100, 0), wr=round(wr, 2), t20=round(t20, 0),
                 pct=round(last['pct'], 2), c=c, d=last['d'],
@@ -36665,7 +36717,13 @@ def _zh_zhang(rows, shares):
                 ma60=round(ma60, 2), ma120=round(ma120, 2), ma20up=ma20up,
                 hi120=hi120, lo120=lo120, t60=round(t60, 0),
                 brk=([brk[1]['d'], round(brk[1]['c'], 2), round(brk[1]['pct'], 1), brk[2],
-                      round(brk[3], 2)] if brk else None))
+                      round(brk[3], 2)] if brk else None),
+                cost=cost, cost_lo=cost_lo, cost_hi=cost_hi, nb=nb,
+                t_base=round(t_base, 0), cost_off=round(cost_off, 1), stage=stage)
+
+
+_ZH_VETO = {}
+_ZH_FILTER_INFO = {}
 
 
 _ZH_THS_PRE = re.compile(r'^据[^，。]{0,32}(投资者关系活动记录表|记录表|业绩说明会|发布会|说明会|路演'
@@ -36768,6 +36826,72 @@ def _zh_ths_line(r):
     return out
 
 
+def _zh_ths_reason_block(r):
+    """卡片补充块：同花顺异动解读原文。只认近 60 天内的涨停解读，标具体日期；
+    公司原因优先挑与标签词相关的脱水原句；行业原因仅近 30 天且与标签有词重叠时带出，
+    并剔除平准基金/汇金等大盘噪音防止串题。无近 60 天条目返回空串，不拿旧闻或东财主业凑数。"""
+    import html as _h
+    got = r.get('ths')
+    if not got:
+        return ''
+    day, tag, ind, comp = (list(got) + ['', '', '', ''])[:4]
+    day = str(day or '')
+    try:
+        _d0 = _bj_now().strptime(str(r.get('d') or ''), '%Y-%m-%d').date()
+        _nd = (_d0 - _bj_now().strptime(day, '%Y%m%d').date()).days
+    except Exception:
+        _nd = -1
+    if not (0 <= _nd <= 60):
+        return ''
+    _ds = ('%s/%s' % (day[4:6], day[6:8])) if len(day) == 8 else day
+    _age = '今日涨停' if _nd == 0 else ('%d天前涨停' % _nd)
+    _tw = [w.strip() for w in re.split(r'[+＋、/,，]', str(tag or '')) if len(w.strip()) >= 2]
+    _SKIP = ('资金热捧', '炒作', '跟风', '字样', '市场传闻', '小道消息', '情绪面', '概念股', '题材股')
+    _comps = []
+    for x in (comp or []):
+        xs = str(x or '')
+        if not xs or any(w in xs for w in _SKIP) or '主营' in xs[:24]:
+            continue
+        _t = _zh_ths_trim(xs, 38)
+        if not _t:
+            continue
+        _rel = any(len(w) >= 2 and w[:2] in _t for w in _tw)
+        _comps.append((_rel, _t))
+    _comps.sort(key=lambda z: not z[0])
+    _ct = _comps[0][1] if _comps else ''
+    _it = ''
+    for x in (ind or []):
+        xs = str(x or '')
+        if _nd > 30 or any(w in xs for w in _SKIP) or any(
+                k in xs for k in ('平准基金', '汇金', '上证指数', '北向资金', '两市成交')):
+            continue
+        _t = _zh_ths_trim(xs, 34)
+        if not _t:
+            continue
+        _hit = any(len(w) >= 2 and w[:min(len(w), 4)] in _t for w in _tw)
+        if not _hit and _ct:
+            _bigrams = re.findall(r'[\u4e00-\u9fa5]{2}', ' '.join(_tw))
+            _hit = any(bg in _t for bg in _bigrams)
+        if _hit:
+            _it = _t
+            break
+    _tags_html = ' · '.join(
+        '<b style="color:#e9d8a6;font-weight:700;">%s</b>' % _h.escape(t[:8]) for t in _tw[:3])
+    _seg = []
+    if _it:
+        _seg.append('<span style="color:#6f8b8e;">行业</span> ' + _h.escape(_it))
+    if _ct:
+        _seg.append('<span style="color:#6f8b8e;">公司</span> ' + _h.escape(_ct))
+    _lines = '<br>'.join(_seg)
+    return ('<div style="margin-top:5px;background:#101b22;border-left:2px solid #2c8c99;'
+            'border-radius:4px;padding:4px 7px;line-height:1.5;">'
+            '<div style="font-size:10.5px;"><span style="color:#63e6be;font-weight:700;margin-right:4px;">同花顺</span>'
+            '<span style="color:#7d8b9b;font-size:10px;margin-right:6px;">%s %s</span>%s</div>'
+            '%s</div>'
+            % (_ds, _age, _tags_html,
+               ('<div style="font-size:10.5px;color:#b8c4d4;margin-top:2px;">%s</div>' % _lines) if _lines else ''))
+
+
 def _zh_mtf(r):
     """多周期视角：超短(1-3日)/短(3-10日)/中长(1-3月)/长线(半年+)各给一句结论+真实依据。
     依据全部取自已算好的日K字段（量比、均线、位置分位），不从外部猜。"""
@@ -36858,48 +36982,257 @@ def _zh_levels(r):
         stop = sup * 0.97
     if res <= c * 1.03:
         res = c * 1.08
+    # 成本区下沿再让 3% 当止损：筹码最密的地方都护不住，建仓判断就不成立了
+    _cl = r.get('cost_lo')
+    if _cl:
+        _sc = _cl * 0.97
+        if c * 0.90 <= _sc < sup * 0.985 and _sc > stop:
+            stop = _sc
     return round(sup, 2), round(stop, 2), round(res, 2), why
 
 
+_STAGE_UI = {
+    '放量启动': ('#163527', '#63e6be'),
+    '突破后回踩': ('#18293d', '#74c0fc'),
+    '试盘': ('#2c2616', '#ffd43b'),
+    '洗盘': ('#2c2316', '#ffa94d'),
+    '吸筹': ('#222834', '#adb5bd'),
+}
+
+
+def _zh_theme_chips(r):
+    """只取干净的题材短标签（最多 3 个，每个 ≤8 字），不放大段新闻摘要。"""
+    tags = []
+    got = r.get('ths')
+    if got and len(got) > 1 and got[1]:
+        try:
+            _d0 = _bj_now().strptime(str(r.get('d') or ''), '%Y-%m-%d').date()
+            _nd = (_d0 - _bj_now().strptime(str(got[0]), '%Y%m%d').date()).days
+        except Exception:
+            _nd = 999
+        if 0 <= _nd <= 60:
+            tags = [w for w in re.split(r'[+＋、/,，·]', str(got[1])) if len(w) >= 2]
+    if not tags:
+        tags = [b.replace('概念', '') for b in (r.get('boards') or []) if b]
+    out = []
+    for w in tags:
+        w = str(w).strip()
+        if not w or w in out:
+            continue
+        out.append(w[:8])
+        if len(out) >= 3:
+            break
+    return ''.join(
+        '<span style="display:inline-block;background:#1d2533;color:#9ec5fe;font-size:10.5px;'
+        'padding:1px 6px;border-radius:3px;margin-right:4px;">%s</span>' % w for w in out)
+
+
+_ZH_IND_CACHE = {}
+
+
+def _zh_em_industry(code):
+    """东财标准行业三级路径（EM2016，如 食品饮料-饮料-白酒 / 化石能源-石油天然气-石油加工 /
+    金融-非银行金融-证券）。不走 MAINOP_TYPE=1——实测那个字段混的是客户行业，会把银行软件股误判成金融股。"""
+    c6 = _pure_code(code)
+    if c6 in _ZH_IND_CACHE:
+        return _ZH_IND_CACHE[c6]
+    suf = 'SH' if c6.startswith('6') else 'SZ'
+    u = ('https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_F10_BASIC_ORGINFO'
+         '&columns=SECUCODE,EM2016&filter=(SECUCODE%3D%22' + c6 + '.' + suf + '%22)'
+         '&pageNumber=1&pageSize=1&source=HSF10&client=PC')
+    out = ''
+    for _ in range(2):
+        try:
+            rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0',
+                                                    'Referer': 'https://emweb.securities.eastmoney.com/'})
+            j = json.loads(urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'ignore'))
+            d = ((j.get('result') or {}).get('data') or [{}])[0]
+            out = str(d.get('EM2016') or '').strip()
+            if out:
+                break
+        except Exception:
+            time.sleep(0.3)
+    _ZH_IND_CACHE[c6] = out
+    return out
+
+
+def _zh_sector_ban(name, em_ind, boards):
+    """白酒 / 石油 / 证券板块剔除：返回命中的板块名，未命中返回 ''。"""
+    e = str(em_ind or '')
+    b = [str(x or '') for x in (boards or [])]
+    nm = str(name or '')
+    if '白酒' in e or '白酒' in b or nm.endswith('酒业') or nm.endswith('酒'):
+        return '白酒'
+    if e.startswith('化石能源-石油天然气') or '石油天然气' in e:
+        return '石油'
+    if e.endswith('-证券') or '非银行金融-证券' in e or '券商概念' in b or nm.endswith('证券'):
+        return '证券'
+    return ''
+
+
+def _zh_lawsuit_hit(code, days=180):
+    """近 180 天公告里还有没有未了结的诉讼/仲裁/索赔。
+    返回 {'st': 'hit'|'ok'|'err', 'dt':..., 'ti':...}：网络失败算 err，不把网络抖动当成清白或罪名。"""
+    c6 = _pure_code(code)
+    u = ('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=100&page_index=1'
+         '&ann_type=A&client_source=web&stock_list=%s&f_node=0&s_node=0' % c6)
+    lst, ok = [], False
+    for _ in range(2):
+        try:
+            rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+            j = json.loads(urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'ignore'))
+            lst = ((j.get('data') or {}).get('list')) or []
+            ok = True
+            break
+        except Exception:
+            time.sleep(0.3)
+    if not ok:
+        return {'st': 'err'}
+    cut = (_bj_now() - timedelta(days=days)).strftime('%Y-%m-%d')
+    _kw = ('诉讼', '仲裁', '被起诉', '起诉状', '索赔')
+    _noise = ('制度', '管理办法', '议事规则', '专项说明', '核查意见', '独立意见', '募集说明书')
+    _done = ('撤诉', '撤回起诉', '和解', '执行完毕', '履行完毕', '结案',
+             '再审结果', '终审判决', '终审裁定', '诉讼结果', '仲裁结果', '裁决结果',
+             '驳回起诉', '驳回上诉')
+    for x in lst:   # 接口按时间倒序返回
+        dt = str(x.get('notice_date') or '')[:10]
+        if not dt or dt < cut:
+            continue
+        ti = re.sub(r'<[^>]+>', '', str(x.get('title') or '')).strip()
+        if not any(k in ti for k in _kw) or any(k in ti for k in _noise):
+            continue
+        if any(k in ti for k in _done) and not any(k in ti for k in ('进展', '累计', '新增')):
+            continue
+        return {'st': 'hit', 'dt': dt, 'ti': ti[:60]}
+    return {'st': 'ok'}
+
+
+_ZH_DARK_BAD_KW = ('融资融券', '转融券', '深股通', '沪股通', '富时', 'MSCI', '标准普尔', '证金', '社保',
+                   'QFII', '基金重仓', '机构重仓', '参股券商', '参股金融', '举牌', '破净', '高股息',
+                   '预亏预减', '预增', '股权集中', '低价', '大盘', '中盘', '小盘')
+
+
+_ZH_CPT_SKIP = {
+    '营销代理', '娱乐用品', '文娱消费', '文娱用品', '互联网服务', '新消费', '广告营销',
+    '股权分散', '股权集中', '超跌股', '微利股', '绩优股', '海外业务', '中特估', '北交所概念',
+}
+_ZH_CPT_GENERIC = {
+    'AI应用', '人工智能', '华为概念', '信创', '数字经济', '大数据', '云计算', '物联网',
+    '区块链', '国产软件', '数据安全', '网络安全', '元宇宙概念', 'Web3.0', '电商概念',
+}
+
+
+def _zh_dark_text(code, cp):
+    """个股概念暗线：只出东财核心题材里的真概念标签（最多 4 个），细分/硬概念优先，
+    人工智能/信创等大泛词只作兜底；彻底不显示明面主营、业务名或营收占比。返回字符串列表。"""
+    bds = ((cp or {}).get('boards')) or []
+    _inds = globals().get('_CONC_IND') or []
+    good, gen = [], []
+    for b in bds:
+        s = str(b or '').strip()
+        if not s:
+            continue
+        if s in _ZH_CPT_SKIP or s in _inds or any(
+                k in s for k in ('板块', '亏损', '融资', '沪股通', '深股通', 'MSCI', '罗素', '标普', '行业')):
+            continue
+        if s in _ZH_CPT_GENERIC:
+            if s not in gen:
+                gen.append(s)
+            continue
+        if s not in good:
+            good.append(s)
+    pick = list(good[:4])
+    for s in gen:
+        if len(pick) >= 4:
+            break
+        if s not in pick:
+            pick.append(s)
+    out = []
+    for s in pick:
+        t = s.replace('概念', '').replace('（AIDC）', '').strip()
+        if t and t not in out:
+            out.append(t[:10])
+    return out[:4]
+    return '未见明确暗线业务'
+
+
 def _zh_card(r, theme=''):
+    """2026-12-23 版型重做：每只票固定四区——①名称/形态/分数+阶段 ②现价与核心量价
+    ③三格方框（回踩买 / 止损 / 目标或加仓，价位与动作上下对应、全卡只出现一次）
+    ④主力成本一行 + 题材标签与最近放量阳一行。去掉四周期多行小字和长段新闻。"""
     _col = '#51cf66' if r['cls'] == 'A' else '#ffd43b'
     _sup, _stop, _res, _why = _zh_levels(r)
+    _stg = r.get('stage') or '—'
+    _sbg, _sfg = _STAGE_UI.get(_stg, ('#222834', '#adb5bd'))
+    _pc = RED if r['pct'] >= 0 else GREEN
     _badges = ''.join(
-        '<span style="background:#243043;color:%s;font-size:10px;padding:1px 5px;border-radius:4px;'
-        'margin-right:4px;">%s</span>'
-        % ('#63e6be' if k in ('横盘吸筹', '黄金坑', '老鸭头', '控盘') else '#ffa94d', k) for k in r['t'])
-    _ln1 = ('<div style="font-size:13px;font-weight:800;color:#e9ecef;">%s <span style="color:#5c6b80;'
-            'font-size:11px;font-weight:400;">%s</span> <span style="background:#1e2a3a;color:#ffd43b;'
-            'font-size:10.5px;padding:1px 6px;border-radius:4px;">%d分</span> %s</div>'
-            % (r['name'], r['code'], r['sc'], _badges))
-    _ln2 = ('<div style="font-size:11.5px;color:#adb5bd;line-height:1.6;margin-top:1px;">'
-            '现价 <b style="color:%s;">%.2f</b>（%+.2f%%）｜流通 %.0f 亿｜位置 %.0f%%｜空间 %.0f%%'
-            '｜量 %.2f×5均 / %.2f×10均｜换手 %.1f%%｜20日累计换手 %.0f%%</div>'
-            % ((RED if r['pct'] >= 0 else GREEN), r['c'], r['pct'], r['mc'], r['pos'], r['space'],
-               r['v5r'], r['v10r'], r['turn'], r['t20']))
-    _ln3 = ('<div style="font-size:11.5px;color:#63e6be;line-height:1.6;">'
-            '回踩 <b>%.2f</b>（%s）不破再谈｜跌破 <b style="color:#ff6b6b;">%.2f</b> 划掉'
-            '｜到 <b>%.2f</b> 先减</div>' % (_sup, _why, _stop, _res))
-    _mtf = _zh_mtf(r)
-
-    def _seg(s):
-        return ('<span style="color:%s;">%s</span> <b style="color:#dee2e6;font-weight:700;">%s</b>'
-                '<span style="color:#6c7a89;"> %s</span>' % (s[1], s[0], s[2], s[3]))
-    _lnm1 = ('<div style="font-size:10.5px;color:#6c7a89;line-height:1.5;margin-top:1px;">%s'
-             '<span style="color:#37404f;">｜</span>%s</div>' % (_seg(_mtf[0]), _seg(_mtf[1])))
-    _lnm2 = ('<div style="font-size:10.5px;color:#6c7a89;line-height:1.5;">%s'
-             '<span style="color:#37404f;">｜</span>%s</div>' % (_seg(_mtf[2]), _seg(_mtf[3])))
-    _tail4 = []
-    if r.get('brk'):
-        _b = r['brk']
-        _tail4.append('放量阳 %s 收 %.2f（%+.1f%%）量 %.2f×前5均'
-                      % (_b[0][5:].replace('-', '/'), _b[1], _b[2], _b[3]))
-    _ln4 = ('<div style="font-size:11px;color:#b9a7ff;line-height:1.55;">%s</div>'
-            % ' · '.join(_tail4)) if _tail4 else ''
-    _ln5 = _zh_ths_line(r)
-    return ('<div style="background:#161c27;border-left:3px solid %s;padding:5px 9px;margin:2px 0;'
-            'border-radius:0 5px 5px 0;">%s%s%s%s%s%s%s</div>'
-            % (_col, _ln1, _ln2, _ln3, _lnm1, _lnm2, _ln4, _ln5))
+        '<span style="background:#222c3c;color:#adb5bd;font-size:10px;padding:1px 5px;'
+        'border-radius:3px;margin-left:4px;">%s</span>' % k for k in r['t'][:2])
+    # ① 顶部行：左名称代码形态，右分数与阶段
+    _top = ('<table style="width:100%%;border-collapse:collapse;table-layout:fixed;"><tr>'
+            '<td style="vertical-align:middle;text-align:left;font-size:15px;font-weight:800;'
+            'color:#f1f3f5;">%s <span style="font-size:11px;font-weight:400;color:#6b778c;">%s</span>%s</td>'
+            '<td style="vertical-align:middle;text-align:right;white-space:nowrap;width:110px;">'
+            '<span style="color:#ffd43b;font-weight:800;font-size:13px;">%d</span>'
+            '<span style="color:#6b778c;font-size:10.5px;">分</span> '
+            '<span style="background:%s;color:%s;font-size:10.5px;font-weight:700;padding:2px 6px;'
+            'border-radius:4px;">%s</span></td></tr></table>'
+            % (r['name'], r['code'], _badges, r['sc'], _sbg, _sfg, _stg))
+    # ② 现价 + 4 个核心量价指标（单行短字段）
+    _quote = ('<div style="margin-top:5px;font-size:11px;color:#8b96a8;line-height:1.4;">'
+              '<span style="font-size:17px;font-weight:800;color:%s;margin-right:5px;">%.2f</span>'
+              '<span style="font-size:12px;font-weight:700;color:%s;margin-right:8px;">%+.2f%%</span>'
+              '流通 %.0f亿 · 量比 %.2f · 换手 %.1f%% · 位置 %.0f%%</div>'
+              % (_pc, r['c'], _pc, r['pct'], r['mc'], r['v5r'], r['turn'], r['pos']))
+    # ③ 三格方框：价位大字号在上，动作小字在下
+    _w = r.get('cost_lo')
+    _stop_note = '破成本区走' if (_w and abs(_stop - _w * 0.97) < 0.006) else '跌破全走'
+    if r['cls'] == 'A':
+        c1_t, c1_s, c1_l = '回踩买入', '3成·不破补2成', '%s' % _why
+        c3_t, c3_s = '目标位', '到先减一半'
+    else:
+        c1_t, c1_s, c1_l = '试仓位', '先进1成', '%s' % _why
+        c3_t, c3_s = '加仓线', '放量站上加到3成'
+    _cells = (
+        ('%s·%s' % (c1_t, c1_l), _sup, c1_s, '#132824', '#63e6be'),
+        ('止损线', _stop, _stop_note, '#2a191b', '#ff6b6b'),
+        (c3_t, _res, c3_s, '#2a2416', '#ffd43b'),
+    )
+    _row = []
+    for i, (lab, val, act, bg, fg) in enumerate(_cells):
+        if i:
+            _row.append('<td style="width:6px;"></td>')
+        _row.append(
+            '<td style="background:%s;border-radius:6px;padding:5px 2px;text-align:center;'
+            'vertical-align:top;">'
+            '<div style="font-size:10px;color:%s;font-weight:700;">%s</div>'
+            '<div style="font-size:17px;font-weight:800;color:%s;line-height:1.35;">%.2f</div>'
+            '<div style="font-size:10px;color:#adb5bd;line-height:1.3;">%s</div></td>'
+            % (bg, fg, lab, fg, val, act))
+    _grid = ('<table style="width:100%%;border-collapse:separate;table-layout:fixed;margin-top:7px;">'
+             '<tr>%s</tr></table>' % ''.join(_row))
+    # ④ 成本一行 + 题材一行
+    _off = r.get('cost_off', 0)
+    _off_txt = ('比成本高 %.1f%%' % _off) if _off > 0.05 else (
+        '比成本低 %.1f%%' % abs(_off) if _off < -0.05 else '与成本持平')
+    _cost_ln = ('<div style="margin-top:6px;font-size:11px;color:#9aa6b8;line-height:1.45;">'
+                '主力成本 <b style="color:#74c0fc;">%.2f</b>（密集区 %.2f–%.2f）· 现价%s · 建仓 %d 日</div>'
+                % (r.get('cost', 0), r.get('cost_lo', 0), r.get('cost_hi', 0), _off_txt, r.get('nb', 0)))
+    _dark_tags = r.get('dark') or []
+    if isinstance(_dark_tags, str):
+        _dark_tags = []
+    _chips_html = ''.join(
+        '<span style="display:inline-block;background:#251e3a;color:#d0bfff;font-size:10.5px;'
+        'padding:1px 7px;border-radius:3px;margin:1px 4px 0 0;">%s</span>' % t
+        for t in _dark_tags[:4])
+    _dark_ln = ('<div style="margin-top:4px;line-height:1.5;">'
+                '<span style="color:#c9b6ff;font-weight:700;font-size:11px;margin-right:4px;">概念暗线</span>'
+                '%s</div>' % _chips_html) if _chips_html else ''
+    _bot = ''
+    _ths_blk = _zh_ths_reason_block(r)
+    return ('<div data-zc="1" style="background:#141a24;border:1px solid #232d3d;border-left:3px solid %s;'
+            'border-radius:8px;padding:8px 10px;margin:6px 0;">%s%s%s%s%s%s%s</div>'
+            % (_col, _top, _quote, _grid, _cost_ln, _dark_ln, _ths_blk, _bot))
 
 
 def build_zhua(date_str=None):
@@ -36907,6 +37240,8 @@ def build_zhua(date_str=None):
     看有没有资金在横盘吸筹/打压洗盘/试盘控盘的痕迹，再按「刚放量过前高」和「缩量回踩」
     两类给可执行价位。东财接口在本机断连，行情全走新浪。"""
     _day0 = date_str or os.environ.get('ZHU_DATE') or _bj_now().strftime('%Y-%m-%d')
+    global _ZH_VETO
+    _ZH_VETO = {}
     try:
         _raw = _zh_list(_day0)
     except Exception as e:
@@ -36976,6 +37311,17 @@ def build_zhua(date_str=None):
     except Exception as e:
         print('[zhua] 涨停原因库异常: %s' % repr(e)[:40])
 
+    # 2026-12-23 用户指令：剔除白酒/石油/证券、剔除还在打官司的票；每只票加一行暗线业务。
+    # 当日磁盘缓存 + 并行取数；网络失败的诉讼查询不当作清白也不误杀，单独记日志。
+    _fc_fp = os.path.join(_zh_data_dir(), 'zh_dark_filter_%s.json' % _day0.replace('-', ''))
+    _fc = {}
+    if os.path.exists(_fc_fp):
+        try:
+            with open(_fc_fp, 'r', encoding='utf-8') as _f:
+                _fc = json.load(_f) or {}
+        except Exception:
+            _fc = {}
+
     def _zh_meta(code):
         cp = _concept_of(code) or {}
         ths = None
@@ -36983,86 +37329,95 @@ def build_zhua(date_str=None):
             ths = _ths_reason_get(_pure_code(code))
         except Exception:
             ths = None
-        return cp, ths
+        c6 = _pure_code(code)
+        _c0 = _fc.get(c6) or {}
+        if _c0.get('v') == 4 and _c0.get('ind') and _c0.get('law') and _c0.get('dark'):
+            return cp, ths, _c0['ind'], _c0['law'], _c0['dark']
+        ind = _zh_em_industry(code)
+        law = _zh_lawsuit_hit(code)
+        dark = _zh_dark_text(code, cp)
+        return cp, ths, ind, law, dark
 
     try:
-        with ThreadPoolExecutor(max_workers=6) as _ex:
+        with ThreadPoolExecutor(max_workers=8) as _ex:
             _fs = {_ex.submit(_zh_meta, h['code']): h for h in hits}
-            for _f in as_completed(_fs, timeout=30):
-                try:
-                    _cp, _ths = _f.result()
-                except Exception:
-                    continue
+            for _f in as_completed(_fs, timeout=120):
                 _h = _fs[_f]
+                try:
+                    _cp, _ths, _ind, _law, _dark = _f.result()
+                except Exception:
+                    _cp, _ths = {}, None
+                    _ind, _law, _dark = '', {'st': 'err'}, ''
                 _bd = [b for b in (_cp.get('boards') or []) if b][:2]
                 _h['theme'] = '·'.join(b.replace('概念', '') for b in _bd)[:20]
                 _h['boards'] = _bd
+                _h['all_boards'] = _cp.get('boards') or []
                 _h['themes'] = _cp.get('themes') or []
                 _h['ths'] = _ths
                 _h['sec'] = _sec
+                _h['ind'] = _ind
+                _h['law'] = _law
+                _h['dark'] = _dark
+                _c6 = _pure_code(_h['code'])
+                if _ind and _law.get('st') in ('ok', 'hit') and _dark:
+                    _fc[_c6] = {'v': 4, 'ind': _ind, 'law': _law, 'dark': _dark}
     except Exception as e:
         print('[zhua] 题材并行异常: %s' % repr(e)[:50])
+    try:
+        with open(_fc_fp, 'w', encoding='utf-8') as _f:
+            json.dump(_fc, _f, ensure_ascii=False)
+    except Exception:
+        pass
+
+    _kept, _drop_sec, _drop_law, _law_err = [], {}, [], 0
+    for _h in hits:
+        _bd_all = [b for b in (_h.get('all_boards') or _h.get('boards') or []) if b]
+        _ban = _zh_sector_ban(_h['name'], _h.get('ind') or '', _bd_all)
+        if _ban:
+            _drop_sec.setdefault(_ban, []).append('%s(%s)' % (_h['name'], (_h.get('ind') or '').split('-')[-1]))
+            continue
+        _lw = _h.get('law') or {'st': 'err'}
+        if _lw.get('st') == 'hit':
+            _drop_law.append('%s(%s %s)' % (_h['name'], _lw.get('dt', '')[5:], _lw.get('ti', '')[:24]))
+            continue
+        if _lw.get('st') == 'err':
+            _law_err += 1
+        _kept.append(_h)
+    print('[zhua] 剔除前 %d → 剔除后 %d' % (len(hits), len(_kept)))
+    print('[zhua] 板块剔除:', {k: v for k, v in _drop_sec.items()})
+    print('[zhua] 诉讼剔除:', _drop_law, '诉讼查询失败未剔除:', _law_err)
+    global _ZH_FILTER_INFO
+    _ZH_FILTER_INFO = {'before': len(hits), 'after': len(_kept), 'sector': _drop_sec,
+                       'law': _drop_law, 'law_err': _law_err}
+    hits = _kept
+    if not hits:
+        return _wrap('<div style="margin-top:8px;color:#e2e8f0;font-size:13px;line-height:1.7;">'
+                     '今天痕迹成立的票全被板块或官司闸门剔掉了，这档空着，不硬凑。</div>',
+                     '🐋', '庄家痕迹')
 
     _A = sorted([h for h in hits if h['cls'] == 'A'], key=lambda x: -x['sc'])[:12]
     _B = sorted([h for h in hits if h['cls'] == 'B'], key=lambda x: -x['sc'])[:10]
     _more = len(hits) - len(_A) - len(_B)
 
-    head = ('<div style="font-size:12px;color:%s;line-height:1.7;">'
-            '全市场 <b style="color:#e9ecef;">%d</b> 只 → 过粗筛 <b style="color:#e9ecef;">%d</b> 只'
-            ' → 日K逐只算形态，痕迹成立 <b style="color:#e9ecef;">%d</b> 只（数据截至 %s）</div>'
-            '<div style="font-size:12px;color:%s;line-height:1.7;margin-top:2px;">'
-            '放量过前高的 <b style="color:#51cf66;">%d</b> 只｜缩量回踩的 <b style="color:#ffd43b;">%d</b> 只'
-            '｜这里只按结构和量，不看竞价、不看龙虎榜</div>'
-            % (GREY, _all, len(cand), len(hits), _lastd or '—', GREY,
-               len([h for h in hits if h['cls'] == 'A']), len([h for h in hits if h['cls'] == 'B'])))
+    # 2026-12-23 用户指令：卡头只留一行选出多少只，统计、阶段分布、剔除计数、竞价接法都上卡
+    head = ('<div style="font-size:11.5px;color:%s;line-height:1.5;padding-bottom:2px;border-bottom:1px solid #252d3a;">'
+            '全市场 <b style="color:#e9ecef;">%d</b> 只选出 <b style="color:#e9ecef;">%d</b> 只 · 截至 %s</div>'
+            % (GREY, _all, len(hits), _lastd or '—'))
 
     body = ''
     if _A:
-        body += ('<div style="margin-top:9px;font-size:13px;font-weight:800;color:#51cf66;">'
-                 '放量过前高·还没走远（%d 只）</div>'
-                 '<div style="color:%s;font-size:11px;line-height:1.55;margin-bottom:1px;">'
-                 '近 4 根里出过一根放量阳、收回过前 10 根高，今天没跌回那根阳线的开盘，也没放到天量。'
-                 '这种是刚点火的，回踩不破就是位置。</div>' % (len(_A), GREY))
+        body += ('<div style="margin:10px 0 2px;font-size:13px;font-weight:800;color:#51cf66;">'
+                 '▍放量过前高（%d 只）</div>' % len(_A))
         body += ''.join(_zh_card(x, x.get('theme', '')) for x in _A)
     if _B:
-        body += ('<div style="margin-top:9px;font-size:13px;font-weight:800;color:#ffd43b;">'
-                 '缩量回踩·痕迹还在（%d 只）</div>'
-                 '<div style="color:%s;font-size:11px;line-height:1.55;margin-bottom:1px;">'
-                 '今天量缩到 5 日均量的 85%% 以下、跌幅不深、站在 ma10 上，坑或鸭头或吸筹的痕迹没坏。'
-                 '这种是还没拉、但主力还在场里。</div>' % (len(_B), GREY))
+        body += ('<div style="margin:10px 0 2px;font-size:13px;font-weight:800;color:#ffd43b;">'
+                 '▍缩量回踩（%d 只）</div>' % len(_B))
         body += ''.join(_zh_card(x, x.get('theme', '')) for x in _B)
 
+    # 2026-12-23 用户指令：「明天最值得盯的一只」与底部「范围/硬闸/口径」整段隐藏（代码保留可回滚）
     _tail = ''
-    if _A:
-        _t = _A[0]
-        _tail += ('<div style="margin-top:8px;font-size:12.5px;font-weight:800;color:#51cf66;">'
-                  '明天最值得盯的一只</div>'
-                  '<div style="font-size:11.5px;color:#e9ecef;line-height:1.7;">'
-                  '<b>%s</b> %s，现价 %.2f，%s。开盘不冲高就等回踩 %.2f，'
-                  '跌破 %.2f 当天不碰；过了 %.2f 再考虑要不要减。</div>'
-                  % (_t['name'], _t['code'], _t['c'], '、'.join(_t['t']),
-                     *(_zh_levels(_t)[:3])))
-    if _more > 0:
-        _tail += ('<div style="color:%s;font-size:11px;line-height:1.6;margin-top:5px;">'
-                  '还有 %d 只痕迹对但分数不够，没往下列，别去凑数。</div>' % (GREY, _more))
 
-    foot = ('<div style="color:%s;font-size:11px;margin-top:8px;line-height:1.65;">'
-            '范围：沪深主板+创业板，剔除 ST/退市/科创/北交所｜粗筛：价 2.5-80、涨跌幅 -4.5~+7.6%%、'
-            '换手 0.8-26%%、流通市值 20-300 亿、成交额 ≥0.6 亿<br>'
-            '硬闸：位置 ≤78%%（位置=收盘在 60 日高低区间里的分位）、距 60 日高 ≥8%%、近 5 日涨幅 ≤15%%，'
-            '今天放量下跌（跌超 1.5%% 且量 ≥5 日均）一律不进｜'
-            '横盘吸筹=20 日振幅 ≤14%%、阳线均量比阴线多 15%%、20 日累计换手 30-260%%、站上 ma20；'
-            '黄金坑=坑前平台宽 ≤18%%、坑深 4-13%%、坑内 3 根量 ≤0.62×20 日均、已收回平台低点上方；'
-            '老鸭头=ma5>ma10>ma20 且 ma20 抬头、冲高后缩量回调不破 ma10、今日收上 ma5 且逼向前高 93%%；'
-            '试盘=近 8 根上影 ≥1.5 倍实体、量 ≥2×10 日均、当天涨幅 ≤4.5%%、收在 ma10 上；'
-            '缩量洗盘=近 12 根单日跌 ≥4%% 但量 ≤0.62×10 日均、3 日内收回；'
-            '控盘=20 日振幅 ≤9%% 且累计换手 40-190%%<br>'
-            '突破=近 4 根里一根阳线涨 ≥2%%、量 ≥1.6×前 5 均、收盘过前 10 根高；'
-            '换手=当日成交量/流通股本（按流通市值折股本算），是筹码转手量不是真持仓；'
-            '主力净流入接口在这台机器上取不到，不拿它冒充控盘<br>'
-            '多周期口径：超短看当日量对 5 日均量与 ma5；短看 ma5 与 ma10 排列、距 20 日高；'
-            '中长看 ma20 对前 10 根的均值（抬头=上行）与 60 日位置；长线看 ma60/ma120 排列与 120 日分位。'
-            '四个周期各自独立判，短期和长期结论不一致时以短周期优先执行</div>' % GREY)
+    foot = ''
 
     return _wrap(head + body + _tail + foot, '🐋', '庄家痕迹')
 
@@ -37150,7 +37505,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '竞价抢筹', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'buypoint': '盘中买点', 'indbuy': '指标共振买入', 'stwatch': 'ST风险预警', 'themetopic': '产业专题'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '庄家痕迹·主力建仓', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'buypoint': '盘中买点', 'indbuy': '指标共振买入', 'stwatch': 'ST风险预警', 'themetopic': '产业专题'}
 
 
 BUILDERS['warn'] = build_warn
