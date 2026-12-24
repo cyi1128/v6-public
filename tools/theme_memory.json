@@ -1,4 +1,99 @@
 {
+ "2026-12-24": {
+  "汽车零部": {
+   "leaders": [
+    "广东鸿图",
+    "文灿股份",
+    "铁流股份"
+   ],
+   "reason": "11只涨停·龙头广东鸿图",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 93103,
+   "divergence": false
+  },
+  "通用设备": {
+   "leaders": [
+    "宇环数控",
+    "秦川机床",
+    "泰尔股份"
+   ],
+   "reason": "11只涨停·龙头宇环数控",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 93333,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "恒宝股份",
+    "东信和平",
+    "楚天龙"
+   ],
+   "reason": "3只涨停·龙头恒宝股份",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "专用设备": {
+   "leaders": [
+    "杰克科技",
+    "中重科技",
+    "中化装备"
+   ],
+   "reason": "3只涨停·龙头杰克科技",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 95615,
+   "divergence": false
+  },
+  "医疗服务": {
+   "leaders": [
+    "百花医药",
+    "澳洋健康",
+    "南模生物"
+   ],
+   "reason": "3只涨停·龙头百花医药",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 100908,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "天融信",
+    "信雅达"
+   ],
+   "reason": "2只涨停·龙头天融信",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "计算机设": {
+   "leaders": [
+    "恒银科技",
+    "智微智能"
+   ],
+   "reason": "2只涨停·龙头恒银科技",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93114,
+   "divergence": false
+  },
+  "照明设备": {
+   "leaders": [
+    "联域股份",
+    "海洋王"
+   ],
+   "reason": "2只涨停·龙头联域股份",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93154,
+   "divergence": false
+  }
+ },
  "2026-12-23": {
   "汽车零部": {
    "leaders": [
@@ -754,100 +849,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93203,
-   "divergence": false
-  }
- },
- "2026-12-10": {
-  "旅游及景": {
-   "leaders": [
-    "峨眉山Ａ",
-    "西藏旅游",
-    "桂林旅游"
-   ],
-   "reason": "6只涨停·龙头峨眉山Ａ",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93215,
-   "divergence": false
-  },
-  "通信服务": {
-   "leaders": [
-    "二六三",
-    "北纬科技",
-    "梦网科技"
-   ],
-   "reason": "3只涨停·龙头二六三",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 100351,
-   "divergence": false
-  },
-  "汽车零部": {
-   "leaders": [
-    "福达股份",
-    "远东传动",
-    "富奥股份"
-   ],
-   "reason": "3只涨停·龙头福达股份",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93054,
-   "divergence": false
-  },
-  "房地产开": {
-   "leaders": [
-    "荣丰控股",
-    "光大嘉宝",
-    "电子城"
-   ],
-   "reason": "3只涨停·龙头荣丰控股",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 95933,
-   "divergence": false
-  },
-  "通用设备": {
-   "leaders": [
-    "华东数控",
-    "冰山冷热"
-   ],
-   "reason": "2只涨停·龙头华东数控",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "半导体": {
-   "leaders": [
-    "诚邦股份",
-    "臻宝科技"
-   ],
-   "reason": "2只涨停·龙头诚邦股份",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 93010,
-   "divergence": false
-  },
-  "通信设备": {
-   "leaders": [
-    "东信和平",
-    "恒宝股份"
-   ],
-   "reason": "2只涨停·龙头东信和平",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 93033,
-   "divergence": false
-  },
-  "IT服务Ⅱ": {
-   "leaders": [
-    "荣联科技",
-    "浙大网新"
-   ],
-   "reason": "2只涨停·龙头荣联科技",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93106,
    "divergence": false
   }
  }
