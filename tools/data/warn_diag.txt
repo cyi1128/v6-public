@@ -7977,3 +7977,6 @@
 12:11:43 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.5-122B-A10B tag=http_400
 12:15:42 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.8-27B tag=timeout
 12:15:42 [llm] 截止已过停产 purpose=ann_impact0
+13:38:28 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-122B-A10B tag=http_400
+13:38:28 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-35B-A3B tag=http_400
+13:39:46 [llm] OK purpose=ext_window len=791
