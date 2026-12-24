@@ -7839,3 +7839,11 @@
 02:35:53 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.8-27B tag=timeout
 02:37:17 [llm] 未返回 purpose=warn_news_ds model=ZhipuAI/GLM-4.7-Flash tag=length
 02:38:40 [llm] OK purpose=warn_news_ds len=3258
+02:52:17 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+02:52:17 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+02:52:39 [llm] OK purpose=break len=2
+02:52:41 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+02:52:41 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+02:54:40 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+02:54:42 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+02:56:28 [llm] OK purpose=break len=382
