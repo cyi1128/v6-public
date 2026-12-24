@@ -7904,3 +7904,6 @@
 05:10:25 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
 05:10:26 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 05:10:37 [llm] OK purpose=break len=2
+05:59:52 [llm] 未返回 purpose=themetopic model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:59:52 [llm] 未返回 purpose=themetopic model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:01:23 [llm] OK purpose=themetopic len=4162
