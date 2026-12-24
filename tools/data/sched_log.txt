@@ -2014,3 +2014,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-24 10:30:49 >>> 计划槽时刻 1030（去重键按此生成，防补跑重复推）
 12-24 10:30:49 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-24 10:42:55     newsfire| SLOT newsfire PUSH True 执行成功
+12-24 10:42:57 持久化(newsfire)：已推送
+12-24 10:42:57 <<< 完成槽位 newsfire，用时 728.3s
+12-24 10:42:57 >>> 执行槽位 buypoint @ 10:42:57
+12-24 10:42:57 >>> 计划槽时刻 1042（去重键按此生成，防补跑重复推）
+12-24 10:42:57 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-24 10:43:06     buypoint| SLOT buypoint 构建返回 None，不推送
