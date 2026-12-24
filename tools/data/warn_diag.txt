@@ -7986,3 +7986,12 @@
 14:42:48 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-35B-A3B tag=http_400
 14:42:48 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-122B-A10B tag=http_400
 14:43:52 [llm] OK purpose=ext_window len=754
+14:50:33 [llm] 未返回 purpose=evening model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:50:33 [llm] 未返回 purpose=evening model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:53:04 [llm] OK purpose=evening len=297
+14:53:15 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:53:15 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:55:38 [llm] OK purpose=holiday_ds len=2075
+14:55:40 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:55:40 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:56:49 [llm] OK purpose=holiday_ds len=1572
