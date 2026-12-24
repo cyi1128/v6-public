@@ -2209,3 +2209,14 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-24 14:13:48 >>> 计划槽时刻 1408（去重键按此生成，防补跑重复推）
 12-24 14:13:48 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-24 14:15:08     idx30| SLOT idx30 PUSH True 执行成功; 执行成功
+12-24 14:15:09 持久化(idx30)：已推送
+12-24 14:15:09 <<< 完成槽位 idx30，用时 81.2s
+12-24 14:15:09 >>> 执行槽位 watch @ 14:15:09
+12-24 14:15:09 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-24 14:27:39 槽位 watch 撞到子进程硬上限 750s，跳过（下个槽不会被它拖住）
+12-24 14:27:39     watch| [超时前] [auction] 腾讯补缺字段 467/467 只
+12-24 14:27:39     watch| [超时前] [auction] 取数深度：865 只（东财 4 页），涨幅 -19.97% ~ 20.01%，窗口内 574 只
+12-24 14:27:39     watch| [超时前] [stock_f10] survey 失败: 600843 Expecting value: line 1 column 1 (char 0)
+12-24 14:27:39     watch| [超时前] [stock_f10] conception 失败: 603062 Expecting value: line 1 column 1 (char 0)
+12-24 14:27:39     watch| [超时前] [stock_f10] conception 失败: 000795 Expecting value: line 1 column 1 (char 0)
+12-24 14:27:39     watch| [超时前] [stock_f10] conception 失败: 002584 Expecting value: line 1 column 1 (char 0)
