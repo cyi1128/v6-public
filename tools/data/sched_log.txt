@@ -2285,3 +2285,13 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-24 15:37:53     cycle| [tail] K线失败 302/302，位置闸可能偏严（数据源异常）
 12-24 15:37:53     cycle| [tail] v7过滤：进 0（A低吸 0 / B二波 0）/ 待判 302（剔除双高超限/近5日超限/K线失败）
 12-24 15:37:53     cycle| SLOT cycle 构建返回 None，不推送
+12-24 15:37:53 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+12-24 15:37:55 持久化(cycle)：已推送
+12-24 15:37:55 <<< 完成槽位 cycle，用时 288.4s
+12-24 15:40:10 >>> 执行槽位 pool @ 15:40:10
+12-24 15:40:10 >>> 计划槽时刻 1540（去重键按此生成，防补跑重复推）
+12-24 15:40:10 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+12-24 15:44:39     pool| [zhua] 诉讼剔除: ['海南海药(12-15 海南海药:关于公司涉及诉讼的公告)', '海陆重工(08-28 海陆重工:关于仲裁事项进展的公告)', '神州泰岳(09-22 神州泰岳:关于全资子公司有关诉讼事项进展的公告)'] 诉讼查询失败未剔除: 0
+12-24 15:44:39     pool| SLOT pool PUSH True 执行成功; 执行成功; 执行成功; 执行成功
