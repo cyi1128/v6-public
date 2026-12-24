@@ -1541,7 +1541,7 @@
   "name": "*ST春兴",
   "close": 1.49,
   "pct": 7.97,
-  "next_open_pct": null
+  "next_open_pct": 4.026845637583887
  },
  {
   "date": "2026-12-23",
@@ -1549,7 +1549,7 @@
   "name": "新锦动力",
   "close": 2.95,
   "pct": 8.06,
-  "next_open_pct": null
+  "next_open_pct": -2.033898305084747
  },
  {
   "date": "2026-12-23",
@@ -1557,7 +1557,7 @@
   "name": "兴齐眼药",
   "close": 36.23,
   "pct": 13.04,
-  "next_open_pct": null
+  "next_open_pct": 0.4416229643941616
  },
  {
   "date": "2026-12-23",
@@ -1565,7 +1565,7 @@
   "name": "彤程新材",
   "close": 49.64,
   "pct": 7.59,
-  "next_open_pct": null
+  "next_open_pct": 0.1208702659145855
  },
  {
   "date": "2026-12-23",
@@ -1573,7 +1573,7 @@
   "name": "家联科技",
   "close": 19.77,
   "pct": 15.28,
-  "next_open_pct": null
+  "next_open_pct": -3.1866464339908918
  },
  {
   "date": "2026-12-23",
@@ -1581,7 +1581,7 @@
   "name": "清研环境",
   "close": 19.17,
   "pct": 9.36,
-  "next_open_pct": null
+  "next_open_pct": 4.642670839853924
  },
  {
   "date": "2026-12-23",
@@ -1589,7 +1589,7 @@
   "name": "铭利达",
   "close": 12.0,
   "pct": 8.7,
-  "next_open_pct": null
+  "next_open_pct": -6.416666666666659
  },
  {
   "date": "2026-12-23",
@@ -1597,6 +1597,6 @@
   "name": "山东墨龙",
   "close": 5.94,
   "pct": 8.0,
-  "next_open_pct": null
+  "next_open_pct": -5.387205387205396
  }
 ]
