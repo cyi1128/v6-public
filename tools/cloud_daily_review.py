@@ -6438,17 +6438,21 @@ def _chain_prefetch(codes):
     if not _cs:
         return
     _t0 = time.time()
+    ex = None
     try:
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            _fs = [ex.submit(_concepts_of, c) for c in _cs]
-            _fs += [ex.submit(_chain_ban, c) for c in _cs]
-            for f in as_completed(_fs, timeout=25):
-                try:
-                    f.result()
-                except Exception:
-                    pass
+        ex = ThreadPoolExecutor(max_workers=8)
+        _fs = [ex.submit(_concepts_of, c) for c in _cs]
+        _fs += [ex.submit(_chain_ban, c) for c in _cs]
+        for f in as_completed(_fs, timeout=25):
+            try:
+                f.result()
+            except Exception:
+                pass
     except Exception as e:
         print('[auction] 概念归属预取异常：%s' % str(e)[:40])
+    finally:
+        if ex is not None:
+            ex.shutdown(wait=False)
     print('[auction] 概念归属 %d 只，用时 %.1fs' % (len(_cs), time.time() - _t0))
 
 
@@ -8774,8 +8778,8 @@ def build_auction(title='竞价观察'):
             _pt = ('　位置 %s' % _d['ptag']) if _d.get('ptag') else ''
             _md = (omap or {}).get(_d['name']) or {}
             _dn = str(_md.get('dark') or '').strip()
-            if not _dn:
-                # 持仓段暗线：模型没给就用公司自己的公告硬事实补一条（禁 F10 概念理由）
+            if not _dn and not _au_overdue():
+                # 持仓段暗线：模型没给就用公司自己的公告硬事实补一条（禁 F10 概念理由；死线后不联网）
                 try:
                     _hc = _pure_code(_d['code'])
                     _cr = _au_company_reasons(_hc, [], 1)
@@ -8908,6 +8912,14 @@ def build_auction(title='竞价观察'):
         _au_diag_record(rows_all, _funnel, cands, _n_all, _n_cheap)
     except Exception as _dge:
         print('[auction] 诊断落盘异常', repr(_dge)[:40])
+    # 2026-12-24 手动补推保护：非 09:25-09:27 竞价窗口补推时，盘中累计量会让竞价换手/量占比失真、
+    # 过闸动辄数百只并触发超长拆条刷屏、打爆 PushPlus 当日额度；非窗口补推只按量比×换手粗取前 AUCTION_TOP_LIST 只进入评分展开。
+    # 09:25-09:27 正式窗口保持「过闸多少列多少」原逻辑完全不动。
+    _is_real_au_win = (_bj_now().hour == 9 and 25 <= _bj_now().minute <= 27)
+    if not _is_real_au_win and len(cands) > AUCTION_TOP_LIST:
+        _pre_n0 = len(cands)
+        cands = sorted(cands, key=lambda x: -(float(x.get('lb') or 0) * float(x.get('turn_calc') or x.get('turn') or 0)))[:AUCTION_TOP_LIST]
+        print('[auction] 非竞价窗口补推保护：过闸 %d 只，截取量比×换手前 %d 只评分展开（防长卡刷屏）' % (_pre_n0, len(cands)))
     heat, cnt = _theme_heat(cands)
     # v80-A36：弱共振剔除已取消（这条会把「同题材只有它一家、题材还没热」的独苗启动票砍掉，
     # 而那恰恰是竞价最好做的形态）。热度/家数只作为加分项参与打分，不再一票否决。
@@ -8917,8 +8929,8 @@ def build_auction(title='竞价观察'):
     # 原来 09:25:50 一到就把 13 名之后截成 0 分，卡上出现一串「0分」的票。
     # 改成只在硬截止（09:26:40）才停，停下的票在名单里标「未评分」，不印 0 分。
     _score_dead = _bj_now().replace(hour=9, minute=26, second=40, microsecond=0)
-    # 截止只在集合竞价窗口内有意义；收盘后/复盘跑一律全打分，否则整张名单全是「未评分」
-    _score_inwin = (_bj_now().hour == 9 and _bj_now().minute >= 25)
+    # 截止只在集合竞价窗口内有意义；收盘后/复盘/补推跑一律全打分，否则整张名单全是「未评分」
+    _score_inwin = (_bj_now().hour == 9 and 25 <= _bj_now().minute <= 26)
     for i, s in enumerate(cands):
         if _score_inwin and _bj_now() >= _score_dead:
             # v80-E3：截断阈值跟着 TOP10 放宽（留 2 只余量），否则第 4-10 名都是兜底 0 分，排名作废
@@ -9207,10 +9219,10 @@ def build_auction(title='竞价观察'):
                     f'border-radius:8px;font-size:13px;color:#e9ecef;"><b>🎯 三只重点（小白版）：</b>'
                     + ('<br>'.join(_t3) if _t3 else '—')
                     + '</div>')
-    try:
-        _pool_prev = _auction_pool_stats()
-    except Exception:
-        _pool_prev = ''
+    # 2026-12-24 漏推根因修复：pick 是最终 inner 不再引用的废弃 HTML，原在此调 _auction_pool_stats()
+    # 为这段废 HTML 串行重拉上一批次全部个股日K（走 _get_klines_raw 15s×3 重试+东财2轮+新浪兜底，单只最重90s+），
+    # 云端实测 09:25:57 已写完漏斗诊断，随后卡死在这段纯废调用上直至 240s 被强杀。死代码与慢联网一并停掉。
+    _pool_prev = ''
     _funnel_txt = ('<div style="margin-top:6px;font-size:12px;color:%s;line-height:1.65;">'
                    '全市场涨幅榜 <b style="color:#e9ecef;">%d</b> 只 → 过板块/ST/次新/高开/换手 <b style="color:#e9ecef;">%d</b> 只 '
                    '→ 过量能/近5日涨幅 <b style="color:#e9ecef;">%d</b> 只（全部列出，不再截断）</div>'
@@ -9280,7 +9292,20 @@ def build_auction(title='竞价观察'):
     sec_sent_html = ('<div style="background:#1f2635;border-radius:8px;padding:8px 10px;'
                      'margin-bottom:8px;font-size:14px;font-weight:700;color:#ffd43b;">%s</div>' % sec_sent) if sec_sent else ''
     # 工单10：隔夜外盘定量参考行（只作开盘情绪偏移，不进 aggregator、不单独成 engine）
-    _ov_line = _overnight_line_for_auction()
+    # 隔夜外盘参考行：受竞价死线保护，最长只等 8s，绝不因外盘源慢响应拖垮推送
+    _ov_line = ''
+    if not _au_overdue():
+        try:
+            import concurrent.futures as _cf_ov
+            _ov_ex = _cf_ov.ThreadPoolExecutor(max_workers=1)
+            _ov_f = _ov_ex.submit(_overnight_line_for_auction)
+            try:
+                _ov_line = _ov_f.result(timeout=8) or ''
+            except Exception:
+                _ov_line = ''
+            _ov_ex.shutdown(wait=False)
+        except Exception:
+            _ov_line = ''
     sec_ov_html = ('<div style="background:#1f2635;border-radius:8px;padding:8px 10px;'
                    'margin-bottom:8px;font-size:13px;color:#91a7ff;">%s</div>' % _ov_line) if _ov_line else ''
     # v80-D：持仓结论等模型（竞价窗口内最多再等 8 秒；拿不到就只印真实数据，绝不出规则句）
@@ -9346,6 +9371,10 @@ def build_auction(title='竞价观察'):
     if _au_off_txt or _fb_note:
         _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#e6a23c;line-height:1.7;">'
                       + (_au_off_txt or '') + (_fb_note or '') + '</div>')
+    if not _is_real_au_win:
+        _cond_line = ('<div style="margin-top:6px;font-size:11.5px;color:#e6a23c;line-height:1.6;">'
+                      '※ 补推说明：已过 09:25–09:27 竞价时点，按现有行情替代竞价口径粗筛，按量比×换手取前 '
+                      + str(len(tops or [])) + ' 只评分展开（非早盘实时竞价池）。</div>') + _cond_line
 
     # 2026-12-10 用户指令：个股速览 —— 一行一只，代码 名称 / 竞价涨幅 / 现价 / 量比 / 换手 / 竞昨成交比
     _snap_rows = []
@@ -9390,9 +9419,14 @@ def build_auction(title='竞价观察'):
                      '</tr>%s</table></div>' % (len(_snap_rows), ''.join(_snap_rows)))
     # —— 前三只速览 ——
     _brief = []
+    _brief_dead = min(_au_deadline, time.time() + 15.0)
     for _i6, _s6 in enumerate((tops or [])[:3], 1):
         try:
-            _brief.append(_open_brief(_s6, _i6, (ds_map or {}).get(_s6.get('name')), heat))
+            if _au_overdue():
+                _brief.append(_au_fact_only(_s6, _i6))
+            else:
+                _brief.append(_open_brief(_s6, _i6, (ds_map or {}).get(_s6.get('name')), heat,
+                                          deadline=_brief_dead))
         except Exception as _be:
             print('[auction] 速览行失败 %s: %s' % (_s6.get('name'), repr(_be)[:40]))
     # —— 后面：逐只公司逻辑与证据（全量，不省略）——
@@ -9448,6 +9482,8 @@ def build_auction(title='竞价观察'):
                 '📚 逐只（%d 只）</div>' % _n_show)
              + ''.join(_lg_blocks) + _skip_note)
     _ex.shutdown(wait=False)
+    print('[auction] build_auction 完成，距模块加载 %.1fs，展开只数 %d/%d'
+          % (time.time() - _PROC_T0, _n_deep, len(tops or [])))
     return _wrap(inner, '🔔', title, show_reson=False)
 
 
@@ -30062,18 +30098,37 @@ def _au_bid_read(code, name, topic, heat, pct, f, day=''):
     return h
 
 
-def _open_brief(s_, i, mine=None, heat=None):
-    """速览：标题+真实量价(含现价)+一段操盘手大白话解读+标签。模型不可用才退回数据行。"""
+def _open_brief(s_, i, mine=None, heat=None, deadline=None):
+    """速览：标题+真实量价(含现价)+一段操盘手大白话解读+标签。模型不可用才退回数据行。
+    deadline 传入墙钟死线时，超时立即停后续联网、退回纯快照事实块（默认 None 不影响其他调用方）。"""
     code = str(s_.get('code') or '')
     name = s_.get('name') or code
     pct = float(s_.get('pct') or 0)
-    f = _open_real(code, name, s_)
-    _lab, _fact, _hot = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
+
+    def _od():
+        return deadline is not None and time.time() > deadline
+
+    try:
+        f = _open_real(code, name, s_)
+    except Exception:
+        f = {}
+    if _od():
+        return _au_fact_only(s_, i)
+    try:
+        _lab, _fact, _hot = _au_theme(code, name, str(s_.get('industry') or ''), heat, None)
+    except Exception:
+        _lab, _fact, _hot = '', '', None
     _hb = _hot[0] if _hot else None
-    _cat = _au_fresh_cat(code, name)
+    _cat = '' if _od() else (_au_fresh_cat(code, name) or '')
     # 红框这段只放同花顺异动解读原文，不再用模型稿或模板句
-    _dig = _ths_reason_html(code, pct)
-    _tg = _au_tags(f, (None if _hot else _au_tag_src(_lab, (_concept_of(code) or {}).get('boards'))), _hb)
+    _dig = '' if _od() else (_ths_reason_html(code, pct) or '')
+    _boards = None
+    if not _hot and not _od():
+        try:
+            _boards = (_concept_of(code) or {}).get('boards')
+        except Exception:
+            _boards = None
+    _tg = _au_tags(f, (None if _hot else _au_tag_src(_lab, _boards)), _hb)
     _tags_html = ''.join('<span style="color:%s;font-size:12px;border:1px solid %s;border-radius:6px;'
                          'padding:1px 6px;margin-right:5px;">%s</span>' % (c, c, n) for n, c in _tg)
     _meta = _au_meta(f)
@@ -40968,6 +41023,39 @@ def holiday_slot(slot):
     return True
 
 
+def _slot_exit(code=0):
+    """2026-12-24：调度器子进程(V6_SLOT)下先落盘 flush 再立即退出，跳过 atexit/线程池 join 钩子；
+    避免仍在挂起的非守护 LLM/行情线程在 threading._shutdown() 阶段把进程拖过硬超时导致已推送状态无法回传。
+    非调度器本地运行保持原生 sys.exit 行为不变。"""
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if os.environ.get('V6_SLOT'):
+        os._exit(code)
+    sys.exit(code)
+
+
+def _slot_excepthook(exc_type, exc, tb):
+    import traceback as _tbm
+    try:
+        _tbm.print_exception(exc_type, exc, tb)
+    except Exception:
+        pass
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if os.environ.get('V6_SLOT'):
+        os._exit(1)
+
+
+if os.environ.get('V6_SLOT'):
+    sys.excepthook = _slot_excepthook
+
+
 if __name__ == '__main__':
     import sys
     args = sys.argv[1:]
@@ -41071,13 +41159,13 @@ if __name__ == '__main__':
         for _l in _traces:
             print(_l)
         print('[demo] TRACE_END')
-        sys.exit(0)
+        _slot_exit(0)
 
     # （用户指令 2026-11-04：突破回踩·主力成本锚 anchor/review/evaluate 三档已删除，不再有对应推送分支）
 
     if slot == 'pool' and not is_trading_day() and not force:
         print('SLOT pool 非交易日不出池，跳过')
-        sys.exit(0)
+        _slot_exit(0)
     # 休市日（周末/法定节假日/调休休市）：只发当天新闻汇总（每2小时窗口去重），不推任何股票分析、不调 DeepSeek
     # 例外：手动 --force darkline 时允许出卡（暗线靠最近交易日涨停情报，用于实测验收；自动调度仍走休市日汇总）
     # 例外：notice（公告利好晚报）周末照出 —— 用户要求「每天晚上八点汇总」，公告不看当天有没有开盘，
@@ -41086,14 +41174,14 @@ if __name__ == '__main__':
     #      周一开盘前不知道就会直接吃跌停，所以休市日必须照扫。
     if not is_trading_day() and not (force and slot in ('darkline', 'pool')) and slot not in ('notice', 'stwatch'):
         holiday_slot(slot)
-        sys.exit(0)
+        _slot_exit(0)
     # 17:00「竞价账本·15日跟踪」（2026-11-29 新增，替代周日因子体检）：只交易日推，
     # 要当天收盘日K，故放在休市闸门之后；周末照常走上面的 holiday_slot 新闻汇总。
     if slot == 'atrack':
         _ak = _slot_key('atrack')
         if not force and _slot_done(_ak):
             print('SLOT atrack 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _ah = build_auction_track()
         except Exception as e:
@@ -41103,18 +41191,18 @@ if __name__ == '__main__':
             _ah = None
         if not _ah:
             print('SLOT atrack: 构建失败或无账本数据，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_ah, '📒 竞价账本·15日跟踪 ' + _bj_now().strftime('%m/%d'))
         print('SLOT atrack PUSH', ok, msg)
         if ok:
             _mark_slot_done(_ak)
-        sys.exit(0)
+        _slot_exit(0)
     # 每2小时新闻 cron（休市日专用调度）在交易日的兜底触发点：非盘面时段直接跳过，避免多余异动推送
     if slot == 'watch' and not force and is_trading_day():
         _hm = _bj_now().strftime('%H:%M')
         if not ('09:15' <= _hm <= '15:05'):
             print(f'SLOT watch 交易日非盘面时段（{_hm}），每2小时cron兜底跳过，不推送')
-            sys.exit(0)
+            _slot_exit(0)
     # watch 异动档不做 slot_done 窗口去重（每次内容随行情变化，重复推送风险由交易日时段闸门
     # 09:15-15:05 + 每2小时 cron 兜底控制；如需更强去重可在 build_watch 内按分钟做增量阈值）
     if slot == 'watch':
@@ -41134,7 +41222,7 @@ if __name__ == '__main__':
             html = None
         if html is None:
             print('SLOT watch: 无异动或构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(html, f'异动提醒 {_bj_now().strftime("%H:%M")}')
         print('SLOT watch PUSH', ok, msg)
         # —— 雷达扫描（11-05 指令⑪）：与盘中 watch 同批触发，当日去重，独立卡推送 ——
@@ -41153,7 +41241,7 @@ if __name__ == '__main__':
                     print('[radar] 无达标个股或构建失败，不推送雷达扫描')
         except Exception as e:
             print('[radar] build/push exception:', e)
-        sys.exit(0)
+        _slot_exit(0)
     # —— 实时盘面三连（v80-B1）：机构/游资/庄家三张卡，模型不回就不推 ——
     if slot in ('open', 'pmopen', 'preclose'):
         _lab = {'open': ('🕘', '开盘验证·30分钟定调'),
@@ -41163,7 +41251,7 @@ if __name__ == '__main__':
         _k = _slot_window_key(slot)
         if not force and _slot_done(_k):
             print('SLOT %s 本窗口已推（slot_done 去重），跳过' % slot)
-            sys.exit(0)
+            _slot_exit(0)
         try:
             html = _fn()
         except Exception as e:
@@ -41171,17 +41259,17 @@ if __name__ == '__main__':
             html = ''
         if not html:
             print('SLOT %s 无内容（模型未返回或数据不可用），不推送' % slot)
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(html, '%s %s %s' % (_lab[0], _lab[1], _bj_now().strftime('%H:%M')))
         print('SLOT %s PUSH' % slot, ok, msg)
         if ok:
             _mark_slot_done(_k)
-        sys.exit(0)
+        _slot_exit(0)
     # 新闻发酵（11-05 指令⑧）：盘中 10 条消息汇总，窗口去重
     if slot == 'newsfire':
         if not force and _slot_done(_slot_window_key('newsfire')):
             print('SLOT newsfire 本窗口已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _nf = build_newsfire()
         except Exception as e:
@@ -41189,17 +41277,17 @@ if __name__ == '__main__':
             _nf = None
         if _nf is None:
             print('SLOT newsfire: 构建失败/无新闻，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_nf, f'新闻发酵 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_window_key('newsfire'))
         print('SLOT newsfire PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'w2s':
         _k = _slot_key('w2s')
         if not force and _slot_done(_k):
             print('SLOT w2s 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _w2 = build_w2s()
         except Exception as e:
@@ -41207,16 +41295,16 @@ if __name__ == '__main__':
             _w2 = None
         if not _w2:
             print('SLOT w2s: 无票通过或已过窗口，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_w2, '⚡ 弱转强捕获 ' + _bj_now().strftime('%H:%M'))
         if ok:
             _mark_slot_done(_k)
         print('SLOT w2s PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'confirm':
         if not force and _slot_done(_slot_key('confirm')):
             print('SLOT confirm 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _cf = build_confirm()
         except Exception as e:
@@ -41224,16 +41312,16 @@ if __name__ == '__main__':
             _cf = None
         if _cf is None:
             print('SLOT confirm: 构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_cf, f'竞价确认 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_key('confirm'))
         print('SLOT confirm PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'ext':
         if not force and _slot_done(_slot_window_key('ext')):
             print('SLOT ext 本窗口已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _ex = build_ext()
         except Exception as e:
@@ -41241,20 +41329,20 @@ if __name__ == '__main__':
             _ex = None
         if _ex is None:
             print('SLOT ext: 构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_ex, f'外盘窗口 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_window_key('ext'))
         print('SLOT ext PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'darkline':
         # 暗线靠当日涨停原因与涨停梯队，非交易日没有新情报，直接不出卡
         if not is_trading_day() and not force:
             print('SLOT darkline 非交易日无新涨停情报，跳过')
-            sys.exit(0)
+            _slot_exit(0)
         if not force and _slot_done(_slot_key('darkline')):
             print('SLOT darkline 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _dk = build_darkline()
         except Exception as e:
@@ -41262,16 +41350,16 @@ if __name__ == '__main__':
             _dk = None
         if _dk is None:
             print('SLOT darkline: 构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_dk, f'暗线情报 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_key('darkline'))
         print('SLOT darkline PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'evening':
         if not force and _slot_done(_slot_key('evening')):
             print('SLOT evening 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _ev = build_evening()
         except Exception as e:
@@ -41279,16 +41367,16 @@ if __name__ == '__main__':
             _ev = None
         if _ev is None:
             print('SLOT evening: 构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_ev, f'晚间消息汇总 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_key('evening'))
         print('SLOT evening PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'follow':
         if not force and _slot_done(_slot_window_key('follow')):
             print('SLOT follow 本窗口已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _fl, _why = build_followup()
         except Exception as e:
@@ -41296,16 +41384,16 @@ if __name__ == '__main__':
             _fl, _why = None, f'异常 {e}'
         if _fl is None:
             print('SLOT follow: 不推送（', _why, '）')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_fl, f'跟涨三步走 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_window_key('follow'))
         print('SLOT follow PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'warn':
         if not force and _slot_done(_slot_key('warn')):
             print('SLOT warn 今日已推（slot_done.json 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _wr = build_warn()
         except Exception as e:
@@ -41313,20 +41401,20 @@ if __name__ == '__main__':
             _wr = None
         if _wr is None:
             print('SLOT warn: 今日暂无明确启动预警，不调用不推送')
-            sys.exit(0)
+            _slot_exit(0)
         html, wtitle = _wr
         ok, msg = push(html, wtitle)
         if ok:
             # force 也标记（手动演示后同日定时不再重推——双推修复①）
             _mark_slot_done(_slot_key('warn'))
         print('SLOT warn PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'break':
         _ph = _plan_hm() or _bj_now().strftime('%H%M')
         _bk = 'break|%s|%s' % (_bj_now().strftime('%Y-%m-%d'), _ph)
         if not force and _slot_done(_bk):
             print('SLOT break 本tick已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _br = build_break()
         except Exception as e:
@@ -41334,36 +41422,36 @@ if __name__ == '__main__':
             _br = None
         if _br is None:
             print('SLOT break: 最近30分钟无新突发/政策，静默不推')
-            sys.exit(0)
+            _slot_exit(0)
         html, btitle = _br
         ok, msg = push(html, btitle)
         if ok:
             _mark_slot_done(_bk)
         print('SLOT break PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'news':
         # 旧事件简报独立档（11:40=noon 档 / 15:10·15:35=eod 档），复用 build_events
         # 同日同窗口去重：同一 5 分钟窗口被多个 run 触发时只推一次（防手动/排队 run 双推）
         _nk = _news_window_key()
         if not force and _slot_done(_nk):
             print('SLOT news 本窗口已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         _b = build_events('noon' if _bj_now().hour < 14 else 'eod')
         if not _b:
             print('SLOT news: 无有效事件，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_wrap(_b, '📰', '事件简报'), f'事件简报 {_bj_now().strftime("%H:%M")}')
         if ok:
             # force 也标记（手动 dispatch 后同日定时 run 不再二次推送——双推修复①，图二铁证场景）
             _mark_slot_done(_nk)
         print('SLOT news PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
 
 
     if slot == 'zscan':
         if not force and _slot_done(_slot_key('zscan')):
             print('SLOT zscan 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _zs = build_zscan(os.environ.get('INPUT_CODE') or None)
         except Exception as e:
@@ -41371,16 +41459,16 @@ if __name__ == '__main__':
             _zs = ''
         if not _zs:
             print('SLOT zscan: 构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_wrap(_zs, '🛰', '主力雷达'), f'主力雷达 {_bj_now().strftime("%m/%d %H:%M")}')
         if ok:
             _mark_slot_done(_slot_key('zscan'))
         print('SLOT zscan PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'deep6':
         if not force and _slot_done(_slot_key('deep6')):
             print('SLOT deep6 今日已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _d6 = build_deep6(os.environ.get('INPUT_CODE') or '')
         except Exception as e:
@@ -41388,16 +41476,16 @@ if __name__ == '__main__':
             _d6 = ''
         if not _d6:
             print('SLOT deep6: 无标的或构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_wrap(_d6, '🔬', '个股深度六层'), f'个股深度六层 {_bj_now().strftime("%m/%d %H:%M")}')
         if ok:
             _mark_slot_done(_slot_key('deep6'))
         print('SLOT deep6 PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'news2h':
         if not force and _slot_done(_slot_window_key('news2h')):
             print('SLOT news2h 本窗口已推（slot_done 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _n2 = build_news2h()
         except Exception as e:
@@ -41405,12 +41493,12 @@ if __name__ == '__main__':
             _n2 = None
         if _n2 is None:
             print('SLOT news2h: 构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_n2, f'两小时消息汇总 {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_slot_done(_slot_window_key('news2h'))
         print('SLOT news2h PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     if slot == 'eod':
         try:
             _factor_signal_settle()  # 收盘后回填 T+1/T+5（幂等）
@@ -41423,7 +41511,7 @@ if __name__ == '__main__':
         today = _bj_now().strftime('%Y-%m-%d')
         if eod_push_done(today):
             print(f'SLOT eod 今日已推送（eod_status.json 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             html = build_eod()
         except Exception as e:
@@ -41431,19 +41519,19 @@ if __name__ == '__main__':
             html = _wrap(f'<div style="color:{RED}">⚠️ 本卡片构建异常：{e}</div>', '⚠️', '构建异常')
             ok, msg = push(html, f'{TITLES["eod"]} {_bj_now().strftime("%m/%d %H:%M")}')
             print('SLOT eod PUSH(异常兜底，不标记去重)', ok, msg)
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(html, f'{TITLES["eod"]} {_bj_now().strftime("%m/%d %H:%M")}')
         if ok:
             mark_eod_done(today)
             _git_commit_push('data/eod_status.json', 'update eod status')
         print('SLOT eod PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     # 雷达扫描（11-05 指令⑪）独立槽：当日去重 + 无达标股不推
     if slot == 'radar':
         _dkey = _bj_now().strftime('%Y-%m-%d')
         if not force and _radar_done(_dkey):
             print('SLOT radar 今日已推（radar_done.json 去重），跳过')
-            sys.exit(0)
+            _slot_exit(0)
         try:
             _rh = build_radar()
         except Exception as e:
@@ -41451,18 +41539,18 @@ if __name__ == '__main__':
             _rh = None
         if _rh is None:
             print('SLOT radar 无达标个股/非盘中/构建失败，不推送')
-            sys.exit(0)
+            _slot_exit(0)
         ok, msg = push(_rh, f'{TITLES["radar"]} {_bj_now().strftime("%H:%M")}')
         if ok:
             _mark_radar_done(_dkey)
         print('SLOT radar PUSH', ok, msg)
-        sys.exit(0)
+        _slot_exit(0)
     # —— 多点cron 当日去重（仅定时自动run；手动 --force 不受限，用于演示/验证）——
     if not force and slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'health', 'sigbook', 'buypoint', 'indbuy', 'stwatch', 'themetopic'):
         _k = _slot_key(slot)
         if _slot_done(_k):
             print('SLOT %s 今日已推（slot_done.json 去重），跳过' % slot)
-            sys.exit(0)
+            _slot_exit(0)
     slot = slot if slot in BUILDERS else 'eod'
     try:
         html = BUILDERS[slot]()
@@ -41471,7 +41559,7 @@ if __name__ == '__main__':
         html = _wrap(f'<div style="color:{RED}">⚠️ 本卡片构建异常：{e}</div>', '⚠️', '构建异常')
     if html is None:
         print('SLOT', slot, '构建返回 None，不推送')
-        sys.exit(0)
+        _slot_exit(0)
     ok, msg = push(html, f'{TITLES[slot]} {_bj_now().strftime("%m/%d %H:%M")}')
     if slot in ('auction', 'tail', 'pre', 'noon', 'hourly', 'cycle', 'pulse', 'notice', 'pool', 'idx30', 'health', 'sigbook', 'buypoint', 'indbuy', 'themetopic'):
         if ok:
@@ -41483,6 +41571,13 @@ if __name__ == '__main__':
         # 都不再被 backfill 补跑第二趟。其余槽位仍保持「成功才写键」，失败允许漏推补救。
         _mark_slot_done(_slot_key(slot))
     print('SLOT', slot, 'PUSH', ok, msg)
+    # 2026-12-24：调度器子进程模式（V6_SLOT 由 cloud_slot_scheduler.run_slot 注入）下，
+    # 推送结果与 slot_done 均已落盘后立即 flush 并退出，避免仍在后台挂起的非守护 LLM/行情线程
+    # 在 threading._shutdown() 阶段拖住进程退出，导致明明已推送却撞 proc_cap 被记成超时、状态无法回传。
+    if os.environ.get('V6_SLOT'):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0 if ok else 1)
 
 # NO_HOLD_PATCH_V2
 

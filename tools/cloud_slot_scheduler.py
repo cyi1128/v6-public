@@ -691,8 +691,24 @@ def run_slot(slot: str, hour: int | None = None, minute: int | None = None) -> N
             log(f'槽位 {slot} 返回码 {proc.returncode}')
             for line in (proc.stderr or '').strip().splitlines()[-15:]:
                 print(f'    ! {line}', flush=True)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         log(f'槽位 {slot} 撞到子进程硬上限 {proc_cap}s，跳过（下个槽不会被它拖住）')
+        # 2026-12-24：原分支丢弃 exc.stdout，被杀前卡在哪一步完全无迹可查（09:25 竞价 240s 超时实证）。
+        # 把子进程已输出的尾部关键行/末几行写进 sched_log，下次超时可直接定位卡点。
+        try:
+            _raw = exc.stdout or ''
+            if isinstance(_raw, bytes):
+                _out = _raw.decode('utf-8', 'ignore')
+            else:
+                _out = str(_raw)
+            _tl = [x.strip() for x in _out.strip().splitlines() if x.strip()]
+            _kh = [x for x in _tl if any(k in x for k in ('[auction]', 'SLOT', 'PUSH', 'push', 'Traceback', 'Error', '异常', '失败'))]
+            for ln in (_kh[-6:] or _tl[-6:]):
+                log(f'    {slot}| [超时前] {ln[:170]}')
+            if not _tl:
+                log(f'    {slot}| [超时前] 子进程无任何 stdout 输出（疑似启动/import 阶段即阻塞）')
+        except Exception as _le:
+            log(f'    {slot}| 超时stdout解析失败: {_le}')
     except Exception as exc:  # noqa: BLE001
         log(f'槽位 {slot} 异常: {exc}')
     try:
