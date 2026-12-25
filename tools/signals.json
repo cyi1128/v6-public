@@ -1557,7 +1557,7 @@
   "name": "美新科技",
   "close": 20.22,
   "pct": 10.67,
-  "next_open_pct": null
+  "next_open_pct": 1.7804154302670572
  },
  {
   "date": "2026-12-24",
@@ -1565,7 +1565,7 @@
   "name": "海达股份",
   "close": 10.52,
   "pct": 12.88,
-  "next_open_pct": null
+  "next_open_pct": 0.665399239543718
  },
  {
   "date": "2026-12-24",
@@ -1573,7 +1573,7 @@
   "name": "通力科技",
   "close": 21.3,
   "pct": 11.05,
-  "next_open_pct": null
+  "next_open_pct": -0.5633802816901401
  },
  {
   "date": "2026-12-24",
@@ -1581,7 +1581,7 @@
   "name": "震裕科技",
   "close": 120.25,
   "pct": 17.88,
-  "next_open_pct": null
+  "next_open_pct": -0.5987525987525943
  },
  {
   "date": "2026-12-24",
@@ -1589,7 +1589,7 @@
   "name": "恒锋工具",
   "close": 48.21,
   "pct": 19.15,
-  "next_open_pct": null
+  "next_open_pct": 1.2860402406139837
  },
  {
   "date": "2026-12-24",
@@ -1597,6 +1597,6 @@
   "name": "宇信科技",
   "close": 22.7,
   "pct": 15.52,
-  "next_open_pct": null
+  "next_open_pct": -1.6740088105726803
  }
 ]
