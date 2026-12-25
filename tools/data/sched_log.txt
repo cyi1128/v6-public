@@ -789,3 +789,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-25 13:30:58 >>> 计划槽时刻 1330（去重键按此生成，防补跑重复推）
 12-25 13:30:58 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-25 13:30:58     newsfire| SLOT newsfire 本窗口已推（slot_done 去重），跳过
+12-25 13:31:00 持久化(newsfire)：已推送
+12-25 13:31:00 <<< 完成槽位 newsfire，用时 2.1s
+12-25 13:31:00 >>> 执行槽位 themetopic @ 13:31:00
+12-25 13:31:00 >>> 计划槽时刻 1325（去重键按此生成，防补跑重复推）
+12-25 13:31:00 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-25 13:32:20     themetopic| SLOT themetopic 构建返回 None，不推送
