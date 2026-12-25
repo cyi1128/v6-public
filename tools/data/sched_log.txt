@@ -587,3 +587,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-25 08:30:13 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-25 08:30:51     pre| [build] exception: Remote end closed connection without response
 12-25 08:30:51     pre| SLOT pre PUSH True 执行成功
+12-25 08:30:52 持久化(pre)：已推送
+12-25 08:30:52 <<< 完成槽位 pre，用时 38.7s
+12-25 08:30:52 本段剩余时间内已无待跑槽位，提前让位退出
+12-25 08:30:52 滚动段调度结束（08:30），退出
+12-25 08:30:52 退出原因：roll-end
+12-25 08:30:52 已过窗槽位全部已落地（无漏推）；还没到点的 63 个：09:12warn、09:25auction、09:32w2s、09:35open、10:00hourly、10:20pulse、10:30newsfire、10:45flow
