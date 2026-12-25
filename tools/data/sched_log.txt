@@ -1025,3 +1025,13 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-25 20:05:25     stwatch| [push] FAIL code=999 msg=服务端验证错误 title=ST风险预警 12/25 20:04（补 13/13）
 12-25 20:05:25     stwatch| SLOT stwatch PUSH False 执行成功; 执行成功; 执行成功; 执行成功; 执行成功; 服务端验证错误; 服务端验证错误; 服务端验证错误
 12-25 20:05:25 槽位 stwatch 返回码 1
+12-25 20:05:26 持久化(stwatch)：已推送
+12-25 20:05:26 <<< 完成槽位 stwatch，用时 325.7s
+12-25 20:05:26 >>> 执行槽位 notice @ 20:05:26
+12-25 20:05:26 >>> 计划槽时刻 2005（去重键按此生成，防补跑重复推）
+12-25 20:05:26 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-25 20:15:21     notice| [ann_prof] conception 失败 301550 JSONDecodeError('Expecting value: line 1 column 1
+12-25 20:15:21     notice| [ann_prof] conception 失败 002480 JSONDecodeError('Expecting value: line 1 column 1
+12-25 20:15:21     notice| [ann_prof] conception 失败 601188 JSONDecodeError('Expecting value: line 1 column 1
+12-25 20:15:21     notice| [ann_prof] conception 失败 601607 JSONDecodeError('Expecting value: line 1 column 1
+12-25 20:15:21     notice| SLOT notice PUSH True 执行成功; 执行成功; 执行成功

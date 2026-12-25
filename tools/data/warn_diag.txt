@@ -8211,3 +8211,12 @@
 08:33:10 [llm] 未返回 purpose=darkline model=Qwen/Qwen3.8-27B tag=timeout
 08:33:12 [llm] 未返回 purpose=darkline model=ZhipuAI/GLM-4.7-Flash tag=http_429
 08:35:11 [llm] OK purpose=darkline len=5320
+12:07:04 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.5-122B-A10B tag=http_400
+12:07:04 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.5-35B-A3B tag=http_400
+12:11:04 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.8-27B tag=timeout
+12:11:04 [llm] 截止已过停产 purpose=ann_impact0
+12:11:04 [llm] 截止已过停产 purpose=ann_impact8
+12:11:15 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.5-35B-A3B tag=http_400
+12:11:15 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.5-122B-A10B tag=http_400
+12:15:15 [llm] 未返回 purpose=ann_impact0 model=Qwen/Qwen3.8-27B tag=timeout
+12:15:15 [llm] 截止已过停产 purpose=ann_impact0
