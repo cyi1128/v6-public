@@ -1,4 +1,41 @@
 {
+ "2026-12-25": {
+  "软件开发": {
+   "leaders": [
+    "天融信",
+    "海量数据",
+    "启明星辰"
+   ],
+   "reason": "4只涨停·龙头天融信",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93015,
+   "divergence": false
+  },
+  "电池": {
+   "leaders": [
+    "龙蟠科技",
+    "科恒股份",
+    "维科技术"
+   ],
+   "reason": "3只涨停·龙头龙蟠科技",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 101306,
+   "divergence": false
+  },
+  "造纸": {
+   "leaders": [
+    "凯恩股份",
+    "安妮股份"
+   ],
+   "reason": "2只涨停·龙头凯恩股份",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 94612,
+   "divergence": false
+  }
+ },
  "2026-12-24": {
   "汽车零部": {
    "leaders": [
@@ -754,101 +791,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93639,
-   "divergence": false
-  }
- },
- "2026-12-11": {
-  "电力": {
-   "leaders": [
-    "廊坊发展",
-    "大连热电",
-    "杭州热电"
-   ],
-   "reason": "4只涨停·龙头廊坊发展",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 93334,
-   "divergence": false
-  },
-  "包装印刷": {
-   "leaders": [
-    "陕西金叶",
-    "劲嘉股份",
-    "众鑫股份"
-   ],
-   "reason": "4只涨停·龙头陕西金叶",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 94721,
-   "divergence": false
-  },
-  "旅游及景": {
-   "leaders": [
-    "峨眉山Ａ",
-    "桂林旅游",
-    "曲江文旅"
-   ],
-   "reason": "3只涨停·龙头峨眉山Ａ",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "IT服务Ⅱ": {
-   "leaders": [
-    "浙大网新",
-    "信雅达",
-    "云鼎科技"
-   ],
-   "reason": "3只涨停·龙头浙大网新",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 94913,
-   "divergence": false
-  },
-  "一般零售": {
-   "leaders": [
-    "南宁百货",
-    "中百集团",
-    "国芳集团"
-   ],
-   "reason": "3只涨停·龙头南宁百货",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 103653,
-   "divergence": false
-  },
-  "汽车零部": {
-   "leaders": [
-    "富奥股份",
-    "福达股份"
-   ],
-   "reason": "2只涨停·龙头富奥股份",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 93000,
-   "divergence": false
-  },
-  "家居用品": {
-   "leaders": [
-    "悦心健康",
-    "悍高集团"
-   ],
-   "reason": "2只涨停·龙头悦心健康",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93000,
-   "divergence": false
-  },
-  "环境治理": {
-   "leaders": [
-    "顺控发展",
-    "劲旅环境"
-   ],
-   "reason": "2只涨停·龙头顺控发展",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93203,
    "divergence": false
   }
  }
