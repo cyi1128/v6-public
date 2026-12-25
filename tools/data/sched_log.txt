@@ -895,3 +895,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-25 14:30:01 >>> 计划槽时刻 1430（去重键按此生成，防补跑重复推）
 12-25 14:30:01 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
 12-25 14:31:38     preclose| SLOT preclose PUSH True 执行成功
+12-25 14:31:39 持久化(preclose)：已推送
+12-25 14:31:39 <<< 完成槽位 preclose，用时 97.7s
+12-25 14:37:10 >>> 执行槽位 break @ 14:37:10
+12-25 14:37:10 >>> 计划槽时刻 1437（去重键按此生成，防补跑重复推）
+12-25 14:37:10 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-25 14:39:20     break| SLOT break PUSH True 执行成功
