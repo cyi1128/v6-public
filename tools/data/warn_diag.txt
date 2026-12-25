@@ -8223,3 +8223,6 @@
 13:38:20 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-35B-A3B tag=http_400
 13:38:20 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-122B-A10B tag=http_400
 13:40:18 [llm] OK purpose=ext_window len=825
+14:38:24 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:38:24 [llm] 未返回 purpose=ext_window model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:40:42 [llm] OK purpose=ext_window len=622
