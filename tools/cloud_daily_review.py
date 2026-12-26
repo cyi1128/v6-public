@@ -2959,7 +2959,7 @@ def ask_deepseek(payload, purpose='eod', system_text=None):
     system_text 缺省用全局 _ASK_DS_SYS；特殊场景可传独立系统提示词。"""
     global _DS_EXHAUSTED, _DS_FAILED
     system_text = system_text or _ASK_DS_SYS
-    if purpose not in ('zforce_radar', 'deep6', 'board', 'risk_card', 'theme_health_card', 'factor_weekly_card', 'board_reverse', 'ext_window', 'themetopic'):
+    if purpose not in ('zforce_radar', 'deep6', 'board', 'risk_card', 'theme_health_card', 'factor_weekly_card', 'board_reverse', 'ext_window', 'themetopic', 'ann_plain'):
         # 全局「股票深挖铁律」注入所有模块（主力雷达 ZSYS 已有等价 bottom_logic 必填、deep6 手动完整版、board 小白通俗150字硬限 不注入）
         # risk_card/theme_health_card/factor_weekly_card 是大盘级/统计级判读、不含个股，注入个股深挖铁律会诱导编造个股，故豁免
         system_text = _DEEP_DIG_RULE + '\n' + system_text
@@ -19633,12 +19633,16 @@ def _ann_kind(ti):
         return 'buyback'
     if any(k in t for k in ('分红', '派息', '利润分配')):
         return 'div'
+    # 临床节点必须先于“批准/注册”：《药物临床试验批准通知书》是临床批件，不是上市注册证
+    if '临床' in t or '药物临床试验' in t or '临床试验' in t:
+        return 'clinic'
     if any(k in t for k in ('专利',)):
         return 'patent'
-    if any(k in t for k in ('注册证', '批准', '获批', '认证', '许可', '通过验收', '注册')):
-        return 'approve'
-    if any(k in t for k in ('临床', '受理')):
+    # 专利受理已在上面 patent 截走；这里的“受理”多指药品/注册申请获受理，仍属研发审批早期
+    if '受理' in t:
         return 'clinic'
+    if any(k in t for k in ('注册证', '药品注册证书', '批准', '获批', '认证', '许可', '通过验收', '注册')):
+        return 'approve'
     return 'other'
 
 
@@ -19716,6 +19720,461 @@ def _ann_stage(kind, t):
     if kind in ('bid', 'order', 'cap', 'price'):
         return 'hard'
     return 'soft'
+
+
+# ============ 公告晚报·事实抽取与影响/证据规则（2026-12-25 整改，替代万能模板与删数字清洗）============
+_ANN_AMT_RE = re.compile(r'(\d+(?:\.\d+)?)\s*(亿元|亿|万元|万)')
+_ANN_PCT_RE = re.compile(r'(\d+(?:\.\d+)?)\s*%')
+_ANN_CLIENT_WORDS = (
+    '国家电网', '南方电网', '中国烟草', '中国移动', '中国联通', '中国电信', '中石油', '中石化',
+    '中海油', '国家能源集团', '中国铁路', '铁路局', '地铁集团', '轨道交通', '人民政府', '国资委',
+    '华为', '比亚迪', '宁德时代', '中国建筑', '中国交建', '中国中铁', '中国铁建', '国家电投',
+    '华能集团', '大唐集团', '华电集团', '国家能源', '京东方', '特斯拉', '三星', '台积电')
+_ANN_POLICY_WORDS = ('规划', '补贴', '招标', '集采', '政策', '部委', '国务院', '发改委', '工信部',
+                     '能源局', '行动计划', '征求意见', '目录', '专项债', '涨价', '缺货', '供需',
+                     '开工潮', '新标准', '纳入医保', '带量采购')
+
+
+def _ann_amount(text):
+    """从标题/新闻里抠与交易最相关的金额原文（保留单位），抠不到返回空串，绝不估数。"""
+    t = str(text or '')
+    ms = list(_ANN_AMT_RE.finditer(t))
+    if not ms:
+        return ''
+
+    def _score(m):
+        win = t[max(0, m.start() - 16):m.end() + 8]
+        sc = 0
+        for kw in ('中标', '中选', '合同', '订单', '金额', '投资', '回购', '增持', '耗资',
+                    '成交', '转让价款', '交易对价', '分红', '派息', '募资'):
+            if kw in win:
+                sc += 2
+        if '注册资本' in win or '担保' in win or '授信' in win or '额度' in win:
+            sc -= 3
+        return sc
+
+    m = sorted(ms, key=_score, reverse=True)[0]
+    unit = '亿' if m.group(2) in ('亿', '亿元') else '万'
+    return '%s%s' % (m.group(1), unit)
+
+
+def _ann_client(text):
+    t = str(text or '')
+    for w in _ANN_CLIENT_WORDS:
+        if w in t:
+            return w
+    if '国网' in t:
+        return '国家电网'
+    return ''
+
+
+def _ann_ratio(text):
+    """股权/回购/分红比例（百分比数字），没有返回空串。"""
+    m = _ANN_PCT_RE.search(str(text or ''))
+    return m.group(1) if m else ''
+
+
+def _ann_project_buyback(ti):
+    """PPP/工程款/资产收益权的“提前回购/回购款”是合同回款，不是上市公司回购自家股份。"""
+    t = str(ti or '')
+    if '回购' not in t:
+        return False
+    if any(w in t for w in ('回购股份', '股份回购', '公司股份', '回购本公司', '回购社会公众',
+                           '注销', '股权激励', '限制性股票')):
+        return False
+    return any(w in t for w in ('PPP', '回购款', '资产回购', '收益权', '应收账款', '工程款',
+                               '项目提前回购', '政府购买服务', '提前回购'))
+
+
+def _ann_collect_facts(ti, news=None):
+    """标题优先，金额/客户缺失时再用已抓到的个股新闻标题补；只返回真实出现的字段。"""
+    ti = str(ti or '')
+    blob = ti
+    amount = _ann_amount(ti)
+    client = _ann_client(ti)
+    ratio = _ann_ratio(ti)
+    if (not amount or not client) and news:
+        for n in list(news)[:4]:
+            n = str(n or '')
+            if not amount:
+                a = _ann_amount(n)
+                if a and any(k in n for k in ('中标', '合同', '订单', '回购', '增持', '收购',
+                                              '转让', '投资', '分红', '派息')):
+                    amount = a
+            if not client:
+                client = _ann_client(n)
+            if not ratio:
+                ratio = _ann_ratio(n)
+            if amount and client and ratio:
+                break
+    target, tgt_ratio = _ma_target(ti)
+    target = re.sub(r'^(?:控股)?子公司', '', target or '').strip('，、 ')
+    if tgt_ratio and not ratio:
+        ratio = str(tgt_ratio).replace('%', '').strip()
+    # 收购本就并表的控股子公司少数/剩余权益：不改变并表范围，区别于向第三方新购控制权
+    minority_buyout = (
+        any(w in ti for w in ('少数股权', '少数股东', '剩余股权', '少数股东权益'))
+        or ('控股子公司' in ti and any(w in ti for w in ('收购', '购买', '受让', '增资', '股权')))
+    )
+    return {'amount': amount, 'client': client, 'ratio': ratio,
+            'target': target, 'minority_buyout': bool(minority_buyout),
+            'stage_hard': _ann_stage(_ann_kind(ti), ti) == 'hard'}
+
+
+def _ann_impact_company(kind, facts, ti=''):
+    """公司层面影响：按公告种类 + 真实金额/客户/标的/比例写；缺字段就明说没披露，不编大单、不套万能句。"""
+    amount = facts.get('amount') or ''
+    client = facts.get('client') or ''
+    ratio = facts.get('ratio') or ''
+    target = facts.get('target') or ''
+    hard = facts.get('stage_hard')
+    if kind in ('bid', 'order'):
+        if amount and client:
+            return ('这张单是%s约%s的中标或合同，按交付和验收节点分批确认收入，对后续营收是实打实的增量；'
+                    '但中标到正式签约、排产、回款还有时间差，毛利率和回款条件没披露前，不能把合同额直接当成当期利润。'
+                    % (client, amount))
+        if amount:
+            return ('公告给出约%s的中标或合同金额，收入要按项目进度分批确认，先盯正式合同签订、交付期和回款，'
+                    '别把合同总额一次性算进当年利润。' % amount)
+        if client:
+            return ('这是来自%s体系的订单，客户信用和排产确定性相对好，但标题没披露金额，'
+                    '对收入的弹性暂时算不出来，要等正式合同或后续明细，不能自己估成大单。' % client)
+        return ('公告只确认中标或拿到订单，标题没给金额、客户和交付期，能确定的是有新增需求，'
+                '但收入体量和利润贡献暂时无法量化，要等正式合同细节，不能按大单自行估算。')
+    if kind == 'cap':
+        if amount:
+            return ('这是约%s的产能或建设投入，从建成、爬产到拿到订单再到贡献利润需要时间，'
+                    '投产当期往往先增折旧和费用，真正兑现要看下游需求、开工率和产品价格。' % amount)
+        return ('这条是产能建设或投产进度，建成不等于满产、满产不等于赚钱，短期更多是供给预期，'
+                '业绩释放要看后续利用率、订单和单位毛利，别把投产日直接当成利润拐点。')
+    if kind == 'price':
+        return ('提价只有在需求不流失、成本能传导时才直接改善单位毛利，要区分是公司主动提价还是原材料涨价逼的；'
+                '能否落地看下一轮出货量和季报毛利率，提价函本身不等于利润已经增加。')
+    if kind == 'ma':
+        if target and ratio:
+            head = '这笔是收购%s约%s%%股权的进展。' % (target, ratio)
+        elif target:
+            head = '这笔涉及标的%s的股权交易。' % target
+        elif amount:
+            head = '这笔股权交易规模约%s。' % amount
+        else:
+            head = '这条是股权收购或资产重组的流程进展。'
+        if facts.get('minority_buyout'):
+            return (head + '标的本就是公司控股子公司、已纳入合并报表，这次买的多为少数股东权益或剩余股权，'
+                    '不改变并表范围，也不新增营业收入，主要影响归母净利润、资本公积和少数股东权益，'
+                    '不能当成新并购一家公司来算增量业绩。')
+        if hard:
+            return (head + '若已完成过户并取得控制权，标的后续可并表，利润贡献取决于标的自身盈利和收购估值；'
+                    '还要看业绩承诺、商誉和整合风险，并表前的预案、审核节点都不能当成已经贡献业绩。')
+        return (head + '目前仍在预案、审核或过户前阶段，若尚未取得控制权，当期不并表；若只是参股比例，'
+                '更多按投资收益和重组预期对待。能否从题材变成业绩，要看最终对价、控股比例、标的利润、'
+                '业绩承诺和过户时间，不能提前按并表测算。')
+    if kind == 'hold':
+        if amount:
+            return ('增持规模约%s，是内部人用资金表达的态度，对短期情绪有托底作用；'
+                    '但增持计划不等于已经买完，也不改变公司经营和盈利，要看实际成交进度、价格和后续是否继续。'
+                    % amount)
+        return ('大股东或高管增持传递的是态度信号，短期稳定情绪，但不直接改善经营；'
+                '计划金额、实施进度和增持均价才是可核对的内容，只有预案没有成交时不能当成已经进场。')
+    if kind == 'buyback':
+        if _ann_project_buyback(ti):
+            return ('这是项目合同项下的提前回购、结算或回款安排，不是上市公司从二级市场回购自家股份，'
+                    '不涉及注销股本或股权激励；重点看回购款金额、付款方（是否为政府或平台公司）、账期和坏账风险，'
+                    '在现金实际到账前，不能直接按回购托底或当期利润解读。')
+        if any(w in ti for w in ('实施结果', '实施完毕', '回购期满', '期限届满', '届满',
+                                 '回购完成', '实施情况暨')):
+            return ('这是回购实施结果或到期公告，重点已从方案变成实际成交：累计回购股数、金额、均价以及是否注销才是关键；'
+                    '只有注销才直接减少股本、增厚每股收益，若用于股权激励或可转债则偏费用与绑定，托底动作落地不等于基本面反转。')
+        if '首次回购' in ti:
+            return ('公司已经实施首次回购，短期在二级市场形成真实承接，但这只代表开始动手，'
+                    '后续能否买满下限、回购股份是否注销仍要看进展，不能直接按全额回购测算。')
+        if amount and ratio:
+            return ('回购规模约%s、约占总股本%s%%，若用于注销会直接减少股本、增厚每股收益；'
+                    '若用于股权激励或可转债，则更多是费用和绑定，托底不等于反转，还要看回购价上限和实际实施。'
+                    % (amount, ratio))
+        if amount:
+            return ('回购金额约%s，是在二级市场买自己的股票，短期提供承接和情绪托底；'
+                    '但用于注销还是股权激励差别很大，预案、实施进度和买没买完比口号更关键，它不改变当期主营盈利。'
+                    % amount)
+        if ratio:
+            return ('回购进展披露累计已回购约占总股本%s%%，这是已经实施的量；还要核对对应金额、均价、资金来源和股份用途，'
+                    '在明确注销或激励安排前，对每股收益的影响不能一概按注销处理。' % ratio)
+        return ('回购目前只看到方案或进度，是否注销、金额上限和实际成交都要核对，'
+                '它能托情绪但不代表基本面反转，没真金白银实施前不宜按已回购解读。')
+    if kind == 'div':
+        if amount or ratio:
+            return ('这次分红对应每股或总额约%s、比例约%s，分的是已经实现的利润，'
+                    '关键是股息率、分红持续性和现金流是否支撑，除权后能否填权才决定实际回报，本身不是新增经营利好。'
+                    % (amount or '未列明', (ratio + '%') if ratio else '未列明'))
+        return ('分红是把存量利润兑现给股东，本身不创造新增利润，要看股息率、分红比例和经营现金流是否匹配，'
+                '高分红若靠举债或透支现金难以持续，除权后的填权情况比单次方案更重要。')
+    if kind in ('approve', 'patent', 'clinic'):
+        if kind == 'clinic':
+            return ('临床受理或进展只是研发节点，离获批上市和规模销售通常还要较长时间，当期不产生收入，'
+                    '更多是管线预期；真正的价值要看后续临床数据、获批节奏和商业化能力。')
+        if kind == 'patent':
+            return ('专利或资质是准入和技术壁垒，能挡住部分同行模仿，但本身不带来订单和收入；'
+                    '只有对应到在售产品、客户导入或招标中标时才会进利润表，短期偏预期和题材。')
+        return ('获批、注册证或认证意味着具备销售或投标资格，但不等于已经拿到订单，'
+                '从拿证到进客户供应链、招标放量和确认收入还要时间，短期报表不会因此立刻变脸。')
+    if kind == 'intent':
+        return ('意向、框架或战略合作通常没有强制采购量和违约约束，落地率不确定，'
+                '只能当成潜在合作信号，不能按确定订单或收入测算，后续要等正式合同和金额。')
+    return ('这条属于流程性或其他公告，标题里没有可量化的订单、金额或业绩节点，'
+            '对当期收入利润没有直接影响，是否有后续实质动作要继续跟踪正式合同、审批结果或定期报告。')
+
+
+# ============ B3（2026-12-26）：产业/社会/国家/未来意义 + 炒作成色档位 ============
+# 只在标题或系统已判定的题材/暗线里出现真实方向词时触发；每句都强制区分“赛道β/长期意义”与“公司当期报表”，
+# 不给回购/增持/分红/意向/流程公告硬贴国家叙事，也不替公司新增它没有的主营。
+_ANN_NATION_KINDS = ('bid', 'order', 'cap', 'price', 'ma', 'approve', 'clinic', 'patent')
+_ANN_NATION_MAP = [
+    ('能源安全', ('特高压', '输变电', '输电', '变电', '配电', '智能电网', '电网', '储能', '虚拟电厂',
+                '抽水蓄能', '光伏', '风电', '核电', '氢能', '新型电力', '绿电', '电缆', '变压器', '电力设备'),
+     '这件事对应能源安全、新型电力系统和新能源消纳的长期建设方向，行业需求有政策与电网投资支撑；'
+     '但这是赛道层面的β，落到公司仍以中标合同、交付验收和回款为准，不代表额外补贴或国家信用背书。'),
+    ('粮食安全', ('种业', '种子', '粮食', '化肥', '农药', '农机', '粮油', '饲料', '养殖', '生猪'),
+     '对应粮食安全和保供方向，需求有政策托底属性；但产品价格、补贴和盈利仍受周期与政策定价影响，'
+     '行业意义不等于公司当期利润。'),
+    ('国防空天', ('军工', '国防', '航天', '卫星', '船舶', '大飞机', '低空经济', '无人机'),
+     '对应国防装备、空天与卫星基础设施自主建设方向，需求计划性强；但订单节奏、定价和信息披露不透明，'
+     '仍以正式合同和交付为准，不宜按宏大叙事直接测算利润。'),
+    ('民生健康', ('创新药', '生物制造', '疫苗', '医疗器械', '中药', '医药', '医疗', '血液制品',
+                '诊断', '制剂', '原料药', '生物医药', '药物', '药品', '药业', '制药', '临床试验'),
+     '对应民生用药和医疗器械可及、公共卫生与健康中国方向，社会价值在国产供给和可及性；'
+     '能否变成业绩仍取决于招标放量、医保价格和临床审批进度，行业规划不是这家公司的订单。'),
+    ('内需消费与就业', ('扩内需', '内需', '消费复苏', '社会消费', '食品', '饮料', '家电', '零售',
+                      '免税', '餐饮', '旅游', '纺织服装', '就业'),
+     '对应扩大内需、消费复苏和就业民生方向，行业景气最终看居民消费力、终端动销和渠道库存；'
+     '政策与活动是赛道层面的β，落到公司仍要看销量、价格、费用率和回款，不能把消费政策直接算成订单。'),
+    ('自主可控', ('芯片', '半导体', '集成电路', '光刻', 'EDA', '操作系统', '数据库', '工业软件',
+                '数控机床', '机器人', '航空发动机', '高端装备', '科学仪器', '新材料', '国产替代',
+                '自主可控', '信创', 'GPU', '算力', '服务器', '连接器', '传感器'),
+     '方向上对应产业链自主可控和国产替代，若产品真正进入头部客户供应链，长期有进口替代空间；'
+     '但替代份额和验证节奏要靠订单与客户导入证明，不能仅凭一张证、一项专利或一次收购就认定已经突破。'),
+    ('数字基建', ('数据中心', '人工智能', '物联网', '工业互联网', '东数西算', '云计算', '大数据', '算力'),
+     '对应数字经济、算力和新型基础设施方向，长期空间取决于下游资本开支和实际落地率；'
+     '短期不改变项目验收与收入确认节奏，政策目标不等于公司在手订单。'),
+    ('绿色低碳', ('节能', '减碳', '低碳', '环保', '固废', '污水处理', '动力电池', '新能源车', '锂电'),
+     '对应绿色低碳和双碳方向，长期受政策与能源结构调整驱动；但短期盈利仍由供需、产品价格和开工率决定，'
+     '行业目标不能直接等同于公司订单或补贴。'),
+]
+_ANN_INTEG_WORDS = ('兼并重组', '整合', '做强做优', '国有资本', '国企改革', '集中度', '资产重组', '集团')
+
+
+def _ann_nation_value(kind, ti='', context='', facts=None):
+    """命中真实产业/社会方向才返回一句话，否则空串；并购少数股权、资金类、意向类不硬上价值。"""
+    if kind not in _ANN_NATION_KINDS:
+        return ''
+    facts = facts or {}
+    if kind == 'ma' and facts.get('minority_buyout'):
+        return ''
+    text = re.sub(r'<[^>]+>', ' ', '%s %s' % (ti or '', context or ''))
+    if kind == 'ma':
+        integ = any(w in text for w in _ANN_INTEG_WORDS)
+        if integ and (facts.get('stage_hard') or facts.get('client') or '国有' in text or '央企' in text):
+            return ('放在产业整合、提高集中度或国有资本布局优化的方向上，这类并购若真正落地，有助于理顺股权、'
+                    '减少重复建设；但协同效应和利润释放需要时间，这是产业层面的长期意义，'
+                    '不改变过户前不并表以及商誉、整合不及预期的风险。')
+    for _name, words, sent in _ANN_NATION_MAP:
+        if any(w in text for w in words):
+            return sent
+    return ''
+
+
+def _ann_hype_badge(kind, amount='', peer_n=0, pos='solo', has_policy=False, has_beta=False,
+                    minority=False, dir_text='', grade=''):
+    """炒作成色：直接回答“有没有炒作点、是业绩锚还是纯预期/防御”。返回 (档位, 短标签)。"""
+    if kind in ('buyback', 'hold', 'div'):
+        return 'weak', '炒作点偏弱 · 资金/回报类信号，非进攻主线'
+    if kind == 'intent':
+        return 'none', '炒作点弱 · 仅意向框架，无约束订单'
+    if kind == 'other':
+        return 'none', '暂无明显炒作点 · 流程性事项'
+    if kind in ('clinic', 'patent'):
+        if has_policy or (has_beta and dir_text):
+            return 'mid', '题材预期 · 研发节点叠加政策/板块情绪'
+        return 'weak', '预期段 · 研发或专利，暂无当期订单'
+    if kind == 'approve':
+        if peer_n >= 3 or (has_policy and dir_text):
+            return 'mid', '准入节点 · 叠加批量或政策情绪'
+        return 'weak', '准入预期 · 拿证不等于拿到订单'
+    if kind == 'ma':
+        if minority:
+            return 'weak', '权益结构调整 · 不是新并购成长故事'
+        if has_beta or dir_text or grade in ('chain', 'theme'):
+            return 'mid', '重组/题材预期 · 看过户、对价与业绩承诺'
+        return 'weak', '重组预期 · 落地前偏事件脉冲'
+    if kind == 'cap':
+        if has_policy or has_beta or amount:
+            return 'mid', '供给预期 · 仍需订单或涨价验证'
+        return 'weak', '远期产能 · 投产初期先摊成本'
+    if kind == 'price':
+        if has_policy or has_beta:
+            return 'strong', '涨价景气 · 有行业涨价/缺货信号'
+        return 'mid', '提价预期 · 看下游接受度与毛利'
+    if kind in ('bid', 'order'):
+        if amount and (peer_n >= 3 or pos == 'main' or has_policy or grade in ('chain', 'theme')):
+            return 'strong', '炒作点较实 · 订单金额叠加板块共振'
+        if amount:
+            return 'mid', '有订单金额 · 看明日竞价与资金接力'
+        return 'weak', '仅中标动作 · 缺金额、客户与正式合同'
+    return 'weak', '事件性催化 · 强度有待盘面确认'
+
+
+def _ann_impact_v2(kind, facts, ti='', context='', core_override=''):
+    """影响 = 模型大白话公司账（缺失时回退分种类规则）+ 条件触发的产业/社会/国家意义。"""
+    core_override = str(core_override or '').strip()
+    if core_override:
+        try:
+            import html as _html
+            body = _html.escape(core_override).replace('\n', '<br>')
+        except Exception:
+            body = core_override
+    else:
+        body = _ann_impact_company(kind, facts, ti)
+    nat = _ann_nation_value(kind, ti, context, facts)
+    if nat:
+        body += (
+            '<div style="margin-top:5px;padding:4px 7px;background:#0e1f1c;'
+            'border-left:2px solid #2f9e8f;border-radius:4px;">'
+            '<span style="display:inline-block;background:#0c2b26;color:#5fd0bd;font-size:10px;'
+            'font-weight:800;padding:0 5px;border-radius:3px;margin-right:5px;">产业·社会</span>'
+            '<span style="color:#a9ddd2;font-size:11px;line-height:1.55;">%s</span></div>' % nat)
+    return body
+
+
+def _ann_evidence_v2(kind, facts, grade='', dir_text='', why='', theme='',
+                     evs=None, peer_n=0, pos='solo', ths_tags='', pct=None, ti=''):
+    """炒作证据：优先引用已抓到的公告金额/新闻/同花顺/同行；没有就说清缺什么，并给可解释的档位。
+    严格区分行业政策β与公司自身订单，不把行业传导当成公司直接受益。"""
+    evs = [str(x) for x in (evs or []) if x]
+    amount, client = facts.get('amount'), facts.get('client')
+    target, ratio = facts.get('target'), facts.get('ratio')
+    dir_text = str(dir_text or '').strip()
+    theme = str(theme or '').strip()
+    has_policy_ev = any(any(w in e for w in _ANN_POLICY_WORDS) for e in evs)
+    _map_words = ('暴涨', '暴跌', '大涨', '大跌', '美股', '纳斯达克', '隔夜', '外盘', '股价涨', '涨停潮')
+    has_beta = has_policy_ev or any(any(w in e for w in _map_words) for e in evs)
+    minority_buyout = bool(facts.get('minority_buyout'))
+    peer_n = int(peer_n or 0)
+
+    # 1) 可回查的外部证据句：只引个股新闻/快讯；同花顺异动原文上方已有独立块，这里不重复贴
+    src = ''
+    for _e in evs:
+        if not str(_e).startswith('同花顺'):
+            src = str(_e)
+            break
+
+    # 2) 公告自身硬事实
+    hard = ''
+    if kind in ('bid', 'order') and (amount or client):
+        hard = '公告自身给出的硬证据是%s%s中标/合同事实' % (
+            (client + '约' if client else ''), (amount or ''))
+    elif kind == 'ma' and (target or amount or ratio):
+        if target and ratio:
+            _deal = '收购%s约%s%%股权' % (target, ratio)
+        elif target:
+            _deal = '收购%s股权' % target
+        elif ratio:
+            _deal = '约%s%%股权交易' % ratio
+        else:
+            _deal = '股权交易'
+        if amount:
+            _deal += '、对价约%s' % amount
+        hard = '公告自身的事实是%s的进展' % _deal
+    elif kind in ('buyback', 'hold', 'div') and (amount or ratio):
+        _fp = []
+        if amount:
+            _fp.append('金额约' + amount)
+        if ratio:
+            _fp.append('比例约' + ratio + '%')
+        hard = '公告自身给出的是%s的资金条款' % '、'.join(_fp)
+    elif kind in ('approve', 'patent', 'clinic'):
+        hard = '公告自身的事实是审批、专利或临床节点，不是销售合同'
+
+    # 3) 板块位置：只在“硬事件+靠前标的/批量效应”时补一句短的；边缘、孤立判断结论段已覆盖，避免同义堆叠
+    pos_txt = ''
+    if dir_text and pos == 'main' and kind in ('bid', 'order', 'cap', 'price'):
+        pos_txt = '在「%s」线里属于先拿到实质进展的靠前标的' % dir_text
+    elif peer_n >= 3 and kind in ('bid', 'order', 'cap', 'approve'):
+        pos_txt = '同类公告今晚约%d只，有批量效应，要看明天能否形成板块合力' % peer_n
+
+    # 4) 按种类给“证据撑的是哪一段 + 缺口 + 结论档位”
+    if kind in ('bid', 'order'):
+        if amount:
+            verdict = '有可量化合同金额，属于有业绩锚的催化；但公告只给订单、不给板块情绪，能不能从个股事件走成主线，要看明天竞价量能和同题材涨停家数，高开过多不追。'
+        else:
+            verdict = '目前证据只到中标或订单动作，缺金额、客户和正式合同，无法验证业绩弹性，更像个股层面的短期情绪；没有板块共振时难成持续主线，明天资金不接力就容易一日兑现。'
+        if has_policy_ev and dir_text:
+            verdict = ('外部政策或招标信息撑的是「%s」的行业需求预期，不是这份订单本身的金额，行业β不能直接等同于该公司拿到的份额；' % dir_text) + verdict
+    elif kind in ('approve', 'patent', 'clinic'):
+        verdict = '现有证据是资质或研发节点，没有对应订单、集采中标或销售数据，撑的是国产替代或产品预期这一段，而不是当期业绩；在看到客户导入或采购公告前，偏题材情绪，难仅凭一张证走成业绩主线。'
+        if has_policy_ev:
+            verdict = '政策或行业规划抬的是整条赛道的预期，和公司这张批文是两层逻辑，不能直接算成公司订单；' + verdict
+    elif kind == 'ma':
+        if minority_buyout:
+            verdict = ('这笔是收购已并表子公司的少数或剩余权益，证据只支撑权益结构和归母利润口径变化，'
+                       '不带来新的订单、收入或新增并表利润，本身不是产业景气拐点；若股价随题材异动，更多是情绪映射，'
+                       '要看后续是否有进一步资产注入、业绩承诺或对价落地，不宜按新并购成长逻辑追高。')
+        elif has_beta:
+            verdict = ('上方行业政策、外盘映射或快讯属于板块情绪，和这份股权收购没有直接合同或订单关系，'
+                       '不能把行业涨幅当成收购标的的订单或业绩承诺；重组能否持续仍要看对价、控股比例、标的盈利、'
+                       '业绩承诺和过户进度，未落地前以事件情绪对待，追高需谨慎。')
+        else:
+            verdict = '并购证据停在交易方案或进展本身，标的利润、估值和并表时间未完全落地前，属于重组预期驱动的短期事件；能否从情绪走成主线，取决于标的是否踩中当前题材以及后续过户、业绩承诺，缺乏板块共振时持续性有限。'
+    elif kind == 'intent':
+        verdict = '意向或框架协议没有强制金额与采购约束，证据强度最弱，更多是合作预期；在正式合同和金额公告出现前，只能算短期题材脉冲，不构成业绩主线。'
+    elif kind in ('buyback', 'hold', 'div'):
+        if kind == 'buyback' and _ann_project_buyback(ti):
+            verdict = ('这是项目回购款或合同结算类事件，不是股份回购或股东回报，证据要看付款方、金额、账期和应收质量；'
+                       '现金未实际到账前偏回款与减值风险，不按回购托底或题材接力解读。')
+        else:
+            verdict = '这是股东回报或内部人态度类证据，作用是托底和稳定情绪，不带来新增订单与主营利润，通常不构成题材主线；结论上属于防御性信号，而不是进攻性的板块接力，重点看金额是否实施、回购是否注销和股息率。'
+    elif kind == 'cap':
+        verdict = '产能证据撑的是未来供给和放量预期，短期不形成利润，还要面对开工率和价格波动；只有叠加明确订单、涨价或缺货证据时，才更可能被资金当成景气主线，否则偏中长期逻辑、短期弹性有限。'
+    elif kind == 'price':
+        verdict = '涨价证据若有行业快讯或提价函支撑，直接对应毛利改善预期，是较硬的景气信号；但要验证是真提价还是成本传导，以及下游接受度，明天看板块是否共振和量能延续。'
+    else:
+        verdict = '公告缺少订单、金额、产能或资金条款等硬证据，外部也没有明确政策或行业事件对应，只能按流程性事项对待，难以形成持续主线，资金接力意愿需要明天盘面确认。'
+
+    # 组装：外部来源只引一句；公告事实若与来源同金额/同比例则不重复；
+    # 暗线 why 已在上方独立“暗线”块展示，这里不再二次贴。
+    segs = []
+    if src:
+        segs.append(src[:92])
+    if hard:
+        _dup = False
+        if src:
+            _nums = re.findall(r'\d+(?:\.\d+)?', amount or '')
+            if ratio:
+                _nums.append(str(ratio))
+            if _nums and all(x in src for x in _nums):
+                _dup = True
+            elif _ev_sim(src, hard):
+                _dup = True
+        if not _dup:
+            segs.append(hard)
+    if pos_txt:
+        segs.append(pos_txt)
+    segs.append(verdict)
+    text = '；'.join(s.strip('；。 ') for s in segs if s) + '。'
+    text = text[:260]
+    _lv, _lab = _ann_hype_badge(
+        kind, amount=(amount or ''), peer_n=peer_n, pos=pos,
+        has_policy=has_policy_ev, has_beta=has_beta, minority=minority_buyout,
+        dir_text=dir_text, grade=grade)
+    _bc = {
+        'strong': ('#3a1d1d', '#ff8787', '#c92a2a'),
+        'mid': ('#2b2410', '#ffd43b', '#c9a227'),
+        'weak': ('#10202e', '#74c0fc', '#2f6f9f'),
+        'none': ('#1c2128', '#8b949e', '#30363d'),
+    }.get(_lv, ('#2b2410', '#ffd43b', '#c9a227'))
+    badge = (
+        '<div style="margin-bottom:4px;"><span style="display:inline-block;background:%s;color:%s;'
+        'border:1px solid %s;font-size:10px;font-weight:800;padding:1px 7px;border-radius:10px;">'
+        '🔥 %s</span></div>' % (_bc[0], _bc[1], _bc[2], _lab))
+    return badge + '<div>%s</div>' % text
 
 
 _ANN_LLM_CACHE = {}
@@ -19839,6 +20298,208 @@ def _ann_llm_rows(rows, purpose='ann_impact'):
         print('[ann-llm] 批%d 票%d 拿到%d' % (b // 8 + 1, len(chunk), len(got)))
     return _ANN_LLM_CACHE
 
+
+# —— 2026-12-26 公告影响“模型大白话”层 ——
+# 规则分种文案只作兜底；有 ModelScope 额度时批量让模型像读公告一样直接点明本质。
+# 与旧 _ann_llm_rows 的关键区别：不按 %/亿 删分句、不抹数字；抽取事实是唯一数字来源；
+# 已核到金额/比例却被模型写丢（且数值对不上）的条目不予采用，回退规则，避免顺嘴编数。
+_ANN_PLAIN_CACHE = {}
+_ANN_PLAIN_DISK = None
+_ANN_PLAIN_KIND_CN = {
+    'bid': '中标', 'order': '合同订单', 'cap': '投资产能', 'price': '涨价',
+    'ma': '并购股权', 'hold': '股东增持', 'buyback': '回购', 'div': '分红',
+    'approve': '资质获批', 'clinic': '临床/研发节点', 'patent': '专利',
+    'intent': '意向框架', 'other': '其他事项'}
+_ANN_PLAIN_SYS = (
+    '你是在A股收盘后给实盘兄弟讲公告的老交易员，不写研报腔、不堆术语。'
+    '我会给每只票的公告标题、种类和程序从公告里核出来的事实（金额、客户、比例、标的、进度）。'
+    '用1到3句大白话讲清楚：这份公告到底是什么性质的事，对公司当期业绩是真有账，还是只是预期、流程或情绪，'
+    '现在走到哪一步、后面还要盯什么。'
+    '硬性要求：'
+    '1.金额、比例、客户、标的、进度只能照抄我给的标题和事实，不许改数、不许四舍五入出新数；材料里没有的客户、订单、政策、利润一律不许编；'
+    '2.中标/签合同不等于当期收入，临床/注册/专利不等于销售订单，收购已控股子公司少数股权是权益性交易、不新增并表利润，'
+    'PPP等项目提前回购是回款而不是回购自家股份，要按事情本身说清；'
+    '3.不许写“值得关注、有望、赋能、显著提升、长期向好、奠定基础、打开空间”这类空话，不许设问，'
+    '不许给买卖点位或操作指令，不要分点编号、不要markdown、不要emoji；'
+    '4.每只票说法必须不一样，就事论事，80到150字。'
+    '只输出JSON：{"items":[{"i":1,"core":"大白话"}]}，每只都要写，不许跳过。'
+)
+
+
+def _ann_plain_disk_path():
+    try:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'ann_plain_cache.json')
+    except Exception:
+        return ''
+
+
+def _ann_plain_disk_load():
+    global _ANN_PLAIN_DISK
+    if _ANN_PLAIN_DISK is not None:
+        return _ANN_PLAIN_DISK
+    _ANN_PLAIN_DISK = {}
+    p = _ann_plain_disk_path()
+    if p and os.path.exists(p):
+        try:
+            with open(p, 'r', encoding='utf-8') as fh:
+                d = json.load(fh)
+            if isinstance(d, dict):
+                _ANN_PLAIN_DISK = d
+        except Exception:
+            _ANN_PLAIN_DISK = {}
+    return _ANN_PLAIN_DISK
+
+
+def _ann_plain_disk_save():
+    p = _ann_plain_disk_path()
+    if not p:
+        return
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        d = _ann_plain_disk_load()
+        days = sorted(k for k in d.keys() if re.match(r'^\d{4}-\d{2}-\d{2}$', str(k)))
+        for k in days[:-5]:
+            d.pop(k, None)
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            json.dump(d, fh, ensure_ascii=False)
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def _ann_plain_key(code, ti):
+    return '%s|%s' % (str(code)[-6:],
+                      hashlib.md5(str(ti or '').encode('utf-8')).hexdigest()[:10])
+
+
+def _ann_plain_clean(s, n=220):
+    s = re.sub(r'\s+', ' ', str(s or '')).strip().strip('「」"\'“”‘’`*# ')
+    s = re.sub(r'^(?:影响|解读|核心|结论)[：:]\s*', '', s)
+    s = re.sub(r'^\s*\d+\s*[.、)]\s*', '', s)
+    if len(s) < 20:
+        return ''
+    return s[:n].strip('，。； ')
+
+
+def _ann_plain_num_ok(core, facts):
+    """已核到金额/比例时，模型文案至少有一个数值对得上（容忍小数末位四舍五入），否则视为丢数/改数。"""
+    facts = facts or {}
+    targets = []
+    for v in (facts.get('amount'), facts.get('ratio')):
+        for tok in re.findall(r'\d+(?:\.\d+)?', str(v or '')):
+            if re.match(r'^20\d{2}$', tok):
+                continue
+            try:
+                targets.append(float(tok))
+            except Exception:
+                pass
+    if not targets:
+        return True
+    try:
+        have = [float(x) for x in re.findall(r'\d+(?:\.\d+)?', str(core or ''))]
+    except Exception:
+        have = []
+    for a in targets:
+        for b in have:
+            if abs(a - b) <= max(0.15, 0.02 * max(abs(a), abs(b))):
+                return True
+    return False
+
+
+def _ann_plain_prefetch(rows, date_str=''):
+    """批量生成公告大白话影响，写 _ANN_PLAIN_CACHE[key]={'core':...}；无key/超预算/解析失败均静默回退。"""
+    if os.environ.get('NOTICE_PLAIN', '1') == '0':
+        return _ANN_PLAIN_CACHE
+    # DeepSeek 已退款停用，DEEPSEEK_KEY 只是兼容旧判断的非空占位；模型实际只走 ModelScope。
+    if not rows or not MODELSCOPE_KEY:
+        return _ANN_PLAIN_CACHE
+    if not date_str:
+        date_str = os.environ.get('NOTICE_DATE') or _bj_now().strftime('%Y-%m-%d')
+    disk = _ann_plain_disk_load()
+    day_bucket = disk.setdefault(date_str, {})
+    try:
+        cap = int(os.environ.get('NOTICE_PLAIN_CAP', '24') or 24)
+    except Exception:
+        cap = 24
+    todo = []
+    for r in rows[:max(0, cap)]:
+        code = str(r.get('code') or '')[-6:]
+        ti = str(r.get('title') or '')
+        if not code or not ti:
+            continue
+        key = _ann_plain_key(code, ti)
+        if key in _ANN_PLAIN_CACHE:
+            continue
+        cached = day_bucket.get(key)
+        if isinstance(cached, dict) and str(cached.get('core') or ''):
+            _ANN_PLAIN_CACHE[key] = {'core': cached['core']}
+            continue
+        rr = dict(r)
+        rr['_key'] = key
+        todo.append(rr)
+    if not todo:
+        return _ANN_PLAIN_CACHE
+    try:
+        _llm_reopen(share=0.30, cap=180.0, floor=60.0)
+    except Exception:
+        pass
+    changed = False
+    for b in range(0, len(todo), 8):
+        chunk = todo[b:b + 8]
+        items = []
+        for j, r in enumerate(chunk, 1):
+            fc = r.get('facts') or {}
+            ft = []
+            if fc.get('amount'):
+                ft.append('金额:%s' % fc['amount'])
+            if fc.get('client'):
+                ft.append('客户/对方:%s' % fc['client'])
+            if fc.get('ratio'):
+                ft.append('比例:%s' % fc['ratio'])
+            if fc.get('target'):
+                ft.append('标的:%s' % fc['target'])
+            if fc.get('minority_buyout'):
+                ft.append('性质:收购已控股子公司少数股权(权益性交易,不新增并表利润)')
+            if _ann_project_buyback(r.get('title')):
+                ft.append('性质:项目/PPP提前回购回款,不是回购自家股份')
+            items.append({'i': j, '名称': r.get('name') or '',
+                          '公告标题': str(r.get('title') or '')[:90],
+                          '种类': _ANN_PLAIN_KIND_CN.get(r.get('kind'), str(r.get('kind') or '')),
+                          '已核实事实': '；'.join(ft) or '标题外未核到额外数字',
+                          '产业链方向': str(r.get('dir') or '无')[:40],
+                          '题材标签': str(r.get('theme') or '')[:40]})
+        payload = {'日期': date_str, '公告': items,
+                   '输出格式': '{"items":[{"i":1,"core":"1到3句大白话"}]}'}
+        txt = ''
+        try:
+            txt = ask_deepseek(payload, purpose='ann_plain', system_text=_ANN_PLAIN_SYS)
+        except Exception as e:  # noqa: BLE001
+            print('[ann-plain] 调用异常 %s' % type(e).__name__)
+        obj = _json_loose(txt)
+        its = obj.get('items') if isinstance(obj, dict) else None
+        got = 0
+        for it in (its or []):
+            try:
+                idx = int(it.get('i')) - 1
+            except Exception:
+                continue
+            if not (0 <= idx < len(chunk)):
+                continue
+            r = chunk[idx]
+            core = _ann_plain_clean(it.get('core'))
+            if not core or not _ann_plain_num_ok(core, r.get('facts')):
+                continue
+            key = r['_key']
+            _ANN_PLAIN_CACHE[key] = {'core': core}
+            day_bucket[key] = {'core': core, 'name': r.get('name') or '',
+                               'title': str(r.get('title') or '')[:120]}
+            changed = True
+            got += 1
+        print('[ann-plain] 批%d 票%d 采用%d' % (b // 8 + 1, len(chunk), got))
+    if changed:
+        _ann_plain_disk_save()
+    return _ANN_PLAIN_CACHE
 
 
 def _ann_drug(t):
@@ -20183,9 +20844,15 @@ def _market_ann(pages=16):
     只保留「今天」与「明天」两个披露日 —— 晚 20 点这个时点，今天盘后新发的和明天要披露的
     才是用户第二天开盘前真正需要看的东西，更早的都是已知信息。
     返回 [(date, code, name, title)]。翻到早于今天就停，不白拉历史。"""
-    _now = _bj_now()
-    today = _now.strftime('%Y-%m-%d')
-    tom = (_now + timedelta(days=1)).strftime('%Y-%m-%d')
+    _override = str(os.environ.get('NOTICE_DATE', '') or '').strip()
+    if re.fullmatch(r'\d{4}-\d{2}-\d{2}', _override):
+        # 仅本地复盘/验收用：NOTICE_DATE=2026-12-25 可回放指定披露日；线上不设此变量，行为不变
+        today = _override
+        tom = (datetime.strptime(today, '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d')
+    else:
+        _now = _bj_now()
+        today = _now.strftime('%Y-%m-%d')
+        tom = (_now + timedelta(days=1)).strftime('%Y-%m-%d')
     want = (today, tom)
     out = []
     for pi in range(1, pages + 1):
@@ -20367,11 +21034,20 @@ def build_notice():
                 _pp0 = [y[1] for y in _kindmap[_k0] if y[0] != _x0[0]][:3]
             _rows_in.append({'code': _x0[0], 'name': _x0[1], 'title': _x0[2],
                              'prod': ((_df0[0] if _df0 else '') or (_ppx.get(_x0[0]) or '')),
-                             'dir': _d0, 'peer': _pp0, 'theme': _thm.get(_x0[0]) or ''})
+                             'dir': _d0, 'peer': _pp0, 'theme': _thm.get(_x0[0]) or '',
+                             'kind': _k0, 'facts': _ann_collect_facts(_x0[2])})
+        # 2026-12-25：影响/证据改走确定性规则（保留金额与来源、可单测），默认不再调会删数字的
+        # LLM 批量生成，避免云端超时与千篇一律兜底；确需试验 AI 润色可设 NOTICE_LLM_IMPACT=1。
+        if os.environ.get('NOTICE_LLM_IMPACT') == '1':
+            try:
+                _ann_llm_rows(_rows_in)
+            except Exception as _e0:  # noqa: BLE001
+                print('[ann-llm] 取判失败 %s' % type(_e0).__name__)
+        # 2026-12-26：影响段默认走模型大白话（保留数字），无key/超预算/丢数字时函数内部自动回退规则。
         try:
-            _ann_llm_rows(_rows_in)
-        except Exception as _e0:  # noqa: BLE001
-            print('[ann-llm] 取判失败 %s' % type(_e0).__name__)
+            _ann_plain_prefetch(_rows_in)
+        except Exception as _epl:  # noqa: BLE001
+            print('[ann-plain] 预取失败 %s' % type(_epl).__name__)
         try:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=8) as _tp:
@@ -20442,13 +21118,22 @@ def build_notice():
                            '<span style="background:#2b2410;color:#ffd43b;font-size:10.5px;'
                            'padding:1px 6px;border-radius:4px;">%s</span></div>'
                            % ('%s-%s-%s' % (_ad[:4], _ad[4:6], _ad[6:]), _at[:26]))
-            # 2026-12-11 用户指令：删掉「本公司」这一行，暗线的落地判断不再单独铺一段
-            _evs = []
-            if _dir:
+            # 2026-12-25：新闻按需获取——有暗线要做证据；金额类标题没披露金额时补抓个股新闻找金额/客户
+            _kk = _kinds.get(c6) or _ann_kind(ti)
+            _nws = []
+            _need_news = bool(_dir)
+            if not _need_news and _kk in ('bid', 'order', 'ma', 'buyback', 'hold', 'div', 'cap'):
+                try:
+                    _need_news = not _ann_amount(ti)
+                except Exception:
+                    _need_news = True
+            if _need_news:
                 try:
                     _nws = _stock_news(name, c6) or []
                 except Exception:
                     _nws = []
+            _evs = []
+            if _dir:
                 try:
                     _tg = _ths_reason_get(c6)
                 except Exception:
@@ -20456,10 +21141,6 @@ def build_notice():
                 _ind = (_tg[2] if _tg else []) or []
                 _cmp = (_tg[3] if _tg else []) or []
                 _evs = _an_evid(_dir, news=_nws, ind=_ind, comp=_cmp)
-            if _evs:
-                blk.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.6;">'
-                           + (_LAB % ('#16241a', '#8bc34a', '证据')) + '%s</div>' % _evs[0])
-            _kk = _kinds.get(c6) or ''
             _grp, _src, _byk = [], '', False
             if _dir:
                 _grp = [x for x in (_chain.get(_dir) or []) if x[0] != c6]
@@ -20474,51 +21155,34 @@ def build_notice():
             _dk = [w for w in re.split(r'[/、]', _dir or '') if len(w) >= 2]
             _sp = [x for x in _grp if (_dir and not _byk)
                    and any(w in (_ppx.get(x[0]) or '') for w in _dk)]
-            _stg = _ann_stage(_kk, ti)
-            _selfp = re.sub(r'\d+(?:\.\d+)?\s*%', '', _prod or '').strip('＋+、 ,')
-            _hx = ('已经落到纸面、能进表' if _stg == 'hard' else '还停在流程里、没进表')
-            _pt = ('这条公告直接改的是它的收入和利润节奏，客户和它自己先受益，对上下游只是间接传导'
-                   if _stg == 'hard' else
-                   '这条公告现在只动预期、还没动账，直接受益要等落地，对上下游暂时没有传导')
-            _imp = (_ANN_LLM_CACHE.get(c6) or {}).get('impact') or _pt
-            blk.append('<div style="margin-top:5px;font-size:11.5px;color:#c4b5e8;line-height:1.55;">'
-                       + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div>' % _imp)
-            if len(_evs) > 1 and not _ev_sim(_evs[0], _evs[1]):
-                blk.append('<div style="margin-top:4px;font-size:11px;color:#8b949e;line-height:1.6;">'
-                           '依据 · %s</div>' % _evs[1])
+            # 2026-12-25 整改：影响/证据全部走“真实抽取+分种类规则”，保留公告金额与来源，
+            # 不再用 hard/soft 两句万能模板，也不再用会删数字的 LLM 清洗兜底。
+            _facts = _ann_collect_facts(ti, _nws)
+            _ctx = ' '.join([str(_dir or ''), str(_why or ''),
+                             str(_thm.get(c6) or ''), str(_at or '')])
+            _core_llm = ''
+            try:
+                _core_llm = (_ANN_PLAIN_CACHE.get(_ann_plain_key(c6, ti)) or {}).get('core', '')
+            except Exception:  # noqa: BLE001
+                _core_llm = ''
+            _imp = _ann_impact_v2(_kk, _facts, ti, context=_ctx, core_override=_core_llm)
             _pos = 'main' if _sp else ('edge' if _grp else 'solo')
-            _bet = _BET.get(_kk, '资金在等下一步实质动作')
-            if _kk == 'approve':
-                _what = ('这次受理' if '受理' in ti else
-                         ('这次临床批件' if '临床' in ti else
-                          ('这张注册证' if ('注册证' in ti or '许可' in ti) else '这张批件')))
-            elif _kk == 'bid':
-                _what = '这张中标单'
-            elif _kk == 'ma':
-                _what = '这笔交易'
-            elif _kk in ('hold', 'buyback', 'div'):
-                _what = '这次资金动作'
-            else:
-                _what = '这条公告'
-            if not _dir and not _grp:
-                _tp = '这条公告不挂任何产业链，也没有同行在同一逻辑里一起动，资金没有理由为它单独起一波，情绪只停在个股层面'
-            elif _stg == 'hard':
-                _tp = ('%s；%s把这件事往前推了一步，情绪是加分项，后面就看资金在这个位置还愿不愿意接着加，加不动就是一次性兑掉'
-                       % (_bet, _what))
-            else:
-                _tp = ('%s；%s只把流程往前挪了一格、没给出新东西，情绪的增量有限，真正的分歧还在落地那一步'
-                       % (_bet, _what))
-            if _dir:
-                if _pos == 'main':
-                    _tp += '；它是这条线里先拿到实质进展的那一只，资金要在这条线里选标的，先看它'
-                elif _pos == 'edge':
-                    _tp += '；它现在只是被这条线带着走，资金不会单独为它加仓'
-                else:
-                    _tp += '；它自己是这条线唯一的标的，资金认不认只看它一家'
-            _evi = ((_ANN_LLM_CACHE.get(c6) or {}).get('evi')
-                    or '我这边没抓到跟这条逻辑对得上的政策或快讯，只能按公告本身判断；够不够格当主线，要看明天开盘有没有资金接力')
-            blk.append('<div style="margin-top:5px;font-size:11.5px;color:#e8d28a;line-height:1.55;">'
-                       + (_LAB % ('#2b2410', '#ffd43b', '炒作·证据')) + '%s</div>' % _evi)
+            _peer_n = len(_grp) if _grp else 0
+            _evi = _ann_evidence_v2(
+                _kk, _facts, grade=_grade, dir_text=_dir, why=_why,
+                theme=(_thm.get(c6) or ''), evs=_evs, peer_n=_peer_n,
+                pos=_pos, ths_tags=_at, ti=ti)
+            blk.append('<div style="margin-top:6px;padding:5px 7px;background:#1a1626;'
+                       'border-left:2px solid #7b5ea7;border-radius:5px;">'
+                       '<div style="font-size:11.5px;color:#d3c7f0;line-height:1.6;">'
+                       + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div></div>' % _imp)
+            if len(_evs) > 1 and not _ev_sim(_evs[0], _evs[1]):
+                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#7c8494;line-height:1.55;">'
+                           '另据 · %s</div>' % _evs[1])
+            blk.append('<div style="margin-top:5px;padding:6px 8px;background:#241d10;'
+                       'border-left:2px solid #c9a227;border-radius:5px;">'
+                       '<div style="font-size:11.5px;color:#ecd9a0;line-height:1.6;">'
+                       '%s</div></div>' % _evi)
             blk.append('</div>')
             out.append(''.join(blk))
         _shown += len(sel)
@@ -20529,15 +21193,64 @@ def build_notice():
         return out
 
     def _dump_brief(lst, head, cap=999):
-        """资金面用一行式：票名 + 代码 + 一句事件，全部列出，不省略。"""
+        """资金面卡片：行情 + 事件 + 类型/进度/金额/比例标签 + 一句解读（回购/增持/分红）。"""
         out = [head]
         for code, name, ti, dt in lst[:cap]:
-            _c6b = str(code)[-6:]
-            _shb = _ann_brief(ti, 34, name=name)
-            out.append('<div style="margin-top:2px;font-size:12px;color:#cdd7e3;line-height:1.55;">'
-                       '<b style="color:#e6edf3;">%s</b> '
-                       '<span style="color:#7c8494;font-size:11px;">%s</span> · %s</div>'
-                       % (name, _c6b, _shb))
+            c6 = str(code)[-6:]
+            p = qx.get(c6)
+            if p:
+                _px, _pc = p
+                _pxh = ('<b style="color:%s;font-size:13.5px;">%.2f</b> '
+                        '<span style="color:%s;font-size:11.5px;font-weight:700;">%+.2f%%</span>'
+                        % (_c(_pc), _px, _c(_pc), _pc))
+            else:
+                _pxh = '<span style="color:#6b7280;font-size:11px;">未取到行情</span>'
+            kk = _ann_kind(ti)
+            fc = _ann_collect_facts(ti)
+            _proj_bb = kk == 'buyback' and _ann_project_buyback(ti)
+            cn = '项目回款' if _proj_bb else _KIND_CN.get(kk, '资金动作')
+            if any(w in ti for w in ('完成', '实施完毕', '实施结果', '实施情况', '届满', '期满',
+                                     '过户', '登记完成', '除权', '派发', '已回购')):
+                stage = '已实施'
+            elif '首次回购' in ti or '进展' in ti or '实施' in ti:
+                stage = '实施中'
+            elif any(w in ti for w in ('预案', '计划', '拟', '方案', '报告书', '提示')):
+                stage = '预案'
+            else:
+                stage = '公告'
+            if _proj_bb:
+                stage = '回款/结算'
+            chips = [stage]
+            if fc.get('amount'):
+                chips.append('约%s' % fc['amount'])
+            if fc.get('ratio'):
+                chips.append('%s%%' % fc['ratio'])
+            chip_html = ''.join(
+                '<span style="display:inline-block;background:#10202e;color:#74c0fc;font-size:10px;'
+                'font-weight:700;padding:1px 6px;border-radius:3px;margin:3px 4px 0 0;">%s</span>'
+                % str(x) for x in chips)
+            sh = _ann_brief(ti, 42, name=name)
+            imp = _ann_impact_v2(kk, fc, ti)
+            out.append(
+                '<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid #4dabf7;'
+                'border-radius:8px;padding:9px 10px;margin-bottom:9px;">'
+                '<table style="width:100%%;border-collapse:collapse;"><tr>'
+                '<td style="vertical-align:middle;line-height:1.35;">'
+                '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
+                '<span style="color:#7c8494;font-size:11px;">%s</span> '
+                '<span style="background:#10202e;color:#74c0fc;font-size:10px;font-weight:700;'
+                'padding:1px 5px;border-radius:3px;">%s</span></td>'
+                '<td style="text-align:right;white-space:nowrap;">%s</td></tr></table>'
+                '<div style="margin-top:5px;font-size:12px;color:#cdd7e3;line-height:1.6;">'
+                '<span style="background:#10202e;color:#4dabf7;font-size:10px;padding:1px 5px;'
+                'border-radius:4px;white-space:nowrap;">事</span> %s</div>'
+                '<div>%s</div>'
+                '<div style="margin-top:5px;padding:5px 7px;background:#101d2b;border-left:2px solid #2f6f9f;'
+                'border-radius:5px;font-size:11.5px;color:#b6d4ea;line-height:1.6;">'
+                '<span style="background:#10202e;color:#74c0fc;font-size:10px;padding:1px 5px;'
+                'border-radius:4px;white-space:nowrap;">解读</span> %s</div>'
+                '</div>'
+                % (name, c6, cn, _pxh, sh, chip_html, imp))
         return out
 
     if hard:
@@ -37310,7 +38023,7 @@ TITLES = {'pre': '盘前速递', 'auction': '竞价观察', 'tail': '尾盘竞�
           'hourly': '盘中解读', 'warn': '启动预警', 'confirm': '竞价确认', 'ext': '外盘窗口',
           'radar': '雷达扫描', 'newsfire': '新闻发酵',
           'cycle': '多周期视角研判', 'darkline': '暗线情报',
-          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '庄家痕迹·主力建仓', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'buypoint': '盘中买点', 'indbuy': '指标共振买入', 'stwatch': 'ST风险预警', 'themetopic': '产业专题'}
+          'pulse': '盘中全景四览', 'notice': '公告利好晚报', 'pool': '庄家痕迹·主力建仓', 'w2s': '弱转强捕获', 'atrack': '竞价账本·15日跟踪', 'break': '盘中突发实时', 'idx30': '指数四度空间', 'sigbook': '信号账本·模块成色', 'flow': '资金异动雷达', 'buypoint': '盘中买点', 'indbuy': '指标共振买入', 'stwatch': 'ST风险预警', 'themetopic': '产业专题', 'relaytick': '接力盘中信号'}
 
 
 BUILDERS['warn'] = build_warn
@@ -39581,6 +40294,11 @@ def _relay_stock_card(r, idx):
             why1 += '还没封板加速，属于多主线叠加接力身位，只做回踩承接。'
         act_tip = '回踩均价线分批进，冲高封不住板先减半，不格局死拿。'
     buy, stop, tgt, tlab, tact = _relay_levels(px, vw, r.get('hi20') or 0.0)
+    try:
+        r['_lv'] = {'px': round(float(px), 3), 'vw': round(float(vw or 0.0), 3),
+                    'buy': buy, 'stop': stop, 'tgt': tgt, 'tlab': tlab, 'tact': tact}
+    except Exception:
+        pass
     _why = ('<div style="margin-top:5px;padding:5px 7px;background:#18202c;border-radius:5px;'
             'font-size:11px;color:#cfd6e4;line-height:1.5;">'
             '<div><b style="color:#63e6be">接力逻辑</b>　%s</div>'
@@ -40017,6 +40735,11 @@ def build_yz_relay(title='游资接力'):
             _body_cards.append(_relay_stock_card(_r, _i))
         except Exception as _ce:
             print('[yzrelay] 个股卡渲染异常 %s: %s' % (_r.get('name'), repr(_ce)[:50]))
+    # 价位 _lv 在个股卡渲染时挂载，必须在渲染循环之后落盘当日到价监控快照
+    try:
+        _relay_watch_save(tops)
+    except Exception as _we:
+        print('[yzrelay] watch save fail:', repr(_we)[:80])
     if not _body_cards:
         _body_cards.append('<div style="padding:12px 10px;color:#9aa6b8;font-size:12px;">'
                            '按当前接力生态与承接条件，本轮没有合适的接力身位，宁可空卡不硬凑。</div>')
@@ -40024,6 +40747,232 @@ def build_yz_relay(title='游资接力'):
 
 
 BUILDERS['yzrelay'] = build_yz_relay   # 游资接力·题材叠加挖掘（2026-12-24 新增；仅本地builder注册，未接定时槽）
+
+
+# ============ 游资接力·盘中到价触发（15分钟轮询；无新事件静默；2026-12-24 B批）============
+# 设计：全量接力扫描(build_yz_relay)把入选票的卡面三价位落盘为当日 watch 快照；
+# 盘中高频 tick 只对这批票拉实时报价做“到价/破位/到压”事件判定，不重跑诉讼/公告/概念链路。
+# 每只票每类事件当天只推一次；状态按日落 data/relay_tick_YYYYMMDD.json。
+_RELAY_TICK_WINDOWS = (('09:50', '11:30'), ('13:05', '14:40'))
+_RELAY_TICK_BUY_TOL = 1.005      # 现价不高于回踩买入价 0.5%（毛刺容差，与 VWAP 口径一致）
+_RELAY_TICK_STOP_GAP = 1.01      # 买入区下沿需高于止损 1%，贴近止损的下落刀不发低吸
+_RELAY_TICK_MAX_CARDS = 5
+_RELAY_TICK_MAX_PCT = 7.5        # 涨幅超 7.5% 不发回踩低吸（不追急拉铁律）
+
+
+def _relay_watch_path(day=None):
+    _d = _zh_data_dir()
+    try:
+        os.makedirs(_d, exist_ok=True)
+    except Exception:
+        pass
+    return os.path.join(_d, 'relay_watch_%s.json' % (day or _bj_now().strftime('%Y%m%d')))
+
+
+def _relay_tick_state_path(day=None):
+    _d = _zh_data_dir()
+    try:
+        os.makedirs(_d, exist_ok=True)
+    except Exception:
+        pass
+    return os.path.join(_d, 'relay_tick_%s.json' % (day or _bj_now().strftime('%Y%m%d')))
+
+
+def _relay_json_load(p, default):
+    try:
+        with open(p, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _relay_json_atomic_dump(p, obj):
+    _tmp = p + '.tmp'
+    with open(_tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(_tmp, p)
+
+
+def _relay_watch_save(tops, day=None):
+    """全量接力卡算出价位后调用：只存成功定价的入选票，作为盘中到价监控名单。"""
+    arr = []
+    for r in tops or []:
+        if not isinstance(r, dict):
+            continue
+        lv = r.get('_lv')
+        if not lv:
+            continue
+        boards = []
+        for b in (r.get('hit_boards') or [])[:4]:
+            nm = str((b or {}).get('name') or '').strip()
+            if nm and nm not in boards:
+                boards.append(nm)
+        arr.append({
+            'code': str(r.get('code') or ''),
+            'name': str(r.get('name') or ''),
+            'score': r.get('score'),
+            'src': r.get('src') or '',
+            'boards': boards,
+            'px': lv.get('px'), 'vw': lv.get('vw'),
+            'buy': lv.get('buy'), 'stop': lv.get('stop'),
+            'tgt': lv.get('tgt'), 'tlab': lv.get('tlab') or '压力位',
+            'ts': _bj_now().strftime('%H:%M'),
+        })
+    if not arr:
+        return 0
+    _day = day or _bj_now().strftime('%Y%m%d')
+    _obj = {'date': _day, 'updated': _bj_now().strftime('%Y-%m-%d %H:%M:%S'), 'items': arr}
+    _relay_json_atomic_dump(_relay_watch_path(_day), _obj)
+    return len(arr)
+
+
+def _relay_tick_open(hm=None):
+    """接力回踩触发窗口：首波分歧后到午盘、午后回流到尾盘前；其余时间静默。"""
+    hm = hm or _bj_now().strftime('%H:%M')
+    return any(a <= hm <= b for a, b in _RELAY_TICK_WINDOWS)
+
+
+def _relay_limit_up_pct(code):
+    c = str(code or '')
+    if c.startswith(('30', '68')):
+        return 19.5      # 创业板/科创板 20cm
+    if c.startswith(('8', '4', '92')):
+        return 29.5      # 北交所 30cm（模块通常已剔除，保险口径）
+    return 9.7           # 主板 10cm
+
+
+def _relay_tick_eval(items, quotes, fired, hm=None):
+    """纯判定：对 watch 名单用实时报价产生到价事件。
+    fired 为 {code: {etype: 'HH:MM'}}，原地标记，调用方负责持久化。
+    同一轮优先级：破止损 > 到目标/压力 > 进回踩区；每只每类当天一次。"""
+    out = []
+    hm = hm or ''
+    for w in items or []:
+        if len(out) >= _RELAY_TICK_MAX_CARDS:
+            break
+        if not isinstance(w, dict):
+            continue
+        c = str(w.get('code') or '')
+        if not c:
+            continue
+        q = (quotes or {}).get(c) or {}
+        try:
+            px = float(q.get('price') or 0)
+            pct = float(q.get('pct') or 0)
+        except Exception:
+            continue
+        if px <= 0:
+            continue
+        try:
+            buy = float(w.get('buy') or 0)
+            stop = float(w.get('stop') or 0)
+            tgt = float(w.get('tgt') or 0)
+        except Exception:
+            continue
+        if not (buy > 0 and stop > 0 and tgt > 0 and stop < buy < tgt):
+            continue
+        f = fired.setdefault(c, {})
+        nm = str(w.get('name') or c)
+        base = {'code': c, 'name': nm, 'px': px, 'pct': pct,
+                'buy': buy, 'stop': stop, 'tgt': tgt,
+                'tlab': str(w.get('tlab') or '压力位'),
+                'boards': w.get('boards') or [], 'hm': hm}
+        ev = None
+        if px <= stop and not f.get('stop'):
+            ev = dict(base, etype='stop', icon='\U0001f534', col='#ff6b6b', bg='#2a191b',
+                      title='跌破止损',
+                      msg='现价 %.2f 已跌破止损 %.2f，按纪律当天认亏走人，不补仓摊低成本。' % (px, stop))
+            f['stop'] = hm
+        elif px >= tgt and not f.get('tgt'):
+            ev = dict(base, etype='tgt', icon='\U0001f7e1', col='#ffd43b', bg='#2a2416',
+                      title='到%s' % base['tlab'],
+                      msg='现价 %.2f 触及%s %.2f，冲板乏力先减半，把浮盈落袋一部分，剩余以均价线跟踪。'
+                          % (px, base['tlab'], tgt))
+            f['tgt'] = hm
+        elif (stop * _RELAY_TICK_STOP_GAP <= px <= buy * _RELAY_TICK_BUY_TOL
+              and pct < _RELAY_TICK_MAX_PCT
+              and pct < _relay_limit_up_pct(c)
+              and not f.get('buy')):
+            ev = dict(base, etype='buy', icon='\U0001f7e2', col='#63e6be', bg='#132824',
+                      title='进回踩低吸区',
+                      msg='现价 %.2f 回到买入价 %.2f 附近、未破止损 %.2f，分时承接住可分批低吸；'
+                          '一旦有效跌破止损无条件走，不与破位票格局。' % (px, buy, stop))
+            f['buy'] = hm
+        if ev:
+            out.append(ev)
+    return out
+
+
+def _relay_tick_card(events):
+    import html as _h
+    rows = []
+    for e in events:
+        pcol = RED if e['pct'] >= 0 else GREEN
+        chips = ''
+        for b in (e.get('boards') or [])[:3]:
+            chips += ('<span style="display:inline-block;background:#2b2110;color:#ffd43b;'
+                      'font-size:10px;font-weight:700;padding:0 5px;border-radius:3px;'
+                      'margin:2px 4px 0 0;">%s</span>' % _h.escape(str(b)))
+        rows.append(
+            '<div style="background:%s;border-radius:9px;padding:8px 10px;margin:7px 0;">'
+            '<div style="font-size:13px;font-weight:800;line-height:1.4;">'
+            '<span>%s</span> '
+            '<span style="color:#f1f3f5;">%s</span>'
+            '<span style="color:#7c889c;font-size:11px;font-weight:500;margin-left:3px;">%s</span>'
+            '<span style="float:right;color:%s;font-size:12.5px;">%.2f　%+.2f%%</span></div>'
+            '<div style="margin-top:3px;">%s</div>'
+            '<div style="font-size:11.5px;color:#cfd6e4;line-height:1.65;margin-top:3px;">'
+            '<b style="color:%s;">%s</b>　%s</div></div>'
+            % (e['bg'], e['icon'], _h.escape(e['name']), _h.escape(e['code']),
+               pcol, e['px'], e['pct'], chips, e['col'], e['title'], _h.escape(e['msg'])))
+    head = ('<div style="font-size:11px;color:#8b96a8;line-height:1.65;margin-bottom:2px;">'
+            '只盯本轮接力池已定价的票走到预设买卖点，每只每类信号当天一次；'
+            '不追急拉、不接贴近止损的下落刀，破位优先提醒风险。</div>')
+    return _wrap(head + ''.join(rows), '⚡', '接力盘中信号', show_reson=False)
+
+
+def build_relay_tick():
+    """盘中到价触发：非窗口/无快照/无新事件一律返回 None（调度层静默不推）。
+    事件状态在返回卡片前落盘（与 buypoint 一致，宁漏不重）。"""
+    now = _bj_now()
+    hm = now.strftime('%H:%M')
+    force = os.environ.get('RELAY_TICK_FORCE') == '1'
+    if not force and not _relay_tick_open(hm):
+        print('[relaytick] 非接力触发窗口，跳过')
+        return None
+    wobj = _relay_json_load(_relay_watch_path(), {})
+    items = wobj.get('items') if isinstance(wobj, dict) else None
+    if not items:
+        print('[relaytick] 当日候选快照为空（等全量接力扫描落盘），不推')
+        return None
+    codes = [str(x.get('code')) for x in items if isinstance(x, dict) and x.get('code')]
+    try:
+        quotes = _qt_full_batch(codes) or {}
+    except Exception as e:
+        print('[relaytick] 实时行情失败:', repr(e)[:80])
+        return None
+    sp = _relay_tick_state_path()
+    st = _relay_json_load(sp, {})
+    if not isinstance(st, dict):
+        st = {}
+    fired = st.get('fired')
+    if not isinstance(fired, dict):
+        fired = {}
+    events = _relay_tick_eval(items, quotes, fired, hm=hm)
+    if not events:
+        print('[relaytick] 无新到价事件，静默')
+        return None
+    try:
+        _relay_json_atomic_dump(sp, {'date': now.strftime('%Y-%m-%d'),
+                                     'updated': hm, 'fired': fired})
+    except Exception as e:
+        print('[relaytick] 状态落盘失败:', repr(e)[:80])
+    print('[relaytick] 触发 %d 条: %s'
+          % (len(events), ','.join('%s/%s' % (e['code'], e['etype']) for e in events)))
+    return _relay_tick_card(events)
+
+
+BUILDERS['relaytick'] = build_relay_tick   # 游资接力·盘中到价触发（2026-12-24 B批；调度槽C批接）
 
 
 # ============ 休市日新闻汇总：去重 + 组装（2026-10-19 新增） ============
