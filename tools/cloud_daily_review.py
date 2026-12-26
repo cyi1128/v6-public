@@ -20022,9 +20022,18 @@ def _ann_hype_badge(kind, amount='', peer_n=0, pos='solo', has_policy=False, has
     return 'weak', '事件性催化 · 强度有待盘面确认'
 
 
+_ANN_DATE_PREFIX_RE = re.compile(
+    r'^\s*\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?[\s，,。:：、]*')
+
+
+def _ann_plain_strip_date(s):
+    """去掉模型常加在句首的公告日期（卡头已有披露日期 chip，避免重复）；只动句首完整日期。"""
+    return _ANN_DATE_PREFIX_RE.sub('', str(s or ''))
+
+
 def _ann_impact_v2(kind, facts, ti='', context='', core_override=''):
     """影响 = 模型大白话公司账（缺失时回退分种类规则）+ 条件触发的产业/社会/国家意义。"""
-    core_override = str(core_override or '').strip()
+    core_override = _ann_plain_strip_date(str(core_override or '').strip())
     if core_override:
         try:
             import html as _html
@@ -20375,6 +20384,7 @@ def _ann_plain_key(code, ti):
 
 def _ann_plain_clean(s, n=220):
     s = re.sub(r'\s+', ' ', str(s or '')).strip().strip('「」"\'“”‘’`*# ')
+    s = _ann_plain_strip_date(s)
     s = re.sub(r'^(?:影响|解读|核心|结论)[：:]\s*', '', s)
     s = re.sub(r'^\s*\d+\s*[.、)]\s*', '', s)
     if len(s) < 20:
@@ -20419,9 +20429,9 @@ def _ann_plain_prefetch(rows, date_str=''):
     disk = _ann_plain_disk_load()
     day_bucket = disk.setdefault(date_str, {})
     try:
-        cap = int(os.environ.get('NOTICE_PLAIN_CAP', '24') or 24)
+        cap = int(os.environ.get('NOTICE_PLAIN_CAP', '12') or 12)
     except Exception:
-        cap = 24
+        cap = 12
     todo = []
     for r in rows[:max(0, cap)]:
         code = str(r.get('code') or '')[-6:]
@@ -20440,16 +20450,41 @@ def _ann_plain_prefetch(rows, date_str=''):
         todo.append(rr)
     if not todo:
         return _ANN_PLAIN_CACHE
+    # 离线模式：只回填已有磁盘缓存，不发起新模型调用（补渲染/省额度/模型故障时用）。
+    if os.environ.get('NOTICE_PLAIN_OFFLINE') == '1':
+        return _ANN_PLAIN_CACHE
     try:
-        _llm_reopen(share=0.30, cap=180.0, floor=60.0)
+        bsize = max(1, int(os.environ.get('NOTICE_PLAIN_BATCH', '3') or 3))
+    except Exception:
+        bsize = 3
+    try:
+        _llm_reopen(share=0.30, cap=240.0, floor=60.0)
     except Exception:
         pass
     changed = False
-    for b in range(0, len(todo), 8):
-        chunk = todo[b:b + 8]
+    for b in range(0, len(todo), bsize):
+        chunk = todo[b:b + bsize]
         items = []
         for j, r in enumerate(chunk, 1):
             fc = r.get('facts') or {}
+            # 与渲染循环同口径：有暗线、或金额类标题没披露金额时，用个股新闻补金额/客户/比例。
+            # _stock_news 带进程缓存，渲染阶段再取不会重复发请求。
+            _kd = r.get('kind')
+            _need_news = bool(r.get('dir'))
+            if not _need_news and _kd in ('bid', 'order', 'ma', 'buyback', 'hold', 'div', 'cap'):
+                try:
+                    _need_news = not _ann_amount(r.get('title') or '')
+                except Exception:
+                    _need_news = True
+            if _need_news:
+                try:
+                    _nws0 = _stock_news(r.get('name') or '', str(r.get('code'))[-6:]) or []
+                except Exception:
+                    _nws0 = []
+                if _nws0:
+                    r['news'] = _nws0
+                    fc = _ann_collect_facts(r.get('title'), _nws0)
+                    r['facts'] = fc
             ft = []
             if fc.get('amount'):
                 ft.append('金额:%s' % fc['amount'])
@@ -20496,7 +20531,7 @@ def _ann_plain_prefetch(rows, date_str=''):
                                'title': str(r.get('title') or '')[:120]}
             changed = True
             got += 1
-        print('[ann-plain] 批%d 票%d 采用%d' % (b // 8 + 1, len(chunk), got))
+        print('[ann-plain] 批%d 票%d 采用%d' % (b // bsize + 1, len(chunk), got))
     if changed:
         _ann_plain_disk_save()
     return _ANN_PLAIN_CACHE
