@@ -16278,9 +16278,9 @@ def _ext_news_bulk():
     return out
 
 
-def build_ext():
-    """外盘窗口 v2：硬变量（代码真数）+ 主线评分排序（涨停池健康分）+ 编辑规范 5 段。
-    LLM 只写结论/映射/日历/风险；硬变量永远由代码给，模型不回也不丢卡。"""
+def _build_ext_v2_legacy():
+    """[已停用 2026-12-26，保留回滚] 外盘窗口 v2：硬变量 + 主线评分 + LLM 五段。
+    微动硬凑 A 股落票、消息流水过多；被 build_ext 的 v3 阈值信号分级取代。"""
     pack = _ext_pack()
     mains = _ext_mainlines(5)
     try:
@@ -16358,6 +16358,292 @@ def build_ext():
              '<b style="color:#ffd43b;">■ 风险预警：</b>' + risk_html + '</div>'
              '<div style="margin-top:6px;color:' + GREY + ';font-size:11px;">'
              '外盘涨跌只当线索，国内票的买点还是看它自己的量价</div>')
+    return _wrap(inner, '🌙', '外盘窗口')
+
+
+# ============ 外盘窗口 v3（2026-12-26）：阈值信号分级，不硬凑映射 ============
+# 设计：只有达到有交易意义的幅度/实质事件才给传导解读；同一中国资产逻辑的共线指标按主题去重；
+# 平静夜直接说明无信号。完整涨跌榜与全部消息降级到末尾 <details> 明细，不丢 12-14 要求的数据。
+def _ext3_esc(s):
+    import html as _html
+    return _html.escape(str(s))
+
+
+_EXT3_GROUPS = (
+    ('关税/管制', '#ff8787', ('关税', '出口管制', '实体清单', '制裁', '加征', '贸易限制', '禁令',
+                              '限制对华', '贸易协议', '豁免')),
+    ('利率/通胀', '#74c0fc', ('美联储', '鲍威尔', '降息', '加息', '美债收益率', '国债收益率', 'CPI',
+                              '非农', 'PCE', '通胀', '欧央行', '日本央行', '缩表')),
+    ('能源/地缘', '#ffa94d', ('原油', 'OPEC', '减产', '增产', '油价', '天然气', '霍尔木兹', '断供',
+                              '库存', 'EIA', '袭击', '禁运', '管道')),
+    ('科技龙头', '#9775fa', ('英伟达', '台积电', '阿斯麦', '博通', '美光', 'AMD', '超威', '高通',
+                            '特斯拉', '苹果', '微软', '谷歌', '亚马逊', 'Meta', '甲骨文')),
+    ('中国资产', '#4dabf7', ('中概', '阿里', '拼多多', '京东', '恒生', '恒指', 'A50', '离岸人民币',
+                            '人民币', '外资', '北向', '降准', 'LPR')),
+)
+_EXT3_STRONG = {
+    '关税/管制': ('关税', '管制', '清单', '制裁', '加征', '禁令', '限制', '协议', '豁免'),
+    '利率/通胀': ('降息', '加息', '利率', '收益率', 'CPI', '非农', 'PCE', '通胀', '缩表', '决议', '预期'),
+    '能源/地缘': ('减产', '增产', '库存', '断供', '袭击', '禁运', '制裁', '管道', '冲突', '停火',
+                  '协议', '涨', '跌', '飙升', '重挫'),
+    '科技龙头': ('财报', '业绩', '营收', '净利润', '指引', '订单', '获批', '量产', '收购', '涨超',
+                '跌超', '盘前', '盘后', '上调', '下调', '暴涨', '重挫'),
+    '中国资产': ('降准', '降息', 'LPR', '大涨', '大跌', '飙升', '重挫', '升破', '跌破', '流入',
+                '流出', '反弹', '下挫'),
+}
+# 无 A 股系统性传导的噪音类型；“关税厅”这类机构名误伤由“网络攻击/信息泄露”等事件词一并排除
+_EXT3_BAD = ('高考', '作弊', '明星', '演唱会', '票房', '彩礼', '彩票', '赌博', '比特币', '加密货币',
+             '狗狗币', '夺冠', '进球', '综艺', '网红', '车祸', '回怼', '互怼', '口水',
+             '网络攻击', '数据泄露', '信息泄露', '黑客', '勒索软件', '个人信息')
+_EXT3_AGG = ('隔夜要闻', '财经早餐', '盘前必读', '晚报', '早报', '汇总', '一览', '日报', '周报')
+_EXT3_NEWS_LOGIC = {
+    '关税/管制': '扰动出口链与被管制科技方向的风险偏好，区分真有海外收入与纯题材，情绪冲击往往先于业绩。',
+    '利率/通胀': '经美债利率与美元影响成长股、黄金和新兴市场估值，不改 A 股公司当期订单，看次日高估值方向情绪。',
+    '能源/地缘': '经油价与航运成本影响石化、航空、化工和通胀预期，上下游利弊相反，不做单边利好解读。',
+    '科技龙头': '属产业链情绪催化，映射 A 股对应环节开盘关注度，能否持续看 A 股自身量能与是否有真实供货关系。',
+    '中国资产': '影响港股、中概与次日 A 股开盘风险偏好，是情绪底色而非个股业绩。',
+}
+# 主题归并：只合并真正共线、可互相替代的指标。A50/恒指/中概同属中国权益开盘定价；
+# 汇率是独立流动性/汇兑信号，利率是成长估值锚，油/金/铜/美元传导链不同，均不合并。
+_EXT3_THEME = {'开盘情绪': 0, '中国资产': 0, '中概': 0,
+               '汇率/外资': 1,
+               '科技/半导体': 2, '科技成长': 2, '产业龙头': 2,
+               '利率/成长估值': 3,
+               '能源': 4, '贵金属': 5, '工业金属': 6, '美元': 7}
+
+
+def _ext3_pick_news(news, cap=3):
+    """从 7x24 里只挑有实质动作且能传导到 A 股方向的海外消息；聚合晚报/口水/数据泄露等不收。"""
+    picked, seen = [], set()
+    for nw in news or []:
+        t = str((nw or {}).get('title') or '').strip()
+        if len(t) < 10 or any(b in t for b in _EXT3_BAD) or any(a in t for a in _EXT3_AGG):
+            continue
+        gname = gc = None
+        for nm, color, kws in _EXT3_GROUPS:
+            if any(k in t for k in kws):
+                gname, gc = nm, color
+                break
+        if not gname or not any(s in t for s in _EXT3_STRONG[gname]):
+            continue
+        key = t[:24]
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append((gname, gc, t))
+        if len(picked) >= cap:
+            break
+    return picked
+
+
+def _ext3_chains(pack):
+    """返回 (信号链[(prio,tag,color,name,val,logic)], 中国资产气压分)。全部真数，缺项不造。"""
+    us = pack.get('us') or {}
+    stk = pack.get('stk') or {}
+    comm = pack.get('comm') or {}
+    a50, cnh, hk = pack.get('a50'), pack.get('cnh'), pack.get('hk')
+    out = []
+
+    def add(prio, tag, color, name, val, logic):
+        if val is None:
+            return
+        out.append((prio, tag, color, name, float(val), logic))
+
+    cn = [stk[k] for k in ('阿里', '拼多多', '京东', '百度', '蔚来', '小鹏', '理想')
+          if stk.get(k) is not None]
+    cn_avg = sum(cn) / len(cn) if cn else None
+    sox, ixic = us.get('费半'), us.get('纳指')
+    tlt, uup = stk.get('美债20Y'), stk.get('美元指数')
+    oil, gold = comm.get('原油'), comm.get('黄金')
+    copper = comm.get('伦铜') if comm.get('伦铜') is not None else comm.get('美铜')
+
+    if a50 is not None and abs(a50) >= 0.5:
+        add(0, '开盘情绪', '#ff922b', 'A50夜盘', a50,
+            '夜盘明显走强，明天高开概率大，但高开幅度不是买点，竞价抢筹过多容易被兑现，看开盘30分钟量能能否接住，不追第一笔。'
+            if a50 > 0 else
+            '夜盘明显走弱，明天低开承压概率大，先看竞价承接与权重护盘，不急抄底，等恐慌释放后的回踩企稳。')
+    if cnh and abs(cnh[1]) >= 0.2:
+        add(0, '汇率/外资', '#4dabf7', '离岸人民币', cnh[1],
+            '人民币明显贬值，外资风险偏好受压，权重核心资产易被抽水；出口链有汇兑收益但要看真实海外收入，属流动性层面而非订单。'
+            if cnh[1] >= 0 else
+            '人民币明显升值，利于外资回流与核心资产估值修复，航空、造纸等进口与外债成本方向压力缓解，同样不直接等于当期利润。')
+    if hk is not None and abs(hk) >= 1.0:
+        add(5, '中国资产', '#4dabf7', '恒生指数', hk,
+            '港股与 A 股离岸定价同向，说明中国资产风险偏好%s，牵引次日开盘情绪，但 A 股仍走自身量价。'
+            % ('回暖' if hk > 0 else '降温'))
+    if cn_avg is not None and abs(cn_avg) >= 2.0:
+        add(5, '中概', '#4dabf7', '中概龙头均值', cn_avg,
+            '隔夜中概明显%s，反映海外资金对中国资产的态度，主要影响港股、互联网权重与开盘情绪，不替代 A 股个股业绩与竞价信号。'
+            % ('上涨' if cn_avg > 0 else '下跌'))
+    if sox is not None and abs(sox) >= 2.0:
+        add(2, '科技/半导体', '#9775fa', '费城半导体', sox,
+            '费半异动%s，是全球半导体景气与估值风向标，次日 A 股芯片、设备、材料、封测情绪受牵引；能否走强看自身量能与龙头承接，高开过多不追。'
+            % ('上涨' if sox > 0 else '下跌'))
+    elif ixic is not None and abs(ixic) >= 1.5:
+        add(2, '科技成长', '#9775fa', '纳斯达克', ixic,
+            '纳指明显%s，成长股风险偏好变化，牵引 A 股半导体、AI 算力、创新药等高估值方向开盘情绪，单纯情绪波动持续性有限。'
+            % ('走强' if ixic > 0 else '走弱'))
+    for nm, v, cnname in (('英伟达', stk.get('英伟达'), 'AI算力'),
+                         ('台积电', stk.get('台积电'), '半导体制造'),
+                         ('美光', stk.get('美光'), '存储'),
+                         ('特斯拉', stk.get('特斯拉'), '新能源车')):
+        if v is not None and abs(v) >= 4.0:
+            add(2, '产业龙头', '#9775fa', nm, v,
+                '%s隔夜大幅波动，经产业链情绪映射 A 股%s方向，属开盘催化而非当期订单；区分真实供货关系与纯题材跟风，看 A 股龙头竞价是否被认可。'
+                % (nm, cnname))
+            break
+    if tlt is not None and abs(tlt) >= 1.0:
+        add(3, '利率/成长估值', '#74c0fc', '长债ETF(TLT)', tlt,
+            '长债 ETF%s对应长端利率%s，利率%s会%s成长股估值压力，影响高 PE 科技与创新药，不改变当期订单。'
+            % ('上涨' if tlt > 0 else '下跌', '下行' if tlt > 0 else '上行',
+               '下行' if tlt > 0 else '上行', '缓解' if tlt > 0 else '加大'))
+    if oil is not None and abs(oil) >= 2.5:
+        add(4, '能源', '#ffa94d', '原油', oil,
+            '油价大幅%s，影响石化成本与航空、物流用油，也牵动通胀预期；上游开采与下游成本方向相反，不能笼统当利好。'
+            % ('上涨' if oil > 0 else '下跌'))
+    if gold is not None and abs(gold) >= 2.0:
+        add(4, '贵金属', '#ffd43b', '黄金', gold,
+            '金价明显%s，对应避险或实际利率预期变化，影响黄金股情绪，不代表相关公司产量业绩同步变化。'
+            % ('上涨' if gold > 0 else '下跌'))
+    if copper is not None and abs(copper) >= 2.0:
+        add(4, '工业金属', '#ffa94d', '铜', copper,
+            '铜价明显%s，反映全球工业需求与复苏预期，牵动有色、电网、资源股情绪；价格传导到利润有时滞且受套保影响，别按期货涨幅直接算业绩。'
+            % ('上涨' if copper > 0 else '下跌'))
+    if uup is not None and abs(uup) >= 1.0:
+        add(4, '美元', '#74c0fc', '美元指数代理(UUP)', uup,
+            '美元明显走强会压制大宗商品并收紧新兴市场流动性，出口链有汇兑层面影响；走弱则反向，均属汇率定价变量而非个股订单。')
+
+    # 同主题只留幅度最大者，再按优先级排序、最多 5 条
+    def _better(a, b):
+        # 同主题：优先级数字小的优先（A50 比恒指/中概更贴 A 股开盘），同级再比波动幅度
+        return (a[0], -abs(a[4])) < (b[0], -abs(b[4]))
+
+    best = {}
+    for item in out:
+        key = _EXT3_THEME.get(item[1], 9)
+        if key not in best or _better(item, best[key]):
+            best[key] = item
+    chains = sorted(best.values(), key=lambda x: (x[0], -abs(x[4])))[:5]
+
+    score = 0
+    if a50 is not None and abs(a50) >= 0.5:
+        score += 1 if a50 > 0 else -1
+    if cnh and abs(cnh[1]) >= 0.2:
+        score += -1 if cnh[1] >= 0 else 1
+    if hk is not None and abs(hk) >= 1.0:
+        score += 1 if hk > 0 else -1
+    if cn_avg is not None and abs(cn_avg) >= 2.0:
+        score += 1 if cn_avg > 0 else -1
+    return chains, score
+
+
+def _ext3_render(pack, picked):
+    """v3 主区：隔夜气压 + 够格信号链 + 强相关消息 + 口径。不含卡级标题（_wrap 已给）。"""
+    chains, score = _ext3_chains(pack)
+    if score >= 2:
+        mood, mc, head = '偏暖', '#ff6b6b', '中国资产夜盘整体偏强，明天开盘情绪有支撑，但强信号主要影响高开幅度，不构成追高理由。'
+    elif score <= -2:
+        mood, mc, head = '偏冷', '#2fbf8f', '中国资产夜盘整体偏弱，明天开盘承压概率较大，先看竞价承接与权重护盘，不急于抄底。'
+    elif chains:
+        mood, mc, head = '结构分化', '#ffd43b', '开盘总情绪接近中性，但局部链条出现够格的外部异动，按对应方向看，不做全市场多空判断。'
+    else:
+        mood, mc, head = '平静', '#8b94a7', ('A50、汇率、中概、美股与商品波动基本都在噪音区间，没有需要据此调仓的实质冲击；'
+                                              '明天按 A 股自身竞价量能和承接应对，不因外盘小幅涨跌抢跑。')
+    parts = [
+        '<div style="background:#1a2030;border:1px solid #2a3346;border-left:3px solid %s;'
+        'border-radius:10px;padding:10px 12px;">'
+        '<div style="font-size:15px;font-weight:800;color:%s;">隔夜气压 · %s</div>'
+        '<div style="margin-top:5px;font-size:12.5px;line-height:1.65;color:#e6ebf5;">%s</div></div>'
+        % (mc, mc, mood, _ext3_esc(head))]
+
+    if chains:
+        rows = []
+        for _prio, tag, color, name, val, logic in chains:
+            vc = '#ff6b6b' if val >= 0 else '#2fbf8f'
+            rows.append(
+                '<div style="margin-top:9px;">'
+                '<div style="font-size:12.5px;color:#f1f3f5;font-weight:700;">'
+                '<span style="display:inline-block;background:%s22;color:%s;font-size:10px;font-weight:800;'
+                'padding:1px 6px;border-radius:4px;margin-right:6px;">%s</span>'
+                '%s <b style="color:%s;">%+.2f%%</b></div>'
+                '<div style="margin-top:3px;font-size:11.5px;line-height:1.6;color:#b7c0d0;">%s</div></div>'
+                % (color, color, _ext3_esc(tag), _ext3_esc(name), vc, val, _ext3_esc(logic)))
+        parts.append(
+            '<div style="margin-top:10px;background:#141a24;border:1px solid #232b3a;border-radius:10px;padding:10px 12px;">'
+            '<div style="font-size:13px;font-weight:800;color:#ffd43b;">■ 够格的外部异动与传导</div>'
+            + ''.join(rows) + '</div>')
+    else:
+        parts.append(
+            '<div style="margin-top:10px;background:#141a24;border:1px solid #232b3a;border-radius:10px;padding:10px 12px;">'
+            '<div style="font-size:13px;font-weight:800;color:#ffd43b;">■ 外部异动</div>'
+            '<div style="margin-top:5px;font-size:11.5px;line-height:1.6;color:#9aa4b8;">'
+            '主要变量均未达到提示阈值（A50 ±0.5%、人民币 ±0.2%、股指/费半 ±1.5~2%、商品 ±2~2.5%、龙头 ±4%），不硬凑映射。'
+            '</div></div>')
+
+    if picked:
+        ns = []
+        for gname, gc, title in picked:
+            ns.append(
+                '<div style="margin-top:8px;">'
+                '<div style="font-size:12px;line-height:1.55;color:#e6ebf5;">'
+                '<span style="display:inline-block;background:%s22;color:%s;font-size:10px;font-weight:800;'
+                'padding:1px 6px;border-radius:4px;margin-right:6px;">%s</span>%s</div>'
+                '<div style="margin-top:2px;font-size:11px;line-height:1.55;color:#8fa0b8;">→ %s</div></div>'
+                % (gc, gc, _ext3_esc(gname), _ext3_esc(title[:72]),
+                   _ext3_esc(_EXT3_NEWS_LOGIC[gname])))
+        parts.append(
+            '<div style="margin-top:10px;background:#141a24;border:1px solid #232b3a;border-radius:10px;padding:10px 12px;">'
+            '<div style="font-size:13px;font-weight:800;color:#ffd43b;">■ 真正相关的隔夜消息</div>'
+            + ''.join(ns) + '</div>')
+
+    parts.append(
+        '<div style="margin-top:9px;font-size:10.5px;line-height:1.55;color:#6b7488;">'
+        '口径：美股为上一交易日收盘，A50/人民币/商品为夜盘最新；美债与美元为 ETF 代理（IEF/TLT/UUP），非收益率原值。'
+        '外盘只定开盘情绪与方向，A 股买卖仍看自身竞价量能与承接，高开过多不追。</div>')
+    return ''.join(parts)
+
+
+def _ext3_detail_html(pack, news):
+    """默认收起的完整明细：复用既有涨跌榜（含 A 股对照）与最多 20 条消息；任一失败不影响主卡。"""
+    bits = []
+    try:
+        rank = _ext_rank_block(pack, news)
+        if rank:
+            bits.append(rank)
+    except Exception as e:  # noqa: BLE001
+        print('[ext3] rank block fail:', type(e).__name__, str(e)[:80])
+    try:
+        allnews = _ext_news_html(news, pack)
+        if allnews:
+            bits.append(allnews)
+    except Exception as e:  # noqa: BLE001
+        print('[ext3] news block fail:', type(e).__name__, str(e)[:80])
+    if not bits:
+        return ''
+    return (
+        '<details style="margin-top:10px;background:#10151d;border:1px solid #202838;border-radius:10px;padding:8px 11px;">'
+        '<summary style="cursor:pointer;font-size:12.5px;font-weight:800;color:#8b94a7;outline:none;">'
+        '📊 数据明细（涨跌榜 · 全部消息，点击展开）</summary>'
+        '<div style="margin-top:6px;">' + ''.join(bits) + '</div></details>')
+
+
+def build_ext():
+    """外盘窗口 v3：阈值信号分级主卡 + 折叠明细；纯规则不调 LLM，缺数据静默降级，绝不编数。"""
+    try:
+        pack = _ext_pack(wide=True)
+    except Exception as e:  # noqa: BLE001
+        print('[ext3] pack fail:', type(e).__name__, str(e)[:80])
+        pack = {'us': {}, 'stk': {}, 'comm': {}, 'fut': None, 'a50': None, 'cnh': None, 'hk': None}
+    try:
+        news = _ext_news_bulk()
+    except Exception:  # noqa: BLE001
+        news = []
+    picked = _ext3_pick_news(news)
+    inner = _ext3_render(pack, picked)
+    try:
+        inner += _ext3_detail_html(pack, news)
+    except Exception as e:  # noqa: BLE001
+        print('[ext3] detail fail:', type(e).__name__, str(e)[:80])
     return _wrap(inner, '🌙', '外盘窗口')
 
 
