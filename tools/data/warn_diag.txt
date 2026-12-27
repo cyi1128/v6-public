@@ -8246,3 +8246,9 @@
 13:02:48 [llm] 未返回 purpose=wk_plan model=ZhipuAI/GLM-4.7-Flash tag=http_429
 13:04:48 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.8-Flash-Next tag=timeout
 13:04:48 [llm] 两波并发均无返回 purpose=wk_plan
+13:00:53 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.5-35B-A3B tag=http_400
+13:00:53 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.5-122B-A10B tag=http_400
+13:02:53 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.8-27B tag=timeout
+13:03:30 [llm] 未返回 purpose=wk_plan model=ZhipuAI/GLM-4.7-Flash tag=length
+13:04:54 [llm] 未返回 purpose=wk_plan model=Qwen/Qwen3.8-Flash-Next tag=timeout
+13:04:54 [llm] 两波并发均无返回 purpose=wk_plan
