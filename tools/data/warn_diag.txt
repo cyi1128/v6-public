@@ -8415,3 +8415,12 @@
 12:10:39 [llm] 未返回 purpose=ann_plain model=Qwen/Qwen3.5-35B-A3B tag=http_400
 12:10:39 [llm] 未返回 purpose=ann_plain model=Qwen/Qwen3.5-122B-A10B tag=http_400
 12:11:19 [llm] OK purpose=ann_plain len=424
+14:50:33 [llm] 未返回 purpose=evening model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:50:33 [llm] 未返回 purpose=evening model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:53:20 [llm] OK purpose=evening len=251
+14:53:28 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:53:28 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:56:38 [llm] OK purpose=holiday_ds len=2129
+14:56:39 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
+14:56:39 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
+14:59:13 [llm] OK purpose=holiday_ds len=1741
