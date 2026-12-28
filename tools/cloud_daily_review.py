@@ -43317,8 +43317,14 @@ if __name__ == '__main__':
         except Exception as e:
             print('[radar] build/push exception:', e)
         _slot_exit(0)
+    # 2026-12-28 用户指令：停用 14:30「尾盘定调·今晚留不留」(preclose)。
+    # 云端调度/cron/外部兜底/手动等所有触发源统一在此拦截：不构建、不调模型、不推送。
+    # build_preclose 函数体与下方文案/映射保留，恢复时删除本拦截并把 'preclose' 加回三连元组即可。
+    if slot == 'preclose':
+        print('SLOT preclose 已按指令停用（尾盘定调·今晚留不留），跳过不推送')
+        _slot_exit(0)
     # —— 实时盘面三连（v80-B1）：机构/游资/庄家三张卡，模型不回就不推 ——
-    if slot in ('open', 'pmopen', 'preclose'):
+    if slot in ('open', 'pmopen'):
         _lab = {'open': ('🕘', '开盘验证·30分钟定调'),
                 'pmopen': ('🌤️', '午后接力·钱往哪去'),
                 'preclose': ('🌙', '尾盘定调·今晚留不留')}[slot]
