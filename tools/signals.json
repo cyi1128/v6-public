@@ -1557,7 +1557,7 @@
   "name": "麦克奥迪",
   "close": 12.43,
   "pct": 12.39,
-  "next_open_pct": null
+  "next_open_pct": -3.2984714400643655
  },
  {
   "date": "2026-12-25",
@@ -1565,7 +1565,7 @@
   "name": "三川智慧",
   "close": 4.67,
   "pct": 15.02,
-  "next_open_pct": null
+  "next_open_pct": -5.353319057815842
  },
  {
   "date": "2026-12-25",
@@ -1573,7 +1573,7 @@
   "name": "金瑞矿业",
   "close": 12.81,
   "pct": 8.1,
-  "next_open_pct": null
+  "next_open_pct": -4.1373926619828305
  },
  {
   "date": "2026-12-25",
@@ -1581,7 +1581,7 @@
   "name": "海科新源",
   "close": 39.18,
   "pct": 7.25,
-  "next_open_pct": null
+  "next_open_pct": -1.761102603369058
  },
  {
   "date": "2026-12-25",
@@ -1589,7 +1589,7 @@
   "name": "联域股份",
   "close": 70.1,
   "pct": 9.74,
-  "next_open_pct": null
+  "next_open_pct": -7.988587731811691
  },
  {
   "date": "2026-12-25",
@@ -1597,6 +1597,6 @@
   "name": "宏工科技",
   "close": 62.08,
   "pct": 10.76,
-  "next_open_pct": null
+  "next_open_pct": -2.0457474226804107
  }
 ]
