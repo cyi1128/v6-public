@@ -2235,3 +2235,11 @@
 12-28 15:00:38     themetopic| [ext] 同花顺涨停板块第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
 12-28 15:00:38     themetopic| [pulse] 板块榜第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
 12-28 15:00:38     themetopic| SLOT themetopic 构建返回 None，不推送
+12-28 15:00:39 持久化(themetopic)：已推送
+12-28 15:00:39 <<< 完成槽位 themetopic，用时 96.0s
+12-28 15:00:39 >>> 执行槽位 tail3 @ 15:00:39
+12-28 15:00:39 >>> 计划槽时刻 1450（去重键按此生成，防补跑重复推）
+12-28 15:00:39 >>> 预算：LLM 480s / 单模型 180s / 子进程上限 660s
+12-28 15:03:22     tail3| [tail] K线失败 170/170，位置闸可能偏严（数据源异常）
+12-28 15:03:22     tail3| [tail] v7过滤：进 0（A低吸 0 / B二波 0）/ 待判 170（剔除双高超限/近5日超限/K线失败）
+12-28 15:03:22 槽位 tail3 返回码 1
