@@ -1356,5 +1356,6 @@
  "break|2026-12-28|1007": true,
  "idx30|2026-12-28|1008": true,
  "pulse|2026-12-28|1020": true,
- "newsfire|2026-12-28": true
+ "newsfire|2026-12-28": true,
+ "hourly|2026-12-28|11": true
 }
