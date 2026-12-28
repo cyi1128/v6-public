@@ -6298,6 +6298,32 @@ def _concepts_of(code, ttl_min=8):
     return out
 
 
+# 概念暗线统一噪声：宽基/指数、股通/机构筹码、交易事件、风格属性（2026-12-28）
+_CONCEPT_NOISE_KW = (
+    'hs300', '沪深300', '中证', '上证50', '上证180', '深证成指', '深成', '创业板指',
+    '创业板综', '科创50', '科创100', '北证50', '央视50', 'msci', '富时', '标普',
+    '道琼斯', '罗素', 'qfii', '沪股通', '深股通', '北向', '南向', '融资融券', '转融券',
+    '预盈预增', '预增', '预减', '业绩预告', '高送转', '股权转让', '举牌', '增减持',
+    '减持', '增持', '回购', '解禁', '转债', '次新股', '破净', '低价股', '高价股',
+    '小盘', '中盘', '大盘', '价值股', '成长股', '周期股', '股东户数', '股权激励',
+    '员工持股', '专精特新', '注册制', '创投', 'ab股', 'gdr', '机构重仓', '基金重仓',
+    '社保', '养老金', '年金', '证金', '汇金', '做市商', '定增', '增发', '并购重组指数',
+    '昨日涨停', '昨日连板', '昨日触板', '涨停原因',
+)
+
+
+def _concept_is_noise(n):
+    """东财板块名是否为指数/筹码/交易/风格噪声（非产业题材）。短标签才按子串判，避免误杀长句。"""
+    s = str(n or '').strip().lower().rstrip('_').strip()
+    if not s:
+        return True
+    if s.endswith('板块') or s.endswith('风格'):
+        return True
+    if len(s) <= 12 and any(k in s for k in _CONCEPT_NOISE_KW):
+        return True
+    return False
+
+
 def _chain_pick(code, industry='', biz_terms=None):
     """挑今天最强的一条题材腿，并判断它落在链上哪一截。
     ① 概念名与它自己那摊子（主营项目名/行业名）重合 → 判 main，不当暗线；
@@ -30931,6 +30957,7 @@ def _au_card_v2(s_, i):
         _dtags = _zh_dark_text(code, _concept_of(code) or {})
     except Exception:
         _dtags = []
+    _dtags = [t for t in (_dtags or []) if not _concept_is_noise(t)]
     if _dtags:
         _dc = ''.join('<span style="display:inline-block;background:#251e3a;color:#d0bfff;font-size:10.5px;'
                       'padding:1px 6px;border-radius:3px;margin:1px 4px 0 0;line-height:1.35;">%s</span>'
@@ -37989,7 +38016,7 @@ def _zh_dark_text(code, cp):
     out = []
     for s in pick:
         t = s.replace('概念', '').replace('（AIDC）', '').strip()
-        if t and t not in out:
+        if t and t not in out and not _concept_is_noise(t):
             out.append(t[:10])
     return out[:4]
     return '未见明确暗线业务'
@@ -38400,7 +38427,7 @@ KEY_TITLES = ('盘前', '竞价', '午间', '收盘', '启动预警', '外盘窗
 # —— 推送卡主题（2026-11-02 多版可选）——
 # A 曜石黑（纯净深黑，柔和可读）| B 蓝黑科技（深蓝黑+科技亮色）
 # C 深邃暖黑（深底暖调，护眼） | D 极夜护眼（蓝紫深底低对比） | E 浅色（暖白参照）
-PUSH_THEME = 'C'  # 用户选定：C 深邃暖黑（2026-11-02）
+PUSH_THEME = 'F'  # 2026-12-28：F 机构同款浅色（灰蓝页面+白卡+浅彩语义块）；回滚改回 'C'
 _THEMES = {
     'A': {
         '#161b26': '#0f1218', '#17212b': '#151a24', '#1f2635': '#1b212d', '#1c2230': '#1b212d',
@@ -38465,6 +38492,183 @@ _THEMES = {
 }
 
 
+# ============ F 浅色主题：内联颜色自适应浅化（2026-12-28 全局换肤） ============
+# 各槽位自定义深色板有数百个 hex 且互不重叠，枚举必漏；这里按「CSS 属性 + 色相 + 亮度」
+# 统一转换：深底→白/浅彩语义底，深底亮字→同色相加深字，中性深边框→浅灰，
+# 彩色左边条保留色相。A 股红涨绿跌只加深、不反相。半透明(rgba)与阴影不动，避免误伤。
+_LIGHT_PAGE_BG = {'#161b26', '#141210', '#10151f'}  # 仅最外层页面根 → 灰蓝底
+_LIGHT_SOFT_BG = {
+    'red': '#fdf0f0', 'orange': '#fdf3e7', 'gold': '#fbf4e2',
+    'green': '#eafaf1', 'teal': '#e6f7f4', 'blue': '#eaf1ff',
+    'purple': '#f4f0ff', 'pink': '#fdf0f6', 'gray': '#ffffff',
+}
+_LIGHT_HEX_RE = re.compile(r'#[0-9a-fA-F]{3,8}\b')
+_LIGHT_RGB_RE = re.compile(r'rgba?\([^)]*\)')
+_LIGHT_TOK_RE = re.compile(r'#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)')
+
+
+def _lc_parse(tok):
+    """颜色 token -> (r,g,b,a,h,l,s)；半透明/无法解析返回 None（调用方保留原值）。"""
+    t = str(tok or '').strip()
+    try:
+        if t.startswith('#'):
+            hx = t[1:]
+            if len(hx) == 3:
+                hx = ''.join(c * 2 for c in hx)
+            if len(hx) not in (6, 8):
+                return None
+            r, g, b = int(hx[0:2], 16) / 255, int(hx[2:4], 16) / 255, int(hx[4:6], 16) / 255
+            a = int(hx[6:8], 16) / 255 if len(hx) == 8 else 1.0
+        elif t.lower().startswith('rgb'):
+            m = re.match(r'rgba?\(([^)]*)\)', t)
+            if not m:
+                return None
+            parts = [x for x in re.split(r'[,\s/]+', m.group(1).strip()) if x]
+            if len(parts) < 3:
+                return None
+            vals = []
+            for x in parts[:3]:
+                vals.append(float(x[:-1]) / 100 if x.endswith('%') else float(x) / 255)
+            a = float(parts[3]) if len(parts) > 3 else 1.0
+            if a > 1:
+                a /= 100.0
+            r, g, b = vals
+        else:
+            return None
+        if a < 0.99:
+            return None  # 半透明微光/阴影保留
+        import colorsys
+        h, l, s = colorsys.rgb_to_hls(r, g, b)
+        c = max(r, g, b) - min(r, g, b)  # 通道色差(chroma)：区分蓝灰中性面板与真彩色
+        return r, g, b, 1.0, h, l, s, c
+    except Exception:
+        return None
+
+
+def _lc_hue(h, s=None, c=None):
+    if c is not None and c < 0.045:
+        return 'gray'
+    d = h * 360.0
+    if d < 16 or d >= 344:
+        return 'red'
+    if d < 46:
+        return 'orange'
+    if d < 70:
+        return 'gold'
+    if d < 165:
+        return 'green'
+    if d < 200:
+        return 'teal'
+    if d < 255:
+        return 'blue'
+    if d < 290:
+        return 'purple'
+    return 'pink'
+
+
+def _lc_to_hex(h, l, s):
+    import colorsys
+    r, g, b = colorsys.hls_to_rgb(max(0.0, min(1.0, h)),
+                                  max(0.0, min(1.0, l)),
+                                  max(0.0, min(1.0, s)))
+    return '#%02x%02x%02x' % (int(r * 255), int(g * 255), int(b * 255))
+
+
+def _lc_deepen(h, s, l, hue_name, target=0.40):
+    """深底上的亮彩字 → 浅底可读的同色相深色；黄/绿相再压暗一点。"""
+    if hue_name in ('gold', 'orange'):
+        target = 0.36
+    elif hue_name in ('green', 'teal'):
+        target = 0.34
+    elif hue_name == 'red':
+        target = 0.42
+    return _lc_to_hex(h, target, min(0.82, max(0.62, s + 0.12)))
+
+
+def _lightify_color(kind, tok):
+    """kind: bg / fg / border。返回替换后的颜色字符串；不需改则原样返回。"""
+    low = tok.lower()
+    p = _lc_parse(tok)
+    if p is None:
+        return tok
+    _r, _g, _b, _a, h, l, s, c = p
+    if kind == 'bg' and low in _LIGHT_PAGE_BG:
+        return '#e9eef5'  # 仅最外层页面根
+    name = _lc_hue(h, c=c)
+    # 深色 UI 的中性面板多为低色差蓝灰（蓝相且 chroma 低），按中性白卡处理；
+    # 青绿低色差块多为利好/落地语义底，保留浅绿，不并入中性。
+    cool_neutral = name == 'blue' and c < 0.16
+    if kind == 'bg':
+        if l >= 0.86:
+            return tok  # 已是浅底
+        if c < 0.045 or cool_neutral:
+            if l >= 0.72:
+                return tok
+            return '#ffffff' if l < 0.55 else '#eef1f6'
+        if l >= 0.72:
+            return tok
+        # 红/绿/金/紫等低色差暗彩语义底 → 对应浅彩
+        return _LIGHT_SOFT_BG.get(name, '#ffffff')
+    if kind == 'border':
+        if c < 0.10 or cool_neutral:
+            return '#e3e9f3' if l < 0.66 else tok
+        # 彩色边条：偏亮则压到中等深度，保留色相语义（红/绿/金/蓝竖条）
+        if l >= 0.55:
+            return _lc_deepen(h, s, l, name, target=0.52)
+        return tok
+    # fg 文字
+    if c < 0.18 or cool_neutral:
+        if l >= 0.80:
+            return '#1f2a44'
+        if l >= 0.62:
+            return '#3d4a66'
+        if l > 0.22:
+            return '#5b6678'
+        return tok
+    if l >= 0.55:
+        return _lc_deepen(h, s, l, name)
+    return tok
+
+
+def _lightify_decl_value(prop, val):
+    p = prop.lower()
+    if 'shadow' in p:
+        return val  # 阴影不动
+    if 'background' in p:
+        kind = 'bg'
+    elif 'border' in p or 'outline' in p:
+        kind = 'border'
+    elif p == 'color' or p.endswith('-color') or p in ('fill', 'stroke'):
+        kind = 'fg'
+    else:
+        # 其余声明里若混有颜色（如 text-decoration-color 已被 -color 覆盖），按文字处理
+        if _LIGHT_TOK_RE.search(val):
+            kind = 'fg'
+        else:
+            return val
+    return _LIGHT_TOK_RE.sub(lambda m: _lightify_color(kind, m.group(0)), val)
+
+
+def _lightify_html_colors(html):
+    """对所有内联 style 与 bgcolor 做浅色化；不改标签结构与数字。"""
+    def _style_sub(m):
+        body = m.group(1)
+
+        def _decl(dm):
+            prop, val = dm.group(1), dm.group(2)
+            if not _LIGHT_TOK_RE.search(val):
+                return dm.group(0)
+            return '%s:%s' % (prop, _lightify_decl_value(prop, val))
+
+        body2 = re.sub(r'([a-zA-Z-]+)\s*:\s*([^;"]*)', _decl, body)
+        return 'style="%s"' % body2
+
+    html = re.sub(r'style="([^"]*)"', _style_sub, html)
+    html = re.sub(r'bgcolor="([^"]+)"',
+                  lambda m: 'bgcolor="%s"' % _lightify_color('bg', m.group(1)), html)
+    return html
+
+
 def _style_upgrade(html, theme=None):
     """2026-11-02 视觉改版：正文字号升到 14-15px、行高拉大、卡片间距/内边距放宽。
     主题配色由 _THEMES 提供（A曜石黑/B蓝黑科技/C深邃暖黑/D极夜护眼/E浅色）。
@@ -38497,13 +38701,19 @@ def _style_upgrade(html, theme=None):
     # 未显式写行高的 div 统一补 line-height:1.9（长文透气；已有行高的不动）
     html = re.sub(r'<div style="([^"]*)"',
                   lambda m: m.group(0) if 'line-height:' in m.group(1) else '<div style="%s;line-height:1.9"' % m.group(1), html)
-    # 主题配色
-    cmap = _THEMES.get(theme) or _THEMES['A']
+    # 主题配色（F 浅色主题不走旧的深色枚举映射，交给 _lightify_html_colors 自适应）
+    cmap = _THEMES.get(theme) or {}
     for old, new in sorted(cmap.items(), key=lambda kv: -len(kv[0])):
         if old.startswith('color:'):
             html = re.sub(old, new, html)
         else:
             html = re.sub(old + r'(?![0-9a-f])', new, html)
+    if theme == 'F':
+        try:
+            html = _lightify_html_colors(html)
+        except Exception as _le:
+            # 换肤仅为展示层，任何异常都回退原 HTML，绝不阻断推送
+            print('[theme] F lightify failed, fallback unstyled: %s' % str(_le)[:120])
     return html
 
 
@@ -38584,7 +38794,7 @@ def _split_html(html, limit):
     if not m0:
         return [(html, 1, 1)]
     root = m0.group(1)
-    bg = '#141210'
+    bg = '#e9eef5'  # F 浅色主题兜底页底（正常会从根背景提取）
     bm = re.search(r'background(?:-color)?:\s*([^;"\']+)', root)
     if bm:
         bg = bm.group(1).strip()
@@ -38596,7 +38806,7 @@ def _split_html(html, limit):
     n = len(segs)
     out = []
     for i, s in enumerate(segs, 1):
-        head = '' if i == 1 else ('<div style="color:#8b96a8;font-size:12.5px;'
+        head = '' if i == 1 else ('<div style="color:#74809a;font-size:12.5px;'
                                   'margin-bottom:8px;">（续 %d/%d）</div>' % (i, n))
         page = ('<table width="100%%" cellpadding="0" cellspacing="0" border="0" '
                 'bgcolor="%s" style="background:%s;border-radius:12px;border-collapse:separate;">'
@@ -38693,6 +38903,1240 @@ def push(html, title):
             if _i2 < _n2:
                 time.sleep(1.2)
     return ok_all, (msgs[0] if len(msgs) == 1 else '; '.join(msgs))
+
+
+# ==================== 机构调研精选（2026-12-28 新增） ====================
+# 机构调研精选 orgsurvey：披露日聚合 -> 公告纪要正文 -> 硬信息抽取 -> 风险/市值/位置评分 -> 浅色单列卡。
+# 2026-12-28 用户拍板：交易日 21:05 自动一档，深度上限 5 只、无新增深度也发机构热度榜。
+#   云端 V6_SLOT 自动槽：slot_done 当日一次 + org_pushed.json 按 art_code 跨日去重，走 _send_once；
+#   本地手动默认只落 HTML、显式 --send 才单发，且不写线上 slot_done/pushed，避免测试污染去重。
+#   始终不走会强制深色主题的 push()（PUSH_THEME=C 会破坏浅色研报卡）。
+# “送样/在研/洽谈/规划”与“已中标/已量产/已认证”严格分档；诉讼/立案/处罚/退市硬剔除出精选。
+_ORG_DAYS_DEFAULT = 3
+_ORG_RANK_FETCH = 16          # 粗排后抓公告正文/风险的候选上限（TOP5 需更多候选补位，兼顾请求量与墙钟）
+_ORG_RANK_SHOW = 8           # 热度榜最多展示条数
+_ORG_DEADLINE_SEC = 200      # 抓取总墙钟预算，到点用已完成数据出卡（调度子进程硬上限 420s）
+_ORG_TOPN = 5                # 深度卡上限（第 1 只完整要点，第 2 只起精简；硬信息不足按实际数量，不凑数）
+
+_ORG_HARD_NUM = ('中标', '签订', '签署', '合同', '订单', '新签', '在手', '金额', '亿元', '万元',
+                 '营收', '收入', '净利润', '利润', '同比', '增长', '下滑', '下降', '毛利率')
+_ORG_HARD_BIZ = ('客户', '白名单', '认证', '量产', '投产', '交付', '供货', '批量', '产能',
+                 '涨价', '提价', '导入', '定点', '落地', '出货')
+_ORG_DONE_W = ('中标', '签订', '已批量', '批量供货', '量产', '投产', '通过认证', '获批', '交付',
+               '进入', '白名单', '稳定合作', '已供货', '正式合同', '下线', '中标候选人')
+_ORG_EARLY_W = ('送样', '在研', '研发', '洽谈', '意向', '框架', '备忘录', '规划', '争取',
+                '尚未', '起步', '样机', '验证阶段', '有望', '预计', '拟')
+_ORG_FATAL_W = ('立案', '行政处罚', '退市', '重大诉讼', '诉讼', '仲裁', '被执行', '破产',
+                '违规担保', '资金占用', '刑事', '强制平仓')
+# 定期报告/中介法定配套文件：标题里的“资金占用/担保/诉讼”多为例行汇总或核查结论，不是新增违规
+_ORG_ROUTINE_DOC = ('汇总表', '专项报告', '审计报告', '核查意见', '核查报告', '法律意见书',
+                    '半年度报告', '年度报告', '季度报告', '内部控制', '保荐机构', '保荐书')
+_ORG_STRONG_ENFORCE = ('立案', '行政处罚', '处罚决定', '警示函', '刑事', '强制平仓')
+_ORG_REDUCE_W = ('减持计划', '拟减持', '减持股份', '问询函', '关注函', '监管函', '质押',
+                 '预亏', '亏损', '冻结', '担保', '商誉减值')
+_ORG_MITIGATE_W = ('不减持', '终止减持', '提前终止', '减持期届满', '减持完毕', '增持计划', '回购')
+
+
+def _org_num(v):
+    try:
+        if v is None or v == '':
+            return 0.0
+        return float(v)
+    except Exception:
+        return 0.0
+
+
+def _org_http_json(url, referer='https://data.eastmoney.com/', timeout=9):
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        'Referer': referer})
+    raw = urllib.request.urlopen(req, timeout=timeout).read().decode('utf-8', 'ignore')
+    return json.loads(raw)
+
+
+def _org_dparse(s):
+    try:
+        return datetime.strptime(str(s or '')[:10], '%Y-%m-%d')
+    except Exception:
+        return None
+
+
+def _org_aggregate_rows(rows):
+    """把 RPT_ORG_SURVEYNEW 的“一家机构一行”聚合成一场调研。纯函数，便于单测。"""
+    out = {}
+    for x in rows or []:
+        code = str(x.get('SECURITY_CODE') or '').strip()
+        name = str(x.get('SECURITY_NAME_ABBR') or '').strip()
+        if not code or not name or 'ST' in name or '退' in name:
+            continue
+        nd = str(x.get('NOTICE_DATE') or '')[:10]
+        sd = str(x.get('RECEIVE_START_DATE') or '')[:10]
+        ed = str(x.get('RECEIVE_END_DATE') or '')[:10]
+        way = str(x.get('RECEIVE_WAY_EXPLAIN') or '').split(',')[0].strip()
+        key = (code, nd, sd, ed, way)
+        n_sum = _org_num(x.get('SUM'))
+        rec = out.get(key)
+        if rec is None:
+            rec = {'code': code, 'name': name, 'nd': nd, 'sd': sd, 'ed': ed,
+                   'way': way[:14], 'org_n': 0, '_sum': 0.0, '_lines': 0}
+            out[key] = rec
+        rec['_lines'] += 1
+        if n_sum > rec['_sum']:
+            rec['_sum'] = n_sum
+    res = list(out.values())
+    for r in res:
+        r['org_n'] = int(r['_sum']) if r['_sum'] > 0 else r['_lines']
+        r.pop('_sum', None)
+        r.pop('_lines', None)
+    res.sort(key=lambda r: (r.get('org_n', 0), r.get('nd', '')), reverse=True)
+    return res
+
+
+def _org_survey_disclosed(days=3, pages=8):
+    """近 N 个自然日“披露”的机构调研（NOTICE_DATE），不是实际调研日。失败返回 []。"""
+    from urllib.parse import quote
+    floor = (_bj_now().replace(tzinfo=None) - timedelta(days=days)).strftime('%Y-%m-%d')
+    flt = "(NOTICE_DATE>='%s')" % floor
+    rows = []
+    for p in range(1, pages + 1):
+        u = ('https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ORG_SURVEYNEW'
+             '&columns=ALL&source=WEB&client=WEB&pageNumber=%d&pageSize=200'
+             '&sortColumns=NOTICE_DATE&sortTypes=-1&filter=%s'
+             % (p, quote(flt)))
+        try:
+            d = _org_http_json(u)
+            data = ((d.get('result') or {}).get('data')) or []
+        except Exception as e:
+            print('[orgsurvey] list p%d fail: %s' % (p, e))
+            break
+        if not data:
+            break
+        rows.extend(data)
+        if len(data) < 200:
+            break
+    return _org_aggregate_rows(rows)
+
+
+def _org_ann_list(code, page_size=50):
+    """东财公告列表（一次请求同时用于找调研纪要 art_code 与风险标题）。"""
+    u = ('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=%d'
+         '&page_index=1&ann_type=A&client_source=web&f_node=0&s_node=0&stock_list=%s'
+         % (page_size, code))
+    try:
+        d = _org_http_json(u, referer='https://data.eastmoney.com/', timeout=8)
+        lst = ((d.get('data') or {}).get('list')) or []
+    except Exception:
+        return []
+    out = []
+    for x in lst:
+        t = re.sub(r'<[^>]+>', '', str(x.get('title') or '')).strip()
+        t = re.sub(r'^[^:：]{2,10}[:：]', '', t)
+        out.append({'dt': str(x.get('notice_date') or '')[:10],
+                    'title': t, 'ac': str(x.get('art_code') or '')})
+    return out
+
+
+def _org_title_flags(items):
+    """公告标题风险分档。items=[(dt,title)]。
+    fatal=诉讼/立案/处罚/退市等硬剔除；reduce=减持/问询/亏损等标注；mitigate=不减持/终止等缓解。"""
+    fatal, reduce, mitigate = [], [], []
+    for dt, t in items or []:
+        is_routine = any(w in t for w in _ORG_ROUTINE_DOC)
+        hit_fatal = any(w in t for w in _ORG_FATAL_W)
+        # 例行汇总/审计/核查文件豁免，但其中若直接带立案/处罚/警示等强动作仍按风险处理
+        if hit_fatal and is_routine and not any(w in t for w in _ORG_STRONG_ENFORCE):
+            hit_fatal = False
+        if hit_fatal:
+            fatal.append((dt, t))
+        if any(w in t for w in _ORG_MITIGATE_W):
+            mitigate.append((dt, t))
+        elif any(w in t for w in _ORG_REDUCE_W):
+            reduce.append((dt, t))
+    return fatal[:3], reduce[:5], mitigate[:3]
+
+
+def _org_pick_ir_art(anns, nd, sd):
+    """在公告列表里找与披露日/调研日最接近的“投资者关系活动记录表” art_code。"""
+    d_nd, d_sd = _org_dparse(nd), _org_dparse(sd)
+    best, best_gap = None, 99
+    for a in anns or []:
+        t = a.get('title') or ''
+        ac = a.get('ac') or ''
+        if not ac or '投资者关系活动记录表' not in t:
+            continue
+        da = _org_dparse(a.get('dt'))
+        if da is None:
+            continue
+        gaps = []
+        if d_nd:
+            gaps.append(abs((da - d_nd).days))
+        if d_sd:
+            gaps.append(abs((da - d_sd).days))
+        gap = min(gaps) if gaps else 9
+        if gap <= 6 and gap < best_gap:
+            best, best_gap = a, gap
+    return best
+
+
+_ORG_BODY_CACHE_PATH = None
+_ORG_BODY_MEM = None
+
+
+def _org_body_cache_path():
+    global _ORG_BODY_CACHE_PATH
+    if _ORG_BODY_CACHE_PATH is None:
+        import tempfile
+        _ORG_BODY_CACHE_PATH = os.path.join(tempfile.gettempdir(), 'v6_org_body_cache.json')
+    return _ORG_BODY_CACHE_PATH
+
+
+def _org_body_cache_load():
+    """正文按 art_code 缓存到 TEMP（公告正文不变），丢数/脏 JSON 回退空 dict。不写仓库目录。"""
+    global _ORG_BODY_MEM
+    if _ORG_BODY_MEM is not None:
+        return _ORG_BODY_MEM
+    _ORG_BODY_MEM = {}
+    try:
+        with open(_org_body_cache_path(), encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            _ORG_BODY_MEM = {str(k): str(v) for k, v in d.items() if v}
+    except Exception:
+        _ORG_BODY_MEM = {}
+    return _ORG_BODY_MEM
+
+
+def _org_body_cache_put(ac, body):
+    if not ac or not body:
+        return
+    c = _org_body_cache_load()
+    c[ac] = body
+    try:
+        if len(c) > 120:   # 简单上限，丢弃最早写入的条目
+            for k in list(c.keys())[:-120]:
+                c.pop(k, None)
+        tmp = _org_body_cache_path() + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(c, f, ensure_ascii=False)
+        os.replace(tmp, _org_body_cache_path())
+    except Exception:
+        pass
+
+
+def _org_dedup_sentences(body):
+    seen, uniq = set(), []
+    for s in re.split(r'(?<=[。；;？?])', body or ''):
+        k = re.sub(r'\s+', '', s)[:40]
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        uniq.append(s.strip())
+    return ' '.join(uniq)
+
+
+# 公告 HTML 压平后混入的固定页眉/栏目标题词（仅删这些无信息量标签，不动公司实质表述）
+_ORG_BOILERPLATE = (
+    '投资者关系活动主要内容介绍', '投资者关系活动记录表', '主要内容介绍',
+    '投资者关系活动', '记录表',
+)
+
+
+def _org_clean_text(txt):
+    """去标签后的正文清洗：删固定栏目词；合并相邻中文之间的断词空格
+    （HTML 表格压平会把“分别”打断成“分 栏目词 别”）；保留数字与单位间空格。"""
+    if not txt:
+        return ''
+    for w in sorted(_ORG_BOILERPLATE, key=len, reverse=True):
+        txt = txt.replace(w, ' ')
+    txt = re.sub(r'(?<=[一-鿿])\s+(?=[一-鿿])', '', txt)
+    txt = re.sub(r'\s+', ' ', txt).strip()
+    return txt
+
+
+def _org_notice_body(ac, maxpage=5):
+    """公告 HTML 正文翻页拼接，按句去重。正文域名偶发连接重置：单页重试1次+退避，翻页限速；
+    成功结果按 art_code 缓存。失败返回 ''（调用方降级为“无正文”，不阻断整卡）。"""
+    if not ac:
+        return ''
+    cache = _org_body_cache_load()
+    if cache.get(ac):
+        return _org_clean_text(cache[ac])
+    chunks = []
+    got_any = False
+    for pg in range(1, maxpage + 1):
+        u = ('https://np-cnotice-stock.eastmoney.com/api/content/ann?art_code=%s'
+             '&client_source=web&page_index=%d' % (ac, pg))
+        d = None
+        for attempt in range(2):
+            try:
+                d = _org_http_json(u, referer='https://data.eastmoney.com/', timeout=8)
+                break
+            except Exception as e:
+                if attempt == 0:
+                    time.sleep(1.3)
+                    continue
+                print('[orgsurvey] body %s p%d fail: %s' % (ac, pg, repr(e)[:120]))
+                d = None
+        if d is None:
+            break
+        htmlc = str(((d.get('data') or {}).get('notice_content')) or '')
+        if not htmlc:
+            break
+        txt = re.sub(r'<[^>]+>', ' ', htmlc)
+        txt = txt.replace('&nbsp;', ' ').replace('&amp;', '&').replace('&lt;', '<').replace('&gt;', '>')
+        txt = _org_clean_text(txt)
+        if not txt:
+            break
+        got_any = True
+        chunks.append(txt)
+        if len(txt) < 240:
+            break
+        time.sleep(0.4)   # 翻页限速，降低触发正文域名反爬重置
+    body = _org_dedup_sentences(_org_clean_text(' '.join(chunks)))
+    if body and got_any:
+        _org_body_cache_put(ac, body)
+    return body
+
+
+def _org_sent_stage(s):
+    done = any(w in s for w in _ORG_DONE_W)
+    early = any(w in s for w in _ORG_EARLY_W)
+    if done and early:
+        return 'mix'
+    if done:
+        return 'done'
+    if early:
+        return 'early'
+    return ''
+
+
+def _org_strip_qa_prefix(s):
+    """Q&A 按句号切句后，“编号+投资者提问…回答：”可能和公司答复落在同一句，
+    截到首个回答标记之后，避免核心框/要点以“5. 请介绍一下…”开头。只去前缀，不动数字。"""
+    s = str(s or '')
+    m = re.match(
+        r'^\s*\d+\s*[.、]?\s*(?:投资者)?\s*(?:提问|请问|请介绍|问|问题)?[\s\S]*?'
+        r'(?:回答|答复|回复|答)\s*[：:]\s*', s)
+    if m and m.end() < len(s):
+        return s[m.end():]
+    m2 = re.search(r'[？?]\s*(?:回答|答复|回复|答)\s*[：:]\s*', s)
+    if m2 and re.search(r'请问|请介绍|能否|是否|如何|怎么', s[:m2.start()]):
+        return s[m2.end():]
+    return s
+
+
+def _org_pick_points(body, limit=6):
+    """从纪要正文挑信息密度最高的公司原句，保持原文期间口径，不改写数字。"""
+    if not body:
+        return []
+    cands = []
+    seen = set()
+    for raw in re.split(r'(?<=[。；;？?])', body):
+        s = re.sub(r'\s+', ' ', raw).strip(' 　\t')
+        # 去掉问答角色前缀，避免“答：xxx”和“xxx”被当成两句、重复指纹不一致
+        s = re.sub(r'^(投资者|公司)?\s*(提问|问题|答复|回答|问|答|Q|A)\s*[：:]\s*', '', s)
+        # 去掉业绩说明会常见称呼语（“尊敬的投资者，您好！”）
+        s = re.sub(r'^(尊敬的)?(各位)?投资者(朋友)?[，,、\s]*(您好|大家好)?[！!。\s]*', '', s)
+        s = re.sub(r'^(您好|大家好)[，,！!。\s]*', '', s)
+        s = _org_strip_qa_prefix(s)
+        if len(s) < 14 or len(s) > 240:
+            continue
+        key = re.sub(r'\s+', '', s)[:34]
+        if key in seen:
+            continue
+        seen.add(key)
+        # 投资人提问不算证据：典型提问句直接跳过，只保留公司答复（陈述/数字句）
+        if ('？' in s or s.endswith('?')) and any(
+                w in s for w in ('请问', '能否', '是否', '吗', '如何', '怎么', '哪些', '多少', '几何')):
+            continue
+        if any(h in s for h in ('感谢您的关注', '谢谢关注', '敬请投资者注意投资风险')) and not re.search(r'\d', s):
+            continue
+        score = 0
+        if re.search(r'\d', s):
+            score += 3
+        score += 2 * sum(w in s for w in _ORG_HARD_NUM)
+        score += 2 * sum(w in s for w in _ORG_HARD_BIZ)
+        stage = _org_sent_stage(s)
+        if stage in ('done', 'mix'):
+            score += 3
+        elif stage == 'early':
+            score += 2   # 阶段信息（送样/洽谈/规划）本身要保留并打标；兑现度在总评分层降权
+        # 只有年份/定性词、没有金额/百分比/倍数等实质计量的“正确的废话”降权
+        _has_measure = bool(re.search(r'\d+(?:\.\d+)?\s*(?:亿|万|%|％|个百分点|元|倍|家|名)', s))
+        if not _has_measure and re.search(
+                r'战略方针|持续推进|进一步|有效性|持续性|增速|提速|展望|经营计划|未来发展|稳步', s):
+            score -= 4
+        if score < 5:
+            continue
+        cands.append((score, s, stage))
+    top = sorted(range(len(cands)), key=lambda i: -cands[i][0])[:limit]
+    top.sort()
+    out = []
+    for i in top:
+        _, s, stage = cands[i]
+        if len(s) > 185:
+            s = s[:185].rstrip('，、；,') + '…'
+        out.append({'txt': s, 'stage': stage})
+    return out
+
+
+# ---------- 重点标注：句内高亮 / 关键数字格 / 核心句 / 硬催化（只抽取原文，不造数字） ----------
+_ORG_HL_NUM_RE = re.compile(r'\d+(?:\.\d+)?\s*(?:%|％|个百分点|亿元|亿|万元|万|倍|家|名)')
+_ORG_HL_DONE_W = ('中标', '签订', '签约', '量产', '投产', '通过认证', '获批', '交付',
+                  '进入白名单', '批量', '落地', '投产', '回购', '增长')
+_ORG_HL_EARLY_W = ('规划', '拟', '送样', '洽谈', '意向', '框架', '目标', '争取', '尚在',
+                   '在研', '预计', '有望', '风险', '不确定', '尚未', '起步', '论证')
+_ORG_HL_RE = re.compile(
+    r'((?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*'
+    r'(?:%|％|个百分点|亿美元|亿港元|亿人民币|亿元|万美元|万元|亿|万|倍|家|名))'
+    r'|(' + '|'.join(sorted(set(_ORG_HL_DONE_W), key=len, reverse=True)) + r')'
+    r'|(' + '|'.join(sorted(set(_ORG_HL_EARLY_W), key=len, reverse=True)) + r')')
+
+_ORG_KPI_NUM_RE = re.compile(
+    r'(\d+(?:\.\d+)?)\s*(%|％|个百分点|亿美元|亿港元|亿人民币|亿元|万美元|万元|亿|万|倍)')
+_ORG_KPI_LABELS = ('新签合同额', '两网新签', '新签合同', '合同金额', '合同额', '中标金额',
+                   '中标', '营业收入', '营收', '归母净利润', '扣非归母净利润', '扣非净利润',
+                   '扣非', '净利润', '在手订单', '订单金额', '订单', '产能', '产量', '销量',
+                   '毛利率', '份额', '同比增长', '增速', 'CAGR', '回购金额', '回购', '投资额', '募资')
+_ORG_Q_W = r'(?:前三季度|第[一二三四1-4]季度|[一二三四1-4]季度)'
+_ORG_PERIOD_RE = re.compile(
+    r'(20\d{2}\s*年(?:%s|上半年|下半年|全年)?|%s|上半年|下半年|全年|报告期)'
+    % (_ORG_Q_W, _ORG_Q_W))
+_ORG_KPI_NEG = ('下降', '减少', '同比降', '下滑', '降低', '亏损', '-')
+_ORG_KPI_POS = ('增长', '提升', '中标', '新签', '签订', '同比增', '突破', '盈利')
+_ORG_STRONG_ACT = ('中标', '签订', '签约', '新签', '量产', '投产', '通过认证', '获批', '交付',
+                   '进入白名单', '批量供货', '批量', '在手订单')
+
+
+def _org_hl(txt):
+    """把原句中的数字/落地词/规划风险词包成彩色加粗。先按纯文本切分并转义，
+    标签最后生成，避免正则匹配到 HTML 属性里的数字。"""
+    s = str(txt or '')
+    out, last = [], 0
+    for m in _ORG_HL_RE.finditer(s):
+        out.append(_esc(s[last:m.start()]))
+        frag = _esc(m.group(0))
+        if m.group(1):
+            col, fw = '#16233f', 900      # 数字：深蓝重粗
+        elif m.group(2):
+            col, fw = '#1d4ed8', 800      # 落地/增长动作：蓝
+        else:
+            col, fw = '#d97706', 800      # 规划/风险/不确定：橙
+        out.append('<b style="color:%s;font-weight:%d;">%s</b>' % (col, fw, frag))
+        last = m.end()
+    out.append(_esc(s[last:]))
+    return ''.join(out)
+
+
+_ORG_KPI_SEP_RE = re.compile(r'[。；;！？?，,、：:]')
+_ORG_KPI_TARGET_W = ('目标', '规划', '拟', '争取', '有望', '意向', '框架', '预计',
+                     '不低于', '不超过', '远期')
+
+
+def _org_kpi_seg(s, mstart):
+    """数字所在的最小片段：从上一个标点/分隔符之后开始，避免跨过逗号、顿号
+    把前面并列的指标名错配给当前数字（如“营收、归母、扣非增速分别为18%、30%、21%”）。"""
+    cuts = [mm.end() for mm in _ORG_KPI_SEP_RE.finditer(s[:mstart])]
+    return s[(cuts[-1] if cuts else 0):mstart]
+
+
+def _org_kpi_period(s, mstart):
+    """期间只认数字局部：优先数字之前 30 字内最近的期间（如“第三季度收入…22%”），
+    其次数字后 16 字；不再回退搜全句，避免把后一句的“前三季度”贴到单季数上。"""
+    before = s[max(0, mstart - 30):mstart]
+    bms = list(_ORG_PERIOD_RE.finditer(before))
+    if bms:
+        return re.sub(r'\s+', '', bms[-1].group(1))
+    after = s[mstart:mstart + 16]
+    am = _ORG_PERIOD_RE.search(after)
+    return re.sub(r'\s+', '', am.group(1)) if am else ''
+
+
+def _org_kpi_label(s, mstart):
+    """只在数字所在的紧邻片段内找指标词；期间优先取数字局部窗口。返回(标签, 命中指标)。"""
+    seg = _org_kpi_seg(s, mstart)
+    hits = [w for w in _ORG_KPI_LABELS if w in seg]
+    lab = max(hits, key=len) if hits else ''
+    per = _org_kpi_period(s, mstart)
+    if per and lab:
+        label = per + '·' + lab
+    elif per:
+        label = per
+    elif lab:
+        label = lab
+    else:
+        label = '原文口径'
+    return label[:15], lab
+
+
+def _org_kpi_is_target(s, m):
+    """规划/目标角标只看该数字局部语境，不能因整句别处“在研”就把已发生财务数标成未兑现。"""
+    win = s[max(0, m.start() - 12):m.end() + 12]
+    return any(w in win for w in _ORG_KPI_TARGET_W)
+
+
+def _org_kpi_fmt_value(num, unit):
+    """KPI 数值展示：整数部分补千分位（93272.51 -> 93,272.51），单位原样（含亿美元等币种）。"""
+    if '.' in num:
+        ip, fp = num.split('.', 1)
+    else:
+        ip, fp = num, None
+    try:
+        ip = format(int(ip), ',')
+    except Exception:
+        pass
+    return ip + ('.' + fp if fp is not None else '') + unit
+
+
+def _org_kpis(points, limit=6):
+    """抽关键数字格，宁缺毋滥：
+    - 金额（亿/万，含美元/港元币种）指标紧邻、可靠性高，每句最多2个；
+    - 比率/倍数仅在“单一数值 + 紧邻片段有明确指标”时抽取；
+    - “分别为 A%、B%、C%”多值并列枚举无法自动配对指标，整组比率不拆格；
+    - 规划/目标按数字局部词判定 target，与涨跌色分开。不做跨期计算。"""
+    kpis, seen = [], set()
+    for p in (points or []):
+        raw = p.get('txt', '') if isinstance(p, dict) else str(p)
+        # 千分位逗号是数字的一部分（93,272.51万元）。归一化后再切片段/配标签，
+        # 否则会被片段分隔正则切断，只保留逗号后的 272.51，造成数量级错误。原文展示不受影响。
+        s = re.sub(r'(?<=\d),(?=\d{3}(?:\.\d+)?(?!\d))', '', raw)
+        ms = list(_ORG_KPI_NUM_RE.finditer(s))
+        if not ms:
+            continue
+        money = [m for m in ms if ('亿' in m.group(2) or '万' in m.group(2))]
+        picks = []
+        if money:
+            picks = money[:2]
+        else:
+            pcts = re.findall(r'\d+(?:\.\d+)?\s*(?:%|％)', s)
+            enum_multi = ('分别' in s or '依次' in s) and len(pcts) >= 2
+            if enum_multi:
+                continue
+            for m in ms[:1]:
+                seg = _org_kpi_seg(s, m.start())
+                if re.search(r'\d+(?:\.\d+)?\s*(?:%|％|亿|万元?|倍)', seg):
+                    continue   # 同片段前面还有计量值（非年份），并列中后段无法可靠对应指标
+                _, lab = _org_kpi_label(s, m.start())
+                if not lab:
+                    continue   # 比率没有紧邻明确指标就不硬贴标签
+                picks.append(m)
+        for m in picks:
+            val = _org_kpi_fmt_value(m.group(1), m.group(2).replace('％', '%'))
+            if val in seen:
+                continue
+            seen.add(val)
+            label, _ = _org_kpi_label(s, m.start())
+            win = s[max(0, m.start() - 8):m.end() + 8]
+            if any(w in win for w in _ORG_KPI_NEG):
+                tone = 'down'
+            elif any(w in win for w in _ORG_KPI_POS):
+                tone = 'up'
+            else:
+                tone = 'flat'
+            kpis.append({'value': val, 'label': label,
+                         'target': _org_kpi_is_target(s, m), 'tone': tone})
+            if len(kpis) >= limit:
+                return kpis
+    return kpis
+
+
+def _org_core(points):
+    """选最硬的一句做顶部核心重点：已落地/进展 + 强动作 + 计量。纯规则，不做模型改写。"""
+    best, best_sc = None, -1
+    for p in (points or []):
+        s = p.get('txt', '') if isinstance(p, dict) else str(p)
+        stage = p.get('stage', '') if isinstance(p, dict) else ''
+        if len(s) < 12:
+            continue
+        money = bool(re.search(r'\d+(?:\.\d+)?\s*(?:亿|万|%|％|倍)', s))
+        act = sum(w in s for w in _ORG_STRONG_ACT)
+        sc = (10 if stage in ('done', 'mix') else 4) + act * 3 + (4 if money else 0)
+        if sc > best_sc:
+            best_sc, best = sc, {'txt': s, 'stage': stage}
+    return best if best_sc >= 12 else None
+
+
+def _org_catalyst(points):
+    """硬催化：强经营动作与金额/比率在同一句共现（中标+金额、签订+金额、量产+数据等）。
+    返回 0..8 的评分加成，让有真实订单/量产证据的票不被常规业绩说明会票压过。"""
+    n = 0
+    for p in (points or []):
+        s = p.get('txt', '') if isinstance(p, dict) else str(p)
+        if (any(w in s for w in _ORG_STRONG_ACT)
+                and re.search(r'\d+(?:\.\d+)?\s*(?:亿|万|%|％|倍)', s)):
+            n += 1
+    return min(8, n * 3)
+
+
+def _org_prescore(n_org, flowcap, pct):
+    """抓正文前的粗排分：机构热度分档 + 市值适配 + 当日位置（追高降权）。
+    机构数封顶 25 分，避免千亿巨头靠参会机构数把中小盘硬信息票挤出扫描配额。"""
+    s = 0
+    if n_org >= 50:
+        s += 25
+    elif n_org >= 20:
+        s += 19
+    elif n_org >= 10:
+        s += 13
+    elif n_org >= 5:
+        s += 8
+    else:
+        s += 4
+    if 30 <= flowcap <= 150:
+        s += 12
+    elif (20 <= flowcap < 30) or (150 < flowcap <= 300):
+        s += 7
+    elif flowcap > 0:
+        s += 3
+    if -3 <= pct <= 4:
+        s += 8
+    elif 4 < pct < 7:
+        s += 3
+    elif pct >= 7:
+        s -= 10   # 当日已大涨，不追高
+    return s
+
+
+def _org_score(n_org, n_pts, body, flowcap, pct, n_warn):
+    """0-100 软评分。致命风险不在这里（调用方直接淘汰）；市值/涨幅为软标签，不硬删。"""
+    score = _org_prescore(n_org, flowcap, pct)
+    if n_pts >= 6:
+        score += 24
+    elif n_pts >= 4:
+        score += 19
+    elif n_pts >= 2:
+        score += 13
+    else:
+        score += 7
+    n_num = sum(w in body for w in _ORG_HARD_NUM)
+    n_biz = sum(w in body for w in _ORG_HARD_BIZ)
+    score += min(14, n_num * 2) + min(10, n_biz * 2)
+    n_done = sum(w in body for w in _ORG_DONE_W)
+    n_early = sum(w in body for w in _ORG_EARLY_W)
+    score += min(8, n_done * 2)
+    if n_early > n_done and n_done == 0:
+        score -= 6   # 只有规划/送样、没有落地动作，降低“兑现度”分
+    score -= 6 * max(0, n_warn)
+    return max(0, min(100, score))
+
+
+_ORG_THEME_BAD_KW = (
+    '融资融券', '转融券', '沪股通', '深股通', '港股通', '沪港通', 'MSCI', '富时', '标普', '道琼斯',
+    'QFII', '社保', '养老金', '年金', '保险重仓', '基金重仓', '券商重仓', '信托重仓', '机构重仓',
+    '基金减仓', '基金加仓', '重仓', '减仓', '加仓', '证金', '汇金', '北向', '南向',
+    '业绩预增', '业绩预降', '业绩预亏', '业绩预升', '预盈', '预亏', '预增', '预减', '高送转', '送转',
+    '股权转让', '举牌', '减持', '增持', '回购', '解禁', '转债', '可转债', '次新股', 'ST板块', '退市',
+    '破净', '低价股', '高价股', '微盘股', '小盘股', '中盘股', '大盘股', '小盘价值', '小盘成长',
+    '大盘价值', '大盘成长', '价值股', '成长股', '百元股', '股东户数', '户数减少', '户数增加',
+    '沪深300', '中证', '上证50', '上证180', '深证成指', '创业板综', '科创50', '央视50',
+    'AB股', 'B股', 'AH股', 'GDR', '专精特新', '注册制', '创投', '股权激励', '员工持股',
+    '做市商', '做市股', '增发', '定增', '预案', '并购重组', '指数',
+    '股权集中', '股权分散', '股权登记', '深成', '沪深', '创业板指', '北证50', '科创100')
+
+# 最宽一级行业名（多为 2 字），信息密度低；仅按全名精确剔除，避免误杀“电子化学品”等细分
+_ORG_THEME_FLAT = {
+    '电子', '电力', '机械', '化工', '医药', '生物', '汽车', '银行', '证券', '保险',
+    '食品', '饮料', '计算机', '通信', '传媒', '军工', '有色', '钢铁', '煤炭', '石油',
+    '家电', '建材', '建筑', '地产', '农业', '纺织', '轻工', '商贸', '交运', '公用事业'}
+
+# 2 字词干匹配时的通用后缀/泛词：这些命中不能证明题材与本次调研相关
+_ORG_THEME_GENERIC = {
+    '设备', '技术', '系统', '电子', '科技', '产业', '行业', '概念', '股份', '公司',
+    '材料', '服务', '制造', '能源', '板块', '指数', '零部件', '自动化', '解决方案'}
+
+
+def _org_theme_bad(nm):
+    """地域/互联互通/机构持仓/业绩预告/增减持/筹码风格/指数成分等不是产业题材，不做 chips。"""
+    n = str(nm or '').strip()
+    if not n or n.endswith('板块'):   # 东财地域与风格板块多以“板块”结尾（河北板块、ST板块）
+        return True
+    if n in _ORG_THEME_FLAT:
+        return True
+    return any(k in n for k in _ORG_THEME_BAD_KW)
+
+
+def _org_theme_core(nm):
+    return re.sub(r'(概念股|概念|板块|产业|指数|题材)$', '', str(nm or '')).strip()
+
+
+def _org_theme_rel(nm, core, txt):
+    """题材与本次纪要的相关档：全名连续命中 3 > 去后缀核心命中 2 >
+    有区分度的 2 字行业词干命中 1 > 不相关 0。长行业名（如电网自动化设备）
+    口语正文里不会全名出现，靠“电网”这类词干也能判相关，避免被短泛概念压过。"""
+    if not txt:
+        return 0
+    if nm and nm in txt:
+        return 3
+    if core and core in txt:
+        return 2
+    if core and len(core) >= 2:
+        for i in range(len(core) - 1):
+            g = core[i:i + 2]
+            if g in _ORG_THEME_GENERIC:
+                continue
+            if g in txt:
+                return 1
+    return 0
+
+
+def _org_theme_grams(core):
+    """去掉设备/自动化/系统等通用后缀后取 2 字产业词干，用于把同一产业链
+    的长短板块名（电网概念/电网设备/电网自动化设备/智能电网）聚成一组。"""
+    stem = str(core or '')
+    for w in _ORG_THEME_GENERIC:
+        stem = stem.replace(w, '')
+    src = stem if len(stem) >= 2 else str(core or '')
+    gs = {src[i:i + 2] for i in range(len(src) - 1)}
+    return {g for g in gs if g not in _ORG_THEME_GENERIC}
+
+
+def _org_themes(code, text='', limit=4):
+    """机构卡题材 chips：只取东财真实所属概念/行业板块（_concepts_of，非 F10 经营范围）。
+    - 剔除地域/互联互通/重仓/业绩/增减持/筹码风格等统计与资金属性标签；
+    - 与本次调研纪要正文相关的组排前（全名 > 核心词 > 2 字词干）；
+    - 同一产业词干的长短板块名聚为一组，组内保留名字最具体（最长）的一个，
+      避免“电网概念/电网设备/电网自动化设备”重复占格；接口失败或为空不硬凑。"""
+    try:
+        cons = _concepts_of(code) or []
+    except Exception:
+        cons = []
+    txt = re.sub(r'\s+', '', str(text or ''))
+    groups = []
+    for idx, cv in enumerate(cons):
+        nm = str(cv[0] if isinstance(cv, (tuple, list)) else cv).strip()
+        if len(nm) < 2 or _org_theme_bad(nm):
+            continue
+        core = _org_theme_core(nm)
+        if len(core) < 2:
+            continue
+        rel = _org_theme_rel(nm, core, txt)
+        grams = _org_theme_grams(core)
+        placed = None
+        for g in groups:
+            same_root = ((core and (core in g['core'] or g['core'] in core))
+                         or bool(grams & g['grams']))
+            if same_root:
+                placed = g
+                break
+        if placed is None:
+            groups.append({'rel': rel, 'idx': idx, 'nm': nm, 'core': core, 'grams': set(grams)})
+            continue
+        # 同组：板块名更具体（core 更长）优先，其次相关度、东财原序
+        new_key = (len(core), rel, -idx)
+        old_key = (len(placed['core']), placed['rel'], -placed['idx'])
+        if new_key > old_key:
+            placed.update(rel=rel, idx=idx, nm=nm, core=core)
+        placed['grams'] |= grams
+    # 组间：相关度优先 → 代表名更具体 → 东财原序
+    groups.sort(key=lambda g: (-g['rel'], -len(g['core']), g['idx']))
+    return [g['nm'] for g in groups[:limit]]
+
+
+def _org_quote_map(codes):
+    try:
+        return _qt_full_batch(codes) or {}
+    except Exception as e:
+        print('[orgsurvey] quote fail: %s' % e)
+        return {}
+
+
+_ORG_PUSHED_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'org_pushed.json')
+_ORG_PUSHED_KEEP = 600      # 已推 art_code 记录保留上限（默认只回看近 3 日，600 条足够）
+
+
+def _org_load_pushed():
+    """已成功推送的调研纪要 art_code 表（tools/data/org_pushed.json）。脏 JSON/丢数回退空 dict。"""
+    try:
+        with open(_ORG_PUSHED_PATH, 'r', encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return {str(k): (v if isinstance(v, dict) else {}) for k, v in d.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def _org_mark_pushed(keys, deep=None):
+    """发送成功后记录本次深度卡 art_code，并 git 回写（云端每次全新 checkout，必须提交回仓库才能跨 run 去重）。"""
+    keys = [str(k) for k in (keys or []) if k]
+    if not keys:
+        return
+    d = _org_load_pushed()
+    now = _bj_now().strftime('%Y-%m-%d %H:%M')
+    meta = {}
+    for x in (deep or []):
+        ac = x.get('art_code')
+        if ac:
+            meta[str(ac)] = {'code': x.get('code'), 'name': x.get('name'), 'nd': x.get('nd')}
+    for ac in keys:
+        m = meta.get(ac) or {}
+        d[ac] = {'code': m.get('code'), 'name': m.get('name'),
+                 'nd': m.get('nd'), 'push_at': now}
+    if len(d) > _ORG_PUSHED_KEEP:
+        for k in list(d.keys())[:-_ORG_PUSHED_KEEP]:
+            d.pop(k, None)
+    try:
+        os.makedirs(os.path.dirname(_ORG_PUSHED_PATH), exist_ok=True)
+        tmp = _ORG_PUSHED_PATH + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, _ORG_PUSHED_PATH)
+    except Exception as e:
+        print('[orgsurvey] pushed 落盘失败:', e)
+        return
+    try:
+        rel = os.path.relpath(_ORG_PUSHED_PATH, os.getcwd())
+        _git_commit_push(rel, 'update org pushed')
+    except Exception as e:
+        print('[orgsurvey] pushed 回写失败:', e)
+
+
+def _org_filter_new(deep, pushed):
+    """跨日去重：art_code 已成功推过的公司不再进深度卡。
+    返回 (fresh, dup_n, dup_codes)；缺 art_code 的不做去重（保险保留，避免误吞真实新纪要）。"""
+    pushed = pushed or {}
+    fresh, dup_codes, dup_n = [], set(), 0
+    for d in deep:
+        ac = d.get('art_code') or ''
+        if ac and ac in pushed:
+            dup_n += 1
+            dup_codes.add(d.get('code'))
+        else:
+            fresh.append(d)
+    return fresh, dup_n, dup_codes
+
+
+def build_org_survey(days=_ORG_DAYS_DEFAULT, topn=_ORG_TOPN, log=print,
+                     only_new=False, pushed=None):
+    """编排：聚合 -> 行情粗排 -> 公告/正文/风险 -> 评分 -> 选 TOP。返回 (html, info)。
+    only_new=True（云端自动槽）时按 pushed(art_code) 过滤近期已推纪要，并在 info 回传 art_keys。"""
+    deadline = time.time() + _ORG_DEADLINE_SEC
+    recs = _org_survey_disclosed(days)
+    qmap = _org_quote_map([r['code'] for r in recs])
+
+    # 同一公司可能有多场调研：行情/扫描按 code 去重，保留机构最多、披露最新的一场
+    best = {}
+    for r in recs:
+        q = qmap.get(r['code']) or {}
+        r['q'] = q
+        r['fc'] = _org_num(q.get('flowcap'))
+        r['pct'] = _org_num(q.get('pct'))
+        r['pre'] = _org_prescore(r['org_n'], r['fc'], r['pct'])
+        b = best.get(r['code'])
+        if b is None or (r['org_n'], r['nd']) > (b['org_n'], b['nd']):
+            best[r['code']] = r
+    uniq = list(best.values())
+
+    # 热度榜：纯机构参会数，让扎堆的大票露脸（不占深度扫描配额）
+    hot = sorted(uniq, key=lambda r: (r['org_n'], r['nd']), reverse=True)[:_ORG_RANK_SHOW]
+    # 深度池：热度封顶后按市值/位置适配粗排，避免千亿巨头把中小盘硬信息票挤出
+    pool = sorted(uniq, key=lambda r: (r['pre'], r['nd']), reverse=True)[:_ORG_RANK_FETCH]
+
+    scanned, deep, fatal_rows = [], [], []
+    state_by_code = {}
+    for _i, r in enumerate(pool):
+        if _i:
+            time.sleep(0.6)   # 候选间限速，降低公告/正文域名被反爬重置概率
+        if time.time() > deadline:
+            log('[orgsurvey] 达到抓取墙钟，剩余候选未扫描')
+            break
+        code, nd, sd = r['code'], r['nd'], r['sd']
+        anns = _org_ann_list(code)
+        items = [(a['dt'], a['title']) for a in anns]
+        fatal, reduces, mitigates = _org_title_flags(items)
+        art = _org_pick_ir_art(anns, nd, sd)
+
+        row = {'code': code, 'name': r['name'], 'org_n': r['org_n'], 'nd': nd,
+               'way': r['way'], 'pct': r['pct'], 'fc': r['fc'],
+               'state': 'cand', 'note': ''}
+
+        if fatal:
+            r['fatal'] = fatal
+            row['state'] = 'risk'
+            row['note'] = fatal[0][1][:24]
+            fatal_rows.append({'name': r['name'], 'code': code, 't': fatal[0][1], 'dt': fatal[0][0]})
+            scanned.append(row)
+            continue
+
+        body = _org_notice_body(art['ac']) if art else ''
+        points = _org_pick_points(body)
+        r['reduces'] = reduces
+        r['mitigates'] = mitigates
+        if not points:
+            row['state'] = 'no_body'
+            row['note'] = '未取到可解析纪要正文'
+            scanned.append(row)
+            continue
+
+        body_blob = ' '.join(p['txt'] for p in points)
+        score = _org_score(r['org_n'], len(points), body_blob, r['fc'],
+                           _org_num(r['q'].get('pct')), len(reduces))
+        score = max(0, min(100, score + _org_catalyst(points)))
+        deep.append({
+            'art_code': (art or {}).get('ac', ''),
+            'code': code, 'name': r['name'], 'nd': nd, 'sd': sd, 'ed': r['ed'],
+            'way': r['way'], 'org_n': r['org_n'], 'fc': r['fc'],
+            'pct': _org_num(r['q'].get('pct')), 'turn': _org_num(r['q'].get('turn')),
+            'price': _org_num(r['q'].get('price')),
+            'points': points, 'reduces': reduces, 'mitigates': mitigates,
+            'art_title': (art or {}).get('title', ''), 'art_dt': (art or {}).get('dt', ''),
+            'score': score, 'themes': [],
+        })
+        row['state'] = 'deep'
+        row['note'] = '%d个要点' % len(points)
+        scanned.append(row)
+
+    deep.sort(key=lambda x: -x['score'])
+    # 自动槽跨日去重必须在 TOPN 截断之前：已推的票若占着名额，会把当天新纪要挤掉
+    dup_n, dup_codes = 0, set()
+    if only_new:
+        if pushed is None:
+            pushed = _org_load_pushed()
+        deep, dup_n, dup_codes = _org_filter_new(deep, pushed)
+        if dup_n:
+            log('[orgsurvey] 跨日去重跳过近期已推纪要 %d 只' % dup_n)
+    deep = deep[:topn]
+    for d in deep:
+        if time.time() < deadline:
+            _theme_txt = ' '.join(
+                str(p.get('txt', '')) if isinstance(p, dict) else str(p)
+                for p in (d.get('points') or []))
+            d['themes'] = _org_themes(d['code'], _theme_txt)
+
+    # 热度榜按机构数；若该票恰好在深度池被扫描，复用其风险/正文状态，否则标“热度”
+    top_codes = {d['code'] for d in deep}
+    state_by_code = {x['code']: x for x in scanned}
+    rank = []
+    for r in hot:
+        row = state_by_code.get(r['code'])
+        if row is None:
+            row = {'code': r['code'], 'name': r['name'], 'org_n': r['org_n'], 'nd': r['nd'],
+                   'way': r['way'], 'pct': r['pct'], 'fc': r['fc'], 'state': 'hot', 'note': ''}
+        elif row.get('state') == 'deep' and row['code'] in dup_codes:
+            # 抓到正文且达标，但同一份纪要近期已推送：标“已推送”，本次不重复展开
+            row = dict(row)
+            row['state'] = 'pushed'
+        elif row.get('state') == 'deep' and row['code'] not in top_codes:
+            # 抓到正文但因 TOPN 截断未上深度卡：标“纪要”，不冒充最终精选
+            row = dict(row)
+            row['state'] = 'body'
+        rank.append(row)
+    today = _bj_now().strftime('%Y-%m-%d %H:%M')
+    floor_d = (_bj_now().replace(tzinfo=None) - timedelta(days=days)).strftime('%m-%d')
+    html = _org_render(deep, rank, fatal_rows, days, floor_d, today, len(recs), len(scanned),
+                       dup_n=dup_n, fresh_only=only_new)
+    info = {'disclosed': len(recs), 'scanned': len(scanned), 'dup': dup_n,
+            'deep': [(d['code'], d['name'], d['score'], d['org_n']) for d in deep],
+            'art_keys': [d.get('art_code') for d in deep if d.get('art_code')],
+            'art_meta': [{'art_code': d.get('art_code'), 'code': d.get('code'),
+                          'name': d.get('name'), 'nd': d.get('nd')}
+                         for d in deep if d.get('art_code')],
+            'fatal': [(x['code'], x['t'][:30]) for x in fatal_rows]}
+    return html, info
+
+
+# ---------- 渲染（456px 单列、全内联，兼容微信 X5；浅色机构研报风） ----------
+_O_FONT = '-apple-system,BlinkMacSystemFont,"Microsoft YaHei","PingFang SC",sans-serif'
+_O_PAGE = ('max-width:456px;width:100%;background:#e9eef5;padding:14px 0 20px;'
+           'font-family:' + _O_FONT + ';color:#1f2a44;')
+_O_CARD = ('background:#ffffff;border:1px solid #e3e9f3;border-radius:14px;'
+           'padding:16px 16px 14px;margin:0 12px 12px;box-shadow:0 4px 16px rgba(31,52,98,.06);')
+_O_H2 = 'font-size:15px;font-weight:900;color:#16233f;margin:2px 0 10px;padding-left:9px;border-left:4px solid #2f6bff;line-height:1.2;'
+_O_META = 'font-size:11.5px;color:#74809a;line-height:1.7;margin-top:5px;'
+_O_PT = 'font-size:12.8px;color:#33415c;line-height:1.78;margin:8px 0;padding-left:10px;border-left:3px solid #cfdcff;'
+_O_TAG_DONE = 'display:inline-block;font-size:10px;font-weight:800;color:#2f6bff;background:#e7f0ff;border-radius:5px;padding:1px 6px;margin-right:6px;'
+_O_TAG_EARLY = 'display:inline-block;font-size:10px;font-weight:800;color:#d97706;background:#fff1de;border-radius:5px;padding:1px 6px;margin-right:6px;'
+_O_TAG_MIX = 'display:inline-block;font-size:10px;font-weight:800;color:#0e8fa0;background:#e0f7fa;border-radius:5px;padding:1px 6px;margin-right:6px;'
+_O_CHIP = 'display:inline-block;font-size:11px;font-weight:700;color:#2f6bff;background:#eaf1ff;border:1px solid #cfdeff;border-radius:20px;padding:2px 10px;margin:6px 6px 0 0;'
+_O_RISK = 'background:#fff7ed;border:1px solid #f6ddc2;border-radius:10px;padding:9px 11px;margin-top:10px;'
+_O_GOOD = 'background:#eefaf2;border:1px solid #cdeed8;border-radius:10px;padding:9px 11px;margin-top:9px;'
+
+
+def _esc(s):
+    from html import escape
+    return escape(str(s if s is not None else ''))
+
+
+def _org_pct_html(pct, size=13):
+    color = '#d63333' if pct >= 0 else '#1f9d55'
+    sign = '+' if pct >= 0 else ''
+    return '<b style="color:%s;font-size:%dpx;">%s%.2f%%</b>' % (color, size, sign, pct)
+
+
+def _org_stage_tag(stage):
+    if stage == 'done':
+        return '<span style="%s">已落地/进展</span>' % _O_TAG_DONE
+    if stage == 'early':
+        return '<span style="%s">规划/送样/洽谈</span>' % _O_TAG_EARLY
+    if stage == 'mix':
+        return '<span style="%s">进展+在研</span>' % _O_TAG_MIX
+    return ''
+
+
+def _org_render(deep, rank, fatal_rows, days, floor_d, today, n_all, n_scan,
+                dup_n=0, fresh_only=False):
+    P = []
+    P.append('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">')
+    P.append('<meta name="viewport" content="width=456,initial-scale=1"></head>')
+    P.append('<body style="margin:0;background:#e9eef5;">')
+    P.append('<table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#e9eef5;"><tr><td align="center">')
+    P.append('<table width="456" cellpadding="0" cellspacing="0" border="0" style="%s">' % _O_PAGE)
+
+    # 头部
+    P.append('<tr><td style="padding:4px 14px 10px;">')
+    P.append('<div style="font-size:21px;font-weight:900;color:#16233f;">机构调研精选</div>')
+    _fresh_note = '｜自动档仅展开首次入选纪要，近期已推不重复' if fresh_only else ''
+    P.append('<div style="font-size:11.5px;color:#74809a;margin-top:5px;line-height:1.7;">'
+             '披露窗口 %s 起近%d日 ｜ 聚合%d场、扫描%d只 ｜ 生成 %s%s<br>'
+             '按“机构热度＋纪要硬信息＋市值位置＋风险”筛选，仅公开纪要整理，不构成投资建议。</div>'
+             % (_esc(floor_d), days, n_all, n_scan, _esc(today), _fresh_note))
+    P.append('</td></tr>')
+
+    if not deep:
+        if dup_n > 0:
+            _empty_h = '今晚没有新增的深度纪要'
+            _empty_b = ('近%d日窗口内评分靠前的调研纪要此前已经推送过，为避免重复今晚不再展开；'
+                        '下方仍是最新机构调研热度榜，仅作观察，不代表推荐。' % days)
+        else:
+            _empty_h = '今日暂无满足条件的深度标的'
+            _empty_b = ('近%d日披露的调研里，没有同时拿到<b>可解析纪要硬信息</b>且未命中诉讼/立案/处罚等风险的票；'
+                        '可能是纪要尚未上线正文、或以程序性交流为主。下方为已扫描的调研热度榜，仅作观察，不代表推荐。' % days)
+        P.append('<tr><td><div style="%s">' % _O_CARD)
+        P.append('<div style="%s">%s</div>' % (_O_H2, _empty_h))
+        P.append('<div style="font-size:12.8px;color:#5a6785;line-height:1.8;">%s</div>' % _empty_b)
+        P.append('</div></td></tr>')
+
+    for idx, d in enumerate(deep):
+        all_pts = d.get('points') or []
+        # 数据层 _org_pick_points 已按信息密度精选并限 6 条，这里完整展示，不再对第 2 只起二次截断
+        pts = all_pts
+        P.append('<tr><td><div style="%s">' % _O_CARD)
+        # 名称行
+        P.append('<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr>')
+        P.append('<td style="vertical-align:middle;">')
+        P.append('<span style="font-size:19px;font-weight:900;color:#16233f;">%s</span>'
+                 '<span style="font-size:12.5px;font-weight:800;color:#2f6bff;background:#eaf1ff;'
+                 'border:1px solid #cfdeff;border-radius:7px;padding:2px 8px;margin-left:8px;">%s</span>'
+                 % (_esc(d['name']), _esc(d['code'])))
+        P.append('</td><td align="right" style="vertical-align:middle;">')
+        if d.get('price'):
+            P.append('<div style="font-size:15px;font-weight:900;color:#16233f;">%.2f</div>' % d['price'])
+        P.append(_org_pct_html(d['pct'], 13))
+        P.append('</td></tr></table>')
+
+        P.append('<div style="%s">' % _O_META)
+        P.append('披露 %s ｜ 调研 %s%s ｜ %s ｜ <b style="color:#3d4a66;">%d家机构</b>'
+                 % (_esc(d['nd']), _esc(d['sd']),
+                    ('~' + _esc(d['ed'])) if d.get('ed') and d['ed'] != d['sd'] else '',
+                    _esc(d['way'] or '调研'), d['org_n']))
+        if d.get('fc'):
+            P.append('<br>流通市值 %.1f 亿%s'
+                     % (d['fc'], (' ｜ 换手 %.1f%%' % d['turn']) if d.get('turn') else ''))
+        P.append('</div>')
+
+        if d.get('themes'):
+            _chips = []
+            for _ti, _t in enumerate(d['themes']):
+                if _ti == 0:
+                    _cs = ('display:inline-block;font-size:11px;font-weight:800;color:#fff;'
+                           'background:#2f6bff;border:1px solid #2f6bff;border-radius:20px;'
+                           'padding:2px 10px;margin:6px 6px 0 0;')
+                else:
+                    _cs = _O_CHIP
+                _chips.append('<span style="%s">%s</span>' % (_cs, _esc(_t)))
+            P.append('<div>%s</div>' % ''.join(_chips))
+
+        core = _org_core(all_pts)
+        if core:
+            P.append(
+                '<div style="background:#f2f6ff;border:1px solid #dde7ff;border-left:4px solid #2f6bff;'
+                'border-radius:10px;padding:9px 12px;margin-top:11px;">'
+                '<div style="font-size:10.5px;font-weight:900;color:#2f6bff;letter-spacing:1px;">'
+                '★ 核心重点</div>'
+                '<div style="font-size:12.8px;color:#26344f;line-height:1.75;margin-top:3px;">%s</div>'
+                '</div>' % _org_hl(core['txt']))
+
+        kpis = _org_kpis(all_pts)
+        if kpis:
+            P.append('<div style="margin-top:11px;">')
+            P.append('<div style="font-size:12px;font-weight:900;color:#16233f;margin-bottom:7px;">'
+                     '关键数据<span style="font-size:9.5px;color:#9aa6bf;font-weight:500;">'
+                     '（原文期间，不做跨期计算）</span></div>')
+            for ci in range(0, len(kpis), 3):
+                grp = kpis[ci:ci + 3]
+                P.append('<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr>')
+                for kj, k in enumerate(grp):
+                    if k.get('target'):
+                        bg, bd, vc = '#fff7ed', '#f3d9b8', '#c2620a'
+                        flag = '<div style="font-size:9px;font-weight:800;color:#d97706;margin-bottom:2px;">规划/目标·未兑现</div>'
+                    else:
+                        bg, bd = '#f5f8ff', '#e6edfb'
+                        vc = {'up': '#d63333', 'down': '#1f9d55'}.get(k['tone'], '#16233f')
+                        flag = ''
+                    pad_l = '0' if kj == 0 else '3px'
+                    pad_r = '0' if kj == len(grp) - 1 else '3px'
+                    # 长金额（如 93,272.51万元）按长度缩字号并禁止折行，避免单位“元”孤字换行
+                    _vlen = len(k['value'])
+                    vfs = 16 if _vlen <= 7 else (14.5 if _vlen <= 9 else 13)
+                    P.append(
+                        '<td width="33%%" style="padding:0 %s 6px %s;vertical-align:top;">'
+                        '<div style="background:%s;border:1px solid %s;border-radius:9px;padding:7px 8px;">'
+                        '%s'
+                        '<div style="font-size:%spx;font-weight:900;color:%s;line-height:1.15;'
+                        'white-space:nowrap;">%s</div>'
+                        '<div style="font-size:9.5px;color:#8a97b3;line-height:1.4;margin-top:3px;">%s</div>'
+                        '</div></td>'
+                        % (pad_r, pad_l, bg, bd, flag, vfs, vc,
+                           _esc(k['value']), _esc(k['label'])))
+                for _ in range(3 - len(grp)):
+                    P.append('<td width="33%"></td>')
+                P.append('</tr></table>')
+            P.append('</div>')
+
+        P.append('<div style="%s;margin-top:11px;">纪要要点（公司原文，重点已标色）</div>' % _O_H2)
+        for p in pts:
+            border = '#cfdcff'
+            if p['stage'] == 'early':
+                border = '#f3c98b'
+            elif p['stage'] == 'mix':
+                border = '#9fe0e8'
+            P.append('<div style="%s;border-left-color:%s;">%s%s</div>'
+                     % (_O_PT, border, _org_stage_tag(p['stage']), _org_hl(p['txt'])))
+        if d.get('reduces'):
+            P.append('<div style="%s"><div style="font-size:12.5px;font-weight:900;color:#c2620a;margin-bottom:5px;">'
+                     '⚠ 风险/压力公告（需自行核实）</div>' % _O_RISK)
+            for dt, t in d['reduces'][:3]:
+                P.append('<div style="font-size:11.8px;color:#7a5326;line-height:1.7;">· %s %s</div>'
+                         % (_esc(dt), _esc(t)))
+            P.append('</div>')
+        if d.get('mitigates'):
+            P.append('<div style="%s">' % _O_GOOD)
+            for dt, t in d['mitigates'][:2]:
+                P.append('<div style="font-size:11.8px;color:#2c7a4b;line-height:1.7;">· %s %s</div>'
+                         % (_esc(dt), _esc(t)))
+            P.append('</div>')
+
+        P.append('<div style="font-size:10.5px;color:#9aa6bf;line-height:1.65;margin-top:9px;">'
+                 '来源：%s（%s）。标注“规划/送样/洽谈/在研”的事项尚未形成确定订单与收入；'
+                 '本卡仅为公开调研信息整理，不构成买卖建议。</div>'
+                 % (_esc(d.get('art_title') or '投资者关系活动记录表'), _esc(d.get('art_dt') or d['nd'])))
+        P.append('</div></td></tr>')
+
+    # 热度榜
+    if rank:
+        P.append('<tr><td><div style="%s">' % _O_CARD)
+        P.append('<div style="%s">调研热度榜（参会机构数 TOP%d）</div>' % (_O_H2, len(rank)))
+        P.append('<table width="100%" cellpadding="0" cellspacing="0" border="0">')
+        P.append('<tr style="font-size:10.5px;color:#97a2b8;">'
+                 '<td style="padding:3px 2px;">名称</td><td align="right">机构</td>'
+                 '<td align="right">涨跌</td><td align="right">流通亿</td><td align="right">状态</td></tr>')
+        for r in rank:
+            state_txt = {'deep': '<span style="color:#2f6bff;font-weight:800;">精选</span>',
+                         'body': '<span style="color:#7a869f;">有纪要</span>',
+                         'pushed': '<span style="color:#9aa6bf;font-weight:800;">已推送</span>',
+                         'risk': '<span style="color:#d9534f;font-weight:800;">已过滤</span>',
+                         'no_body': '<span style="color:#a3adc2;">纪要暂缺</span>',
+                         'hot': '<span style="color:#8a97b3;">热度</span>',
+                         'cand': '<span style="color:#a3adc2;">—</span>'}.get(r['state'], '—')
+            P.append('<tr style="border-top:1px solid #eef1f7;font-size:12px;">')
+            P.append('<td style="padding:6px 2px;color:#22304f;font-weight:700;">%s '
+                     '<span style="color:#9aa6bf;font-weight:500;font-size:10.5px;">%s</span></td>'
+                     % (_esc(r['name']), _esc(r['code'])))
+            P.append('<td align="right" style="padding:6px 2px;color:#3d4a66;font-weight:800;">%d</td>' % r['org_n'])
+            P.append('<td align="right" style="padding:6px 2px;">%s</td>' % _org_pct_html(r['pct'], 11.5))
+            P.append('<td align="right" style="padding:6px 2px;color:#6b7790;">%.0f</td>' % r['fc'] if r['fc']
+                     else '<td align="right" style="padding:6px 2px;color:#c2cad8;">-</td>')
+            P.append('<td align="right" style="padding:6px 2px;font-size:10.5px;">%s</td>' % state_txt)
+            P.append('</tr>')
+        P.append('</table>')
+        P.append('<div style="font-size:10.5px;color:#9aa6bf;line-height:1.65;margin-top:8px;">'
+                 '热度榜为机构参会口径，未逐一抓取正文；标“精选/有纪要/已过滤/纪要暂缺”的来自深度候选池（本轮扫描 %d 只）。'
+                 '“已过滤”为命中诉讼/立案/处罚/退市等标题，按纪律不进精选；“纪要暂缺”为未匹配到纪要或正文接口临时取数失败，不代表公司无价值，可稍后重跑。</div>'
+                 % n_scan)
+        P.append('</div></td></tr>')
+
+    if fatal_rows:
+        P.append('<tr><td><div style="margin:0 12px 12px;font-size:10.8px;color:#a86b6b;line-height:1.7;'
+                 'background:#fdf1f1;border:1px solid #f3d4d4;border-radius:10px;padding:9px 12px;">'
+                 '排雷提示（未入选）：%s</div></td></tr>'
+                 % _esc('；'.join('%s %s' % (x['name'], x['t'][:18]) for x in fatal_rows[:3])))
+
+    P.append('<tr><td style="padding:2px 16px;font-size:10.5px;color:#9aa6bf;line-height:1.7;">'
+             '数据来源：东方财富数据中心机构调研（按披露日 NOTICE_DATE 聚合，SUM 为场次机构数）、'
+             '上市公司公告正文与标题、腾讯行情。披露日与实际调研日可能不同；机构数为参会口径，不等于买入建议。'
+             '本卡为公开信息自动整理，市场有风险，决策需结合定期报告与自身风险承受能力。</td></tr>')
+
+    P.append('</table></td></tr></table></body></html>')
+    return ''.join(P)
+
+
+def _org_manual_main(argv=None):
+    """手动入口：python cloud_daily_review.py orgsurvey [--days N] [--send]。
+    默认只把 HTML 写到 ORG_OUT 或当前目录，不发微信、不写仓库 data。"""
+    argv = list(argv or [])
+    days = _ORG_DAYS_DEFAULT
+    if '--days' in argv:
+        try:
+            days = int(argv[argv.index('--days') + 1])
+        except Exception:
+            pass
+    do_send = '--send' in argv
+    out = os.environ.get('ORG_OUT') or os.path.join(os.getcwd(), 'orgsurvey_preview.html')
+    try:
+        html, info = build_org_survey(days=days)
+    except Exception as e:
+        import traceback
+        html = ('<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:24px;">'
+                '<h3>机构调研精选生成失败</h3><pre>%s</pre></body>' % _esc(traceback.format_exc()[-1500:]))
+        info = {'error': str(e)}
+    with open(out, 'w', encoding='utf-8') as f:
+        f.write(html)
+    print('[orgsurvey] saved=%s len=%d info=%s' % (out, len(html), json.dumps(info, ensure_ascii=False)[:900]))
+    if do_send:
+        if not PUSHPLUS_TOKEN:
+            print('[orgsurvey] --send 但无 PUSHPLUS_TOKEN，跳过发送（HTML 已落盘）')
+        else:
+            title = '【机构调研精选】%s 深度%d只' % (_bj_now().strftime('%m-%d'), len(info.get('deep') or []))
+            ok, msg = _send_once(html, title)
+            print('[orgsurvey] send ok=%s msg=%s' % (ok, msg))
+
+
+def _org_auto_main():
+    """云端 21:05 自动槽（V6_SLOT=orgsurvey）。交易日由 __main__ 分发处把关。
+    - slot_done 保证当天只跑一次（成功才写键；失败留给补跑窗）；
+    - build(only_new=True) 按 org_pushed.json 的 art_code 跨日去重；
+    - 无新增深度也发送热度榜（用户 2026-12-28 拍板）；
+    - 聚合 0 场/构建异常视为取数失败，不发空卡、不写当日键，交给调度器补跑。
+    返回 True/False 作为进程退出码依据。"""
+    key = _slot_key('orgsurvey')
+    if _slot_done(key):
+        print('SLOT orgsurvey 今日已推（slot_done 去重），跳过')
+        return True
+    try:
+        html, info = build_org_survey(only_new=True)
+    except Exception as e:
+        import traceback
+        print('[orgsurvey] auto build exception:', e)
+        print(traceback.format_exc()[-900:])
+        return False
+    if (not isinstance(html, str) or not html.strip() or info.get('error')
+            or int(info.get('disclosed') or 0) <= 0):
+        print('SLOT orgsurvey 聚合为空或构建异常，不推送、不写当日键，等待补跑')
+        return False
+
+    nd = len(info.get('deep') or [])
+    if nd:
+        title = '【机构调研精选】%s 新增%d只' % (_bj_now().strftime('%m-%d'), nd)
+    else:
+        title = '【机构调研热度榜】%s 今日无新增深度' % _bj_now().strftime('%m-%d')
+    ok, msg = _send_once(html, title)
+    _brief = {k: v for k, v in info.items() if k not in ('art_keys',)}
+    print('SLOT orgsurvey PUSH ok=%s msg=%s info=%s'
+          % (ok, msg, json.dumps(_brief, ensure_ascii=False)[:700]))
+    if ok:
+        _org_mark_pushed(info.get('art_keys') or [], info.get('art_meta'))
+        _mark_slot_done(key)
+    return bool(ok)
 
 
 # ============ 统一信号账本（2026-12-03 新增）：每张卡点的票统一入账，T+5 结算，算模块成色 ============
@@ -43237,6 +44681,20 @@ if __name__ == '__main__':
         _slot_exit(0)
 
     # （用户指令 2026-11-04：突破回踩·主力成本锚 anchor/review/evaluate 三档已删除，不再有对应推送分支）
+
+    # 机构调研精选 orgsurvey：
+    #  · 云端调度（V6_SLOT=orgsurvey，交易日 21:05）：slot_done 当日一次 + art_code 跨日去重，走 _send_once 浅色卡；
+    #  · 本地手动：不受交易日/去重限制，默认只落 HTML，显式 --send 才单发，且不写 slot_done/org_pushed。
+    # 在此自行分流并提前退出，避免非交易日被后面的 holiday_slot 改写成周末新闻汇总。
+    if slot == 'orgsurvey':
+        if os.environ.get('V6_SLOT'):
+            if not is_trading_day():
+                print('SLOT orgsurvey 非交易日，跳过')
+                _slot_exit(0)
+            _org_ok = _org_auto_main()
+            _slot_exit(0 if _org_ok else 1)
+        _org_manual_main(args)
+        _slot_exit(0)
 
     if slot == 'pool' and not is_trading_day() and not force:
         print('SLOT pool 非交易日不出池，跳过')
