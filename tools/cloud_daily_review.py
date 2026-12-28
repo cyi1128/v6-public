@@ -38025,6 +38025,44 @@ def _zh_dark_text(code, cp):
     return '未见明确暗线业务'
 
 
+def _zh_survey_html(code):
+    """庄家卡机构调研关注行：复用批量调研接口（日期+接待方式+机构数），无调研返回''不占位。
+    只放东财真实字段，不抓纪要正文、不调模型，避免15:40槽逐只请求超时。"""
+    import html as _h
+    try:
+        rows = (_surveys_recent(3) or {}).get(str(code or '')) or []
+    except Exception:
+        return ''
+    if not rows:
+        return ''
+    # 该接口按“一家参与机构一行”拆分：取最新调研日，按 RECEIVE_OBJECT 去重列机构。
+    # 注意 INVESTIGATORS 是调研人员人名，不能当机构计数。
+    try:
+        dt0 = max(str(x.get('dt') or '') for x in rows)
+    except Exception:
+        dt0 = str(rows[0].get('dt') or '')
+    latest = [x for x in rows if str(x.get('dt') or '') == dt0] or rows[:1]
+    way = str(latest[0].get('way') or '').strip()
+    objs = []
+    for x in latest:
+        o = str(x.get('obj') or '').strip()
+        if o and o not in objs and len(o) <= 20:
+            objs.append(o)
+    seg = dt0[5:]
+    if way:
+        seg += (' ' + way[:14])
+    if objs:
+        if len(objs) <= 2:
+            seg += ' · ' + '、'.join(objs[:2])
+        else:
+            seg += ' · ' + '、'.join(objs[:2]) + '等%d家' % len(objs)
+    return ('<div style="margin-top:4px;line-height:1.5;">'
+            '<span style="display:inline-block;background:#13283a;color:#74c0fc;font-size:10px;'
+            'font-weight:700;padding:1px 6px;border-radius:3px;margin-right:5px;">机构调研</span>'
+            '<span style="color:#9aa6b8;font-size:10.5px;">%s</span></div>'
+            % _h.escape(seg))
+
+
 def _zh_card(r, theme=''):
     """2026-12-23 版型重做：每只票固定四区——①名称/形态/分数+阶段 ②现价与核心量价
     ③三格方框（回踩买 / 止损 / 目标或加仓，价位与动作上下对应、全卡只出现一次）
@@ -38053,32 +38091,38 @@ def _zh_card(r, theme=''):
               '<span style="font-size:12px;font-weight:700;color:%s;margin-right:8px;">%+.2f%%</span>'
               '流通 %.0f亿 · 量比 %.2f · 换手 %.1f%% · 位置 %.0f%%</div>'
               % (_pc, r['c'], _pc, r['pct'], r['mc'], r['v5r'], r['turn'], r['pos']))
-    # ③ 三格方框：价位大字号在上，动作小字在下
+    # ③ 紧凑两行情位：短标签+价位一行，仓位/触发动作小字一行（不丢仓位数字，整体压扁）
     _w = r.get('cost_lo')
     _stop_note = '破成本区走' if (_w and abs(_stop - _w * 0.97) < 0.006) else '跌破全走'
+    _why_disp = {'ma10': '均线'}.get(str(_why), str(_why))
+    if len(_why_disp) > 5:
+        _why_disp = _why_disp[:5]
     if r['cls'] == 'A':
-        c1_t, c1_s, c1_l = '回踩买入', '3成·不破补2成', '%s' % _why
-        c3_t, c3_s = '目标位', '到先减一半'
+        c1_t, c1_s = '回踩', '3成·不破补2成'
+        c3_t, c3_s = '目标', '到先减一半'
     else:
-        c1_t, c1_s, c1_l = '试仓位', '先进1成', '%s' % _why
-        c3_t, c3_s = '加仓线', '放量站上加到3成'
+        c1_t, c1_s = '试仓', '先进1成'
+        c3_t, c3_s = '加仓', '放量站上加到3成'
+    c1_lab = ('%s·%s' % (c1_t, _why_disp)) if _why_disp else c1_t
     _cells = (
-        ('%s·%s' % (c1_t, c1_l), _sup, c1_s, '#132824', '#63e6be'),
-        ('止损线', _stop, _stop_note, '#2a191b', '#ff6b6b'),
+        (c1_lab, _sup, c1_s, '#132824', '#63e6be'),
+        ('止损', _stop, _stop_note, '#2a191b', '#ff6b6b'),
         (c3_t, _res, c3_s, '#2a2416', '#ffd43b'),
     )
     _row = []
     for i, (lab, val, act, bg, fg) in enumerate(_cells):
         if i:
-            _row.append('<td style="width:6px;"></td>')
+            _row.append('<td style="width:5px;"></td>')
         _row.append(
-            '<td style="background:%s;border-radius:6px;padding:5px 2px;text-align:center;'
-            'vertical-align:top;">'
-            '<div style="font-size:10px;color:%s;font-weight:700;">%s</div>'
-            '<div style="font-size:17px;font-weight:800;color:%s;line-height:1.35;">%.2f</div>'
-            '<div style="font-size:10px;color:#adb5bd;line-height:1.3;">%s</div></td>'
+            '<td style="background:%s;border-radius:6px;padding:4px 3px;text-align:center;'
+            'vertical-align:middle;line-height:1.3;">'
+            '<div style="white-space:nowrap;">'
+            '<span style="font-size:10px;color:%s;font-weight:700;">%s</span>'
+            '<b style="font-size:14px;color:%s;font-weight:800;margin-left:3px;">%.2f</b></div>'
+            '<div style="font-size:9.5px;color:#aeb8c6;line-height:1.3;white-space:nowrap;">%s</div>'
+            '</td>'
             % (bg, fg, lab, fg, val, act))
-    _grid = ('<table style="width:100%%;border-collapse:separate;table-layout:fixed;margin-top:7px;">'
+    _grid = ('<table style="width:100%%;border-collapse:separate;table-layout:fixed;margin-top:5px;">'
              '<tr>%s</tr></table>' % ''.join(_row))
     # ④ 成本一行 + 题材一行
     _off = r.get('cost_off', 0)
@@ -38098,10 +38142,11 @@ def _zh_card(r, theme=''):
                 '<span style="color:#c9b6ff;font-weight:700;font-size:11px;margin-right:4px;">概念暗线</span>'
                 '%s</div>' % _chips_html) if _chips_html else ''
     _bot = ''
+    _sv_ln = _zh_survey_html(r.get('code'))
     _ths_blk = _zh_ths_reason_block(r)
     return ('<div data-zc="1" style="background:#141a24;border:1px solid #232d3d;border-left:3px solid %s;'
-            'border-radius:8px;padding:8px 10px;margin:6px 0;">%s%s%s%s%s%s%s</div>'
-            % (_col, _top, _quote, _grid, _cost_ln, _dark_ln, _ths_blk, _bot))
+            'border-radius:8px;padding:8px 10px;margin:6px 0;">%s%s%s%s%s%s%s%s</div>'
+            % (_col, _top, _quote, _grid, _cost_ln, _sv_ln, _dark_ln, _ths_blk, _bot))
 
 
 def build_zhua(date_str=None):
@@ -40634,7 +40679,7 @@ def _surveys_recent(days=3):
         f = "(RECEIVE_START_DATE>='%s')" % floor
         u = ('https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ORG_SURVEYNEW'
              '&columns=SECURITY_CODE,SECURITY_NAME_ABBR,RECEIVE_START_DATE,RECEIVE_WAY_EXPLAIN,'
-             'INVESTIGATORS,RECEIVE_PLACE&pageNumber=%d&pageSize=500'
+             'INVESTIGATORS,RECEIVE_PLACE,RECEIVE_OBJECT&pageNumber=%d&pageSize=500'
              '&sortColumns=RECEIVE_START_DATE&sortTypes=-1&filter=%s' % (p, quote(f)))
         try:
             rq = urllib.request.Request(u, headers={
@@ -40653,6 +40698,7 @@ def _surveys_recent(days=3):
                 'dt': str(x.get('RECEIVE_START_DATE') or '')[:10],
                 'way': str(x.get('RECEIVE_WAY_EXPLAIN') or '').split(',')[0],
                 'org': str(x.get('INVESTIGATORS') or ''),
+                'obj': str(x.get('RECEIVE_OBJECT') or '').strip(),
                 'place': str(x.get('RECEIVE_PLACE') or '')[:26],
             })
     _LIVE_CACHE[ck] = out
