@@ -3329,6 +3329,59 @@ def _wrap(inner, emoji, title, show_reson=False, disclaimer=False, head_px=20):
 
 
 
+def _fold_wrap(summary_html, body_html, *, open_default=False, accent='#ff922b',
+               bg='#141a24', border='#232c3a', margin='0 0 9px', padding='9px 10px',
+               radius='8px', body_margin='7px', div_attrs=''):
+    """最底层展开壳（2026-12-29）：外层一个完整分页 div + 内层自闭合 details。
+
+    分页/X5 约束：外层 div 是 _split_html/_div_blocks 的整块边界，details 不得跨分页块；
+    调用方需保证单个折叠块 HTML 不超过分页预算（超大分组要拆成多个折叠块）。
+    summary_html 由调用方给（简单文本用 _fold_card；竞价等可放价位胶囊块）。
+    不支持 details 的内核会整体显示，信息不丢；body 为空时不额外包展开层。
+    """
+    _op = ' open' if open_default else ''
+    _b = str(body_html or '').strip()
+    _body = ('<div style="margin-top:%s;">%s</div>' % (body_margin, _b)) if _b else ''
+    return (
+        '<div%s style="background:%s;border:1px solid %s;border-left:3px solid %s;'
+        'border-radius:%s;padding:%s;margin:%s;">'
+        '<details%s>'
+        '<summary style="cursor:pointer;outline:none;">%s</summary>'
+        '%s'
+        '</details></div>'
+        % ((' ' + div_attrs.strip()) if div_attrs else '',
+           bg, border, accent, radius, padding, margin, _op, summary_html, _body)
+    )
+
+
+def _fold_card(head_left, right_html, brief_html, body_html, *,
+               open_default=False, accent='#ff922b', bg='#141a24',
+               border='#232c3a', label='事', label_bg='#1d2b3a',
+               label_fg='#5aa9e6', margin_bottom='9px'):
+    """简单两行标题的展开式个股卡：第一行名称代码+右侧值，第二行一句话摘要。
+    summary 内只用 span（float:right 做左右布局），避免 table 被解析器挪动。"""
+    if label:
+        _lab = ('<span style="background:%s;color:%s;font-size:10px;padding:1px 5px;'
+                'border-radius:4px;white-space:nowrap;">%s</span> '
+                % (label_bg, label_fg, label))
+    else:
+        _lab = ''
+    if brief_html:
+        _brief = ('<span style="display:block;margin-top:6px;font-size:12.5px;'
+                  'color:#cdd7e3;line-height:1.6;">%s%s</span>'
+                  % (_lab, brief_html))
+    else:
+        _brief = ''
+    _summary = (
+        '<span style="display:block;line-height:1.4;">'
+        '<span>%s</span>'
+        '<span style="float:right;white-space:nowrap;">%s</span>'
+        '</span>%s'
+        % (head_left, right_html, _brief))
+    return _fold_wrap(_summary, body_html, open_default=open_default, accent=accent,
+                     bg=bg, border=border, margin=('0 0 %s' % margin_bottom))
+
+
 def _reson_head():
     """卡片头部共振档位行：🎚共振档位:B(58分)·资金强·龙头稳·结构平·情绪平·时3天新。失败返回空串。"""
     try:
@@ -21416,20 +21469,15 @@ def build_notice():
                 _pxh = '<span style="color:#6b7280;font-size:11.5px;">未取到行情</span>'
             _br = _ann_brief(ti, 44, name=name)
             _prod, _dir, _why, _land, _grade = (_deep.get(c6) or _ann_deep(ti, c6, name, _pc))
+            # 2026-12-29 展开式：卡头（序号/名称/代码/价）+ 一句话事件作为 summary，
+            # 其余暗线/同花顺/影响/证据作为展开体；外层分页 div 由 _fold_card 统一生成。
+            _fold_head = (
+                '<span style="color:#ffd43b;font-size:11px;font-weight:800;">%s</span> '
+                '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
+                '<span style="color:#7c8494;font-size:11px;">%s</span>'
+                % (('%02d' % i), name, c6))
+            _fold_brief = _br
             blk = []
-            blk.append('<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid #ff922b;'
-                       'border-radius:8px;padding:9px 10px;margin-bottom:9px;">')
-            blk.append('<table style="width:100%;border-collapse:collapse;"><tr>')
-            blk.append('<td style="vertical-align:middle;line-height:1.35;">'
-                       '<span style="color:#ffd43b;font-size:11px;font-weight:800;">%s</span> '
-                       '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
-                       '<span style="color:#7c8494;font-size:11px;">%s</span></td>'
-                       % (('%02d' % i), name, c6))
-            blk.append('<td style="text-align:right;vertical-align:middle;white-space:nowrap;">%s</td>'
-                       % _pxh)
-            blk.append('</tr></table>')
-            blk.append('<div style="margin-top:7px;font-size:12.5px;color:#cdd7e3;line-height:1.6;">'
-                       + (_LAB % ('#1d2b3a', '#5aa9e6', '事')) + _br + '</div>')
             _th0 = _thm.get(c6) or ''
             if _th0:
                 _thl = '/'.join([x for x in re.split(r'[/、]', _th0) if x][:3])
@@ -21530,8 +21578,10 @@ def build_notice():
                        'border-left:2px solid #c9a227;border-radius:5px;">'
                        '<div style="font-size:11.5px;color:#ecd9a0;line-height:1.6;">'
                        '%s</div></div>' % _evi)
-            blk.append('</div>')
-            out.append(''.join(blk))
+            # 每组第一条默认展开，其余收起（用户可点 summary 展开）；明细全部保留不截断。
+            out.append(_fold_card(
+                _fold_head, _pxh, _fold_brief, ''.join(blk),
+                open_default=(i == 1), accent='#ff922b', label='事'))
         _shown += len(sel)
         if len(lst) > len(sel):
             out.append('<div style="font-size:11px;color:%s;line-height:1.5;">'
@@ -21542,7 +21592,7 @@ def build_notice():
     def _dump_brief(lst, head, cap=999):
         """资金面卡片：行情 + 事件 + 类型/进度/金额/比例标签 + 一句解读（回购/增持/分红）。"""
         out = [head]
-        for code, name, ti, dt in lst[:cap]:
+        for i, (code, name, ti, dt) in enumerate(lst[:cap], 1):
             c6 = str(code)[-6:]
             p = qx.get(c6)
             if p:
@@ -21578,26 +21628,24 @@ def build_notice():
                 % str(x) for x in chips)
             sh = _ann_brief(ti, 42, name=name)
             imp = _ann_impact_v2(kk, fc, ti)
-            out.append(
-                '<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid #4dabf7;'
-                'border-radius:8px;padding:9px 10px;margin-bottom:9px;">'
-                '<table style="width:100%%;border-collapse:collapse;"><tr>'
-                '<td style="vertical-align:middle;line-height:1.35;">'
+            # 2026-12-29 展开式：标题行保留类型胶囊，金额/比例标签随一句话放在收起态，解读进展开体。
+            _bf_head = (
                 '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
                 '<span style="color:#7c8494;font-size:11px;">%s</span> '
                 '<span style="background:#10202e;color:#74c0fc;font-size:10px;font-weight:700;'
-                'padding:1px 5px;border-radius:3px;">%s</span></td>'
-                '<td style="text-align:right;white-space:nowrap;">%s</td></tr></table>'
-                '<div style="margin-top:5px;font-size:12px;color:#cdd7e3;line-height:1.6;">'
-                '<span style="background:#10202e;color:#4dabf7;font-size:10px;padding:1px 5px;'
-                'border-radius:4px;white-space:nowrap;">事</span> %s</div>'
-                '<div>%s</div>'
-                '<div style="margin-top:5px;padding:5px 7px;background:#101d2b;border-left:2px solid #2f6f9f;'
+                'padding:1px 5px;border-radius:3px;">%s</span>' % (name, c6, cn))
+            _bf_brief = sh
+            if chip_html:
+                _bf_brief += '<span style="display:block;margin-top:4px;">%s</span>' % chip_html
+            _bf_body = (
+                '<div style="padding:5px 7px;background:#101d2b;border-left:2px solid #2f6f9f;'
                 'border-radius:5px;font-size:11.5px;color:#b6d4ea;line-height:1.6;">'
                 '<span style="background:#10202e;color:#74c0fc;font-size:10px;padding:1px 5px;'
-                'border-radius:4px;white-space:nowrap;">解读</span> %s</div>'
-                '</div>'
-                % (name, c6, cn, _pxh, sh, chip_html, imp))
+                'border-radius:4px;white-space:nowrap;">解读</span> %s</div>' % imp)
+            out.append(_fold_card(
+                _bf_head, _pxh, _bf_brief, _bf_body,
+                open_default=(i == 1), accent='#4dabf7',
+                label_bg='#10202e', label_fg='#4dabf7'))
         return out
 
     if hard:
@@ -21644,27 +21692,20 @@ def build_notice():
             _badl = [x for x in _lst if x[0] == 0 and any(k in x[3] for k in _ANN_BAD)]
             _prod, _dir, _why, _land, _grade = _ann_deep(_lst[0][3] if _lst else '', _c6,
                                                          h['name'], _pv[1] if _pv else None)
-            _hb = ['<div style="background:#141a24;border:1px solid #232c3a;'
-                   'border-left:3px solid #ff6b6b;border-radius:8px;padding:9px 10px;'
-                   'margin-bottom:9px;">',
-                   '<table style="width:100%;border-collapse:collapse;"><tr>',
-                   '<td style="vertical-align:middle;line-height:1.35;">'
-                   '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
-                   '<span style="color:#7c8494;font-size:11px;">%s</span></td>' % (h['name'], _c6),
-                   '<td style="text-align:right;vertical-align:middle;white-space:nowrap;">%s</td>'
-                   % _ptxt,
-                   '</tr></table>']
+            # 2026-12-29 展开式：持仓默认展开；收起态也保留“今晚几条/首条/利空留意”。
+            _hold_head = (
+                '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
+                '<span style="color:#7c8494;font-size:11px;">%s</span>' % (h['name'], _c6))
             if not _lst:
-                _hb.append('<div style="margin-top:7px;font-size:12px;color:#8b949e;">今晚无公告</div>')
+                _hold_brief = '<span style="color:#8b949e;">今晚无公告</span>'
             else:
                 _ev = _good[0][3][:34] if _good else '无实质利好'
-                _hb.append('<div style="margin-top:7px;font-size:12.5px;color:#cdd7e3;line-height:1.6;">'
-                           + (_HL % ('#1d2b3a', '#5aa9e6', '事'))
-                           + '今晚 %d 条 · %s</div>' % (len(_lst), _ev))
+                _hold_brief = '今晚 %d 条 · %s' % (len(_lst), _ev)
                 if _badl:
-                    _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#ff8787;line-height:1.55;">'
-                               + (_HL % ('#2a1f22', '#ff6b6b', '留意'))
-                               + '%s</div>' % _badl[0][3][:30])
+                    _hold_brief += (
+                        '<span style="display:block;margin-top:4px;color:#ff8787;font-size:11.5px;">'
+                        '留意 %s</span>' % _badl[0][3][:30])
+            _hb = []
             _thh = _thm.get(_c6) or (_ann_prof(_c6)[1] or '')
             if _thh:
                 _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
@@ -21683,14 +21724,16 @@ def build_notice():
             if _land:
                 _hb.append('<div style="margin-top:5px;font-size:11.5px;color:#9aa4b2;line-height:1.55;">'
                            + (_HL % ('#16232e', '#7fb3d5', '公司')) + '%s</div>' % _land)
-            _hb.append('</div>')
-            rows.append(''.join(_hb))
+            rows.append(_fold_card(
+                _hold_head, _ptxt, _hold_brief, ''.join(_hb),
+                open_default=True, accent='#ff6b6b', label=''))
 
     if _n_hard >= 5:
         rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.7;margin:2px 0 6px;">💡 明天开盘：今晚硬利好不算少，重点看这几只开盘有没有资金接；'
                     '公告只给理由，不给买点，开盘半小时的量才是答案</div>')
     elif _n_hard:
-        rows.append('💡 明天开盘：今晚只有零星硬利好，别为一条公告去追高开，'
+        rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.7;margin:2px 0 6px;">'
+                    '💡 明天开盘：今晚只有零星硬利好，别为一条公告去追高开，'
                     '高开 5% 以上的公告票最容易变成接盘位</div>')
     else:
         rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.7;margin:2px 0 6px;">💡 明天开盘：公告这条线今晚是空的，明天靠盘面和题材，'
@@ -21944,6 +21987,68 @@ def _st_item(code, name, fact, tag, color, bg, qm, thm):
             '%s</div>' % (color, name, code, q, tg, fact, th))
 
 
+_ST_FOLD_BATCH = 10   # 每个 ST 折叠块最多条目：保证单块远小于 PushPlus 分页预算，details 不跨页
+
+
+def _st_summary_title(lvname, count_txt, sub, color, bg):
+    """ST 分组折叠的 summary：组名+计数徽章+一行口径（全部 span，可放进 summary）。"""
+    return (
+        '<span style="display:block;font-size:13.5px;font-weight:800;color:%s;line-height:1.35;">'
+        '%s <span style="background:%s;color:%s;font-size:10.5px;font-weight:600;'
+        'padding:1px 6px;border-radius:9px;">%s</span></span>'
+        '<span style="display:block;font-size:10px;color:#7c8494;font-weight:400;'
+        'margin-top:2px;line-height:1.5;">%s</span>'
+        % (color, lvname, bg, color, count_txt, sub or ''))
+
+
+def _st_group_blocks(lvname, sub, count_txt, item_htmls, color, bg, *,
+                     open_default=False, batch=_ST_FOLD_BATCH, max_chars=7000):
+    """ST 一个档位 = 一个可折叠组；大组按“字符预算 + 只数”动态拆成多个自闭合折叠块，
+    避免单个 details 超过分页预算被 _split_html 切开。首批给完整标题/口径/总数，
+    续批只用弱化小字标区间，不重复口径与总数（避免“53只(11-20)”被误读成本批数量）。"""
+    if not item_htmls:
+        return ''
+    n = len(item_htmls)
+    batches, _cur, _len = [], [], 0
+    for _h in item_htmls:
+        _hl = len(_h)
+        if _cur and (_len + _hl > max_chars or len(_cur) >= batch):
+            batches.append(_cur)
+            _cur, _len = [], 0
+        _cur.append(_h)
+        _len += _hl
+    if _cur:
+        batches.append(_cur)
+
+    def _wrap_one(summ, seg, op, *, pad, mg, accent):
+        return _fold_wrap(
+            summ, ''.join(seg), open_default=op, accent=accent,
+            bg='#171d29', border='#2a3242', margin=mg, padding=pad, body_margin='5px')
+
+    if len(batches) == 1:
+        return _wrap_one(
+            _st_summary_title(lvname, count_txt, sub, color, bg),
+            batches[0], open_default, pad='8px 10px', mg='7px 0', accent=color)
+
+    out, _idx = [], 0
+    for bi, seg in enumerate(batches):
+        a, b = _idx + 1, _idx + len(seg)
+        _idx = b
+        if bi == 0:
+            out.append(_wrap_one(
+                _st_summary_title(lvname, count_txt, sub, color, bg),
+                seg, open_default, pad='8px 10px', mg='7px 0', accent=color))
+        else:
+            _cont = (
+                '<span style="display:block;font-size:11.5px;font-weight:700;color:#9aa6b8;'
+                'line-height:1.4;">▸ %s · 续 %d–%d'
+                '<span style="color:#6b7280;font-weight:400;">（共 %d 只，点开继续看）</span>'
+                '</span>' % (lvname, a, b, n))
+            out.append(_wrap_one(
+                _cont, seg, False, pad='6px 10px', mg='4px 0', accent='#3a4356'))
+    return ''.join(out)
+
+
 def _st_fin_scan():
     """全市场最新报告期财务 → 按「财务类退市风险警示」条件做严格筛选（2026-12-11 新增）。
 
@@ -22103,15 +22208,10 @@ def build_stwatch():
                 'font-weight:900;">%d</div><div style="color:#8b949e;font-size:10.5px;">离门槛只差一步</div></div>'
                 '</div>' % (len(hard), nA, len(near)))
 
-    def _fin(items, color, bg, lvname, sub, capped):
+    def _fin(items, color, bg, lvname, sub, capped, open_default=False):
         if not items:
             return
-        rows.append('<div style="margin:9px 0 5px;padding-top:7px;border-top:1px solid #222b38;'
-                    'font-size:13.5px;font-weight:800;color:%s;line-height:1.35;">%s '
-                    '<span style="background:%s;color:%s;font-size:10.5px;font-weight:600;'
-                    'padding:1px 6px;border-radius:9px;">%d 只%s</span>'
-                    '<div style="font-size:10px;color:#7c8494;font-weight:400;margin-top:1px;">%s</div></div>'
-                    % (color, lvname, bg, color, capped[0], capped[1], sub))
+        _ih = []
         for code, name, est, np_, bps, lim, why in items:
             if bps < 0:
                 fact = ('净资产每股 <span style="color:#ff8a8a;">%.2f 元</span>' % bps
@@ -22124,13 +22224,18 @@ def build_stwatch():
                 fact = ('营收折算 <span style="color:#cdd7e3;">%.2f 亿</span> / 门槛 %.0f 亿'
                         '　净利 <span style="color:#c2504a;">%.2f 亿</span>'
                         % (est / 1e8, lim / 1e8, np_ / 1e8))
-            rows.append(_st_item(code, name, fact, '', color, bg, QM, TH.get(code, '')))
+            _ih.append(_st_item(code, name, fact, '', color, bg, QM, TH.get(code, '')))
+        # 2026-12-29 分组展开式：标题即折叠条，大组自动拆批，条目一条不删。
+        rows.append(_st_group_blocks(
+            lvname, sub, ('%d 只%s' % (capped[0], capped[1])), _ih,
+            color, bg, open_default=open_default))
 
     _fin(Hneg, '#ff6b6b', '#2a1f22', '🚨 净资产已经为负（直接踩 *ST 线）',
          '口径：%s 每股净资产为负，年报审计确认后按「期末净资产为负」直接戴 *ST'
          % rd[:7],
          (len([h for h in hard if h[4] < 0]),
-          ''))
+          ''),
+         open_default=(len(Hneg) <= 8))
     _fin(Hrev, '#ff6b6b', '#2a1f22', '🚨 全年营收够不到门槛还在亏钱',
          '主板门槛 3 亿、创业板·科创 1 亿（净利润为负 + 营收低于门槛 = 财务类退市风险警示）',
          (len([h for h in hard if h[4] >= 0]),
@@ -22140,23 +22245,23 @@ def build_stwatch():
          (len(near), ''))
 
 
-    def _blk(items, color, bg, lvname, sub):
+    def _blk(items, color, bg, lvname, sub, open_default=False):
         if not items:
             return
-        rows.append('<div style="margin:9px 0 5px;padding-top:7px;border-top:1px solid #222b38;'
-                    'font-size:13.5px;font-weight:800;color:%s;line-height:1.35;">%s '
-                    '<span style="background:%s;color:%s;font-size:10.5px;font-weight:600;'
-                    'padding:1px 6px;border-radius:9px;">%d 条</span>'
-                    '<div style="font-size:10px;color:#7c8494;font-weight:400;margin-top:1px;">%s</div></div>'
-                    % (color, lvname, bg, color, len(items), sub))
+        _ih = []
         for code, name, ti, w, why in items:
             fact = ('%s<div style="font-size:10px;color:#6b7280;margin-top:1px;line-height:1.45;">%s</div>'
                     % (ti[:52], why))
-            rows.append(_st_item(code, name, fact, w, color, bg, QM, TH.get(code, '')))
+            _ih.append(_st_item(code, name, fact, w, color, bg, QM, TH.get(code, '')))
+        # 2026-12-29 分组展开式：高危组默认展开，其余收起；大组自动拆批防分页切穿。
+        rows.append(_st_group_blocks(
+            lvname, sub, ('%d 条' % len(items)), _ih,
+            color, bg, open_default=open_default))
 
-    _blk(grp['A'], '#ff6b6b', '#2a1f22', '🚨 已经明说要戴帽', '公司自己公告的，不是推测；持仓里有它，明天开盘先处理')
+    _blk(grp['A'], '#ff6b6b', '#2a1f22', '🚨 已经明说要戴帽',
+         '公司自己公告的，不是推测；持仓里有它，明天开盘先处理', open_default=True)
     _blk(grp['D'], '#ff4d6d', '#2a1f22', '💀 造假 / 内控被打不合格',
-         '这条线一旦落地不是戴 ST 而是重大违法强制退市，没有第二次机会')
+         '这条线一旦落地不是戴 ST 而是重大违法强制退市，没有第二次机会', open_default=True)
     _blk(grp['B'], '#ffa94d', '#2b2410', '⚠️ 踩到 ST 触发条件', '这些是戴帽的硬条件，年报或处理结果一出就落地')
     _blk(grp['E'], '#ff8a3d', '#2b2010', '💸 欠钱 / 资产被冻 / 破产',
          '债务违约、资产被冻、破产重整，都会把票推到规范类或其他风险警示上')
@@ -30968,9 +31073,20 @@ def _au_card_v2(s_, i):
         _dark_html = ('<div style="margin-top:5px;line-height:1.4;">'
                       '<span style="color:#c9b6ff;font-weight:700;font-size:10.5px;margin-right:4px;">概念暗线</span>'
                       '%s</div>' % _dc)
+    _ths_html = _au_ths_tag_raw_block(code)
+    _au_body = (_dark_html or '') + (_ths_html or '')
+    _au_accent = TEAL if sc >= 75 else GOLD
+    # 2026-12-29 展开式：名称/量价/唯一价位胶囊留在收起态，概念暗线与同花顺原文进展开体；
+    # 没有可展开内容时不套 details（避免空折叠）；序号最前的票默认展开。
+    if str(_au_body).strip():
+        return _fold_wrap(
+            _top + _quote + _grid, _au_body,
+            open_default=(int(i or 0) <= 1), accent=_au_accent,
+            bg='#141a24', border='#232d3d', padding='7px 10px',
+            margin='6px 0', body_margin='5px', div_attrs='data-au="1"')
     return ('<div data-au="1" style="background:#141a24;border:1px solid #232d3d;border-left:3px solid %s;'
-            'border-radius:8px;padding:7px 10px;margin:6px 0;">%s%s%s%s%s</div>'
-            % (TEAL if sc >= 75 else GOLD, _top, _quote, _grid, _dark_html, _au_ths_tag_raw_block(code)))
+            'border-radius:8px;padding:7px 10px;margin:6px 0;">%s%s%s</div>'
+            % (_au_accent, _top, _quote, _grid))
 
 
 def _au_fact_only(s_, i):
