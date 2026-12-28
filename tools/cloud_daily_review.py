@@ -30933,24 +30933,27 @@ def _au_card_v2(s_, i):
     except Exception:
         hi20 = 0.0
     if hi20 > px * 1.015:
-        tgt, tgt_lab, tgt_act = round(min(hi20, px * 1.07), 2), '压力位', '冲不过先减半'
+        tgt, tgt_lab, tgt_act = round(min(hi20, px * 1.07), 2), '压力', '先减半'
     else:
-        tgt, tgt_lab, tgt_act = round(px * 1.05, 2), '第一目标', '到价先减一半'
+        tgt, tgt_lab, tgt_act = round(px * 1.05, 2), '目标', '先减半'
+    # 紧凑单行：标签 + 价位(全卡唯一) + 三字纪律，替代原三行高色块
     _cells = [
-        ('回踩买入', buy, '回踩不破轻仓接', '#132824', '#63e6be'),
-        ('止损线', stop, '跌破无条件走', '#2a191b', '#ff6b6b'),
+        ('回踩', buy, '轻仓接', '#132824', '#63e6be'),
+        ('止损', stop, '必须走', '#2a191b', '#ff6b6b'),
         (tgt_lab, tgt, tgt_act, '#2a2416', '#ffd43b'),
     ]
     _row = []
     for _k, (_lab, _val, _act, _bg, _fg) in enumerate(_cells):
         if _k:
-            _row.append('<td style="width:6px;"></td>')
-        _row.append('<td style="background:%s;border-radius:6px;padding:5px 2px;text-align:center;line-height:1.35;">'
-                    '<div style="font-size:10px;color:%s;font-weight:700;line-height:1.3;">%s</div>'
-                    '<div style="font-size:17px;font-weight:800;color:%s;line-height:1.4;">%.2f</div>'
-                    '<div style="font-size:10px;color:#adb5bd;line-height:1.3;">%s</div></td>'
-                    % (_bg, _fg, _lab, _fg, _val, _act))
-    _grid = ('<table style="width:100%%;border-collapse:separate;table-layout:fixed;margin-top:6px;">'
+            _row.append('<td style="width:5px;"></td>')
+        _row.append(
+            '<td style="background:%s;border-radius:6px;padding:5px 2px;text-align:center;'
+            'white-space:nowrap;line-height:1.3;">'
+            '<span style="font-size:10.5px;color:%s;font-weight:700;">%s</span>'
+            '<b style="font-size:14.5px;color:%s;font-weight:800;margin:0 3px;">%.2f</b>'
+            '<span style="font-size:10px;color:#aeb8c6;">%s</span></td>'
+            % (_bg, _fg, _lab, _fg, _val, _act))
+    _grid = ('<table style="width:100%%;border-collapse:separate;table-layout:fixed;margin-top:5px;">'
              '<tr>%s</tr></table>' % ''.join(_row))
     _dark_html = ''
     try:
