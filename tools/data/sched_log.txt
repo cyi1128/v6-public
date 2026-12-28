@@ -2132,3 +2132,9 @@
 12-28 13:42:05 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-28 13:42:21     buypoint| [pulse] 板块榜第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
 12-28 13:42:21     buypoint| SLOT buypoint 构建返回 None，不推送
+12-28 13:42:22 持久化(buypoint)：已推送
+12-28 13:42:22 <<< 完成槽位 buypoint，用时 16.9s
+12-28 13:43:07 >>> 执行槽位 indbuy @ 13:43:07
+12-28 13:43:07 >>> 计划槽时刻 1343（去重键按此生成，防补跑重复推）
+12-28 13:43:07 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
+12-28 13:47:01     indbuy| SLOT indbuy PUSH True 执行成功
