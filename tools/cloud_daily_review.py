@@ -32926,8 +32926,148 @@ def _warn_ds(data):
     return md2html(t) if t else ''
 
 
-def _warn_news_ds(items, zt_names=None):
-    """08:20 消息面点火预判 LLM：新闻→可能被点燃的板块→个股→点火逻辑→实时数据→开盘验证→失败规则→风险。失败返回 ''。"""
+def _warn_clip(s, n):
+    """点火卡文案软截断：优先在句读处收，避免把词/代码硬切成半句。"""
+    s = ' '.join(str(s or '').split())
+    if len(s) <= n:
+        return s
+    head = s[:n]
+    for _sep in ('；', '。', '，', '、', '：', ';', ',', ' '):
+        _k = head.rfind(_sep)
+        if _k >= int(n * 0.6):
+            return head[:_k].rstrip('，、；, ') + '…'
+    return head.rstrip() + '…'
+
+
+def _warn_prev_mood():
+    """盘前点火专用：最近一个已收盘交易日的真实情绪（涨停/炸板/跌停/最高板/指数）。
+
+    08:20 当天涨停池为空，不能直接用写死“当天”的 get_pools()；按交易日历向前找首个有涨停池的日子。
+    任一数据源失败只把对应项留 None，绝不编数字，整体不抛异常。
+    """
+    m = {'date': '', 'lu': None, 'zb': None, 'dt': None, 'max_lbc': None,
+         'zb_rate': None, 'idx': [], 'ok': False}
+    try:
+        from datetime import timedelta as _td
+        d = _bj_now()
+        # 15:05 前当天尚未收盘（盘前/盘中），情绪账必须取上一完整交易日；
+        # 收盘后（含晚间补跑）才把当天作为候选。再由“涨停池非空”兜底节假日/接口空窗。
+        if d.hour < 15 or (d.hour == 15 and d.minute < 5):
+            d = d - _td(days=1)
+        days = []
+        for _ in range(12):
+            try:
+                _is_td = is_trading_day(d.strftime('%Y-%m-%d'))
+            except Exception:
+                _is_td = d.weekday() < 5
+            if _is_td:
+                days.append(d.strftime('%Y%m%d'))
+            d = d - _td(days=1)
+            if len(days) >= 3:
+                break
+
+        def _hist_pool(tag, day):
+            try:
+                u = (f'https://push2ex.eastmoney.com/getTopic{tag}Pool?ut=7eea3edcaed734bea9cbfc24409ed989'
+                     f'&dpt=wz.ztzt&Pageindex=0&pagesize=300&sort=fbt:asc&date={day}')
+                txt, ok = _getm(u, 'warn_%s_%s' % (tag.lower(), day), timeout=8, _retries=1)
+                if ok and txt:
+                    return (json.loads(txt).get('data') or {}).get('pool') or []
+            except Exception as e:
+                print('[warn_mood] %s %s 异常: %s' % (tag, day, repr(e)[:80]))
+            return []
+
+        zt, used = [], ''
+        for day in days:
+            zt = _hist_pool('ZT', day)
+            if zt:
+                used = day
+                break
+        if used:
+            m['date'] = used
+            m['lu'] = len(zt)
+            _mx = 0
+            for x in zt:
+                try:
+                    _mx = max(_mx, int(x.get('lbc') or 0))
+                except Exception:
+                    pass
+            m['max_lbc'] = _mx
+            m['zb'] = len(_hist_pool('ZB', used))
+            m['dt'] = len(_hist_pool('DT', used))
+            if (m['lu'] or 0) + (m['zb'] or 0) > 0:
+                m['zb_rate'] = round(100.0 * m['zb'] / (m['lu'] + m['zb']), 1)
+            m['ok'] = True
+        try:
+            m['idx'] = get_indices() or []
+        except Exception:
+            m['idx'] = []
+    except Exception as e:
+        print('[warn_mood] 情绪快照整体异常:', repr(e)[:100])
+    return m
+
+
+def _warn_mood_prompt(m):
+    """注入点火 prompt 的昨日真实情绪文本；m 为空（盘中槽）时返回空串。"""
+    if not m:
+        return ''
+    if not m.get('ok'):
+        return ('【昨日情绪数据】涨停/炸板/连板接口暂未取到：不许编造这些数字；'
+                'mood_call 只能保守表述为“情绪数据缺失，默认试错仓、不见确认不动手”。\n')
+    _d = m.get('date') or ''
+    _ds = ('%s-%s-%s' % (_d[:4], _d[4:6], _d[6:8])) if len(_d) == 8 else '上一交易日'
+    if m.get('idx'):
+        _idx = '、'.join('%s %+.2f%%' % (x.get('name'), float(x.get('pct') or 0))
+                         for x in m['idx'][:4] if x.get('pct') is not None) or '指数未取到'
+    else:
+        _idx = '指数未取到'
+
+    def _v(x, suf=''):
+        return ('%s%s' % (x, suf)) if x is not None else '未取到'
+
+    return ('【%s 收盘真实情绪（只能引用，禁止改数）】涨停 %s 家、炸板 %s 家、炸板率 %s、'
+            '跌停 %s 家、最高连板 %s 板；主要指数最新涨跌幅（盘前即上一收盘）：%s。\n'
+            % (_ds, _v(m.get('lu')), _v(m.get('zb')),
+               _v(m.get('zb_rate'), '%') if m.get('zb_rate') is not None else '未取到',
+               _v(m.get('dt')), _v(m.get('max_lbc')), _idx))
+
+
+def _warn_mood_bar(m):
+    """渲染层情绪胶囊行；无任何可用数据时返回空串。红涨绿跌、炸板率偏高用弱势色。"""
+    if not m:
+        return ''
+    chips = []
+
+    def _chip(txt, col):
+        chips.append('<span style="display:inline-block;background:#0f1620;border:1px solid #2a3340;'
+                     'border-radius:11px;padding:1px 8px;margin:0 5px 4px 0;font-size:11px;color:%s;">%s</span>'
+                     % (col, txt))
+
+    if m.get('ok'):
+        _chip('涨停 %s' % m.get('lu'), RED if (m.get('lu') or 0) >= 40 else '#c8d0e0')
+        _zbr = m.get('zb_rate')
+        _zbc = GREEN if (_zbr is not None and _zbr >= 35) else '#c8d0e0'
+        _chip('炸板率 %s' % (('%.0f%%' % _zbr) if _zbr is not None else '—'), _zbc)
+        _chip('最高 %s 板' % (m.get('max_lbc') if m.get('max_lbc') is not None else '—'), GOLD)
+        if m.get('dt'):
+            _chip('跌停 %s' % m.get('dt'), GREEN)
+    for x in (m.get('idx') or [])[:4]:
+        try:
+            _p = float(x.get('pct') or 0)
+        except Exception:
+            continue
+        _chip('%s %+.2f%%' % (x.get('name'), _p), RED if _p >= 0 else GREEN)
+    if not chips:
+        return ''
+    return '<div style="margin-top:5px;line-height:1.9;">' + ''.join(chips) + '</div>'
+
+
+def _warn_news_ds(items, zt_names=None, mood=None):
+    """08:20 消息面点火预判 LLM：新闻→可能被点燃的板块→个股→点火逻辑→开盘验证→失败规则→风险。失败返回 ''。
+
+    mood 非 None（盘前 build_warn）走“老交易员基调+预期差”V2 指令；
+    mood=None（盘中 build_newsfire 共用）保持原 V1 指令，避免影响盘中新闻发酵槽。
+    """
     if not items or not (MODELSCOPE_KEY or DEEPSEEK_KEY):
         return ''
     # hold：持仓名（data/holdings.json 可选），供 LLM 判断「点火板块与持仓的关系」；无持仓写暂无
@@ -32936,7 +33076,59 @@ def _warn_news_ds(items, zt_names=None):
     news_txt = '\n'.join(f"- {x['title']}（摘要：{x['summary'][:60]}）" for x in items[:15])
     _zt = sorted(str(x) for x in (zt_names or set()))[:40]
     zt_line = ('昨日已涨停/连板（禁止选为可操作候选，只可作风险提示）：' + '、'.join(_zt) + '\n') if _zt else ''
-    fmt = ('你是一位顶级A股短线量化交易员，精通「消息面催化 + 盘口资金合力」的共振逻辑。\n'
+    if mood is not None:
+        # 08:20 盘前点火 V2（2026-12-29）：先定情绪基调与仓位，再辨消息成色/预期差，
+        # 最后才是身位与确认/认栽条件；字段只增不删，渲染层对缺字段全部降级。
+        fmt = (
+            '你是在A股活了四十年的老交易员，散户、游资席位、带盘都经历过。开盘前手里只有隔夜新闻和昨天的盘面账，'
+            '你不写研报、不喊单、不堆术语，只帮人想清楚：今天这消息值不值得动手、盯谁、什么形态才动手、什么情况认栽。\n'
+            + _warn_mood_prompt(mood) +
+            '━━━ 第一步：先定今天的基调 mood_call ━━━\n'
+            '扣着上面真实的涨停家数、炸板率、连板高度和指数，用一句大白话说清今天是能进攻、只能小仓试错还是干脆等，'
+            '并给仓位上限（空仓/1成试探/2成/半仓以内）。炸板率高、高度压不上去、指数走弱时默认防守，'
+            '不许因为一条利好就喊重仓；情绪数据缺失就明说缺失、按试错仓处理。\n'
+            '━━━ 第二步：给消息分成色，别把口水当催化 ━━━\n'
+            '· 有订单、产能、价格、补贴、技术落地这类硬东西、能引发板块联动的政策/产业事件，才进 fire；\n'
+            '· 只影响一家公司的进 news_brief，不硬抬成板块；\n'
+            '· 传闻、互动平台口径、旧闻翻炒必须在 grade 标“传闻待证/旧闻翻炒”，只能观察，不能当买入理由；\n'
+            '· 已经连涨、昨天涨停潮、人尽皆知的利好，要在 heat 说清是第几天炒、是否已被抢跑，不替别人接盘。\n'
+            '━━━ 第三步：每个方向怎么写 ━━━\n'
+            '· logic 写消息到题材的硬连接，以及主力大概率选哪类票，说人话，不堆概念；\n'
+            '· play 写具体打法：竞价/开盘出现什么形态才动手，看情绪龙头还是低位补涨，不满足就放弃；\n'
+            '· vanguard/mid/tail 三档身位，写得出具体“名称+6位代码”才写，写不出就给空字符串，'
+            '禁止拿行业名占位、禁止写“该层暂无可选”这类废话，也不要写“需竞价确认具体标的”这种没有名称代码的半占位；'
+            '昨日涨停/连板票只能放在 vanguard 当情绪标尺，'
+            '并点明只看不追，绝不能写成可买的 tail；\n'
+            '· verify 给可数的确认信号（如高开3%-6%、竞价量比>3、板块多股高开、开盘30分钟站稳均价线）；\n'
+            '· fail_if 给具体认栽形态（高开低走放量破均价、跟风家数不足、龙头炸板不回封、竞价明显不及预期），触发就走；\n'
+            '· risk 写清仓位上限和情绪前提。\n'
+            '禁用空话：值得关注、有望、或将、资金认可、放量拉升（不跟数字时）、建议关注、没有条件的逢低布局。'
+            '不要输出 data 字段——开盘前没有盘中数据是常识，不要反复解释“待竞价验证”。\n'
+            '下面的铁律只作为你的底线，不要在输出里逐条复述：' + FIVE_BRIEF + '\n'
+            + zt_line
+            + ('用户当前持仓：%s。若点火方向与持仓在同一产业链，在 hold 里说清是借情绪兑现还是继续持有验证；'
+               '与持仓无关则 hold 留空字符串。\n' % hold)
+            + '新闻列表：\n' + news_txt + '\n'
+            '只输出一个 JSON 对象，不要 markdown 代码块、不要任何解释文字：\n'
+            '{"mood_call":"不超过55字的今日基调+仓位上限，必须扣昨日情绪数字",'
+            '"fire":[{"sector":"方向名","grade":"政策级/产业级/公司级/传闻待证/旧闻翻炒",'
+            '"heat":"新旧程度与预期差，不超过45字","logic":"硬连接与主力选股偏好，不超过80字",'
+            '"play":"打法与动手条件，不超过75字",'
+            '"vanguard":"名称+代码+几板，仅作情绪锚；没有就空字符串",'
+            '"mid":"容量中军名称+代码；没有就空字符串",'
+            '"tail":"低位补涨名称+代码+流通市值；没有就空字符串",'
+            '"verify":"可数确认信号","fail_if":"认栽形态","risk":"仓位与情绪前提，不超过45字"}],'
+            '"avoid":[{"sector":"要回避的方向","logic":"为什么回避"}],'
+            '"hold":"持仓联动一句话；无关留空字符串",'
+            '"news_brief":[{"t":"新闻原标题","core":"核心事实，不超过70字","sec":"利好/利空哪个板块",'
+            '"theme":"对应题材","dark":"具体股票名+6位代码+硬连接（供货/订单/产能/资质/参股），没有硬连接留空字符串",'
+            '"p":"大白话，不超过50字：点燃还是压制、主力会不会借题发挥",'
+            '"act":"具体动作：什么条件买/躲/看、不满足怎么办，不少于10字"}]}\n'
+            'fire 最多2个主攻方向，宁缺毋滥；没有能打的方向就返回空数组 []，并在 mood_call 说明今天主要任务是等。'
+            'news_brief 最多8条，只留会改变交易决策的，纯凑数的跳过。'
+        )
+    else:
+        fmt = ('你是一位顶级A股短线量化交易员，精通「消息面催化 + 盘口资金合力」的共振逻辑。\n'
            '现在是开盘前，手里只有隔夜/今晨新闻，没有任何盘中数据。\n'
            '任务：把这批资讯变成一份【点火监控清单】——盘中能直接照着盯的，不是研报。\n'
            '━━━ 一、消息分级（每条先定级，不许混着写）━━━\n'
@@ -32976,8 +33168,8 @@ def _warn_news_ds(items, zt_names=None):
     return t if t else ''
 
 
-def _warn_render_fire(_j, items=None):
-    """渲染点火预判 JSON；items 为新闻列表时先出「今日新闻速览」。"""
+def _warn_render_fire_v1_legacy(_j, items=None):
+    """[已停用 2026-12-29] 旧版点火渲染：新闻速览在前、每方向固定 8 行。保留仅用于回滚。"""
     out = []
     # 新闻速览（2026-11-23 重排）：每条固定三行——标题 / 传导（事实→板块·题材）/ 票（精选暗线）+ 动作，
     # 原 7 层（核心/板块逻辑/题材逻辑/暗线/大白话/操作/实时数据）压掉重复层，只留能直接下单的信息。
@@ -33073,6 +33265,208 @@ def _warn_render_fire(_j, items=None):
             out.append(f"""<div style="font-size:12px;color:#c8d0e0;margin:3px 0;">• {a_.get('sector','')}：{a_.get('logic','')}</div>""")
     if _j.get('hold'):
         out.append('<div style="font-size:13px;color:' + GOLD + ';margin-top:8px;">📌 持仓联动：' + str(_j['hold']) + '</div>')
+    return ''.join(out)
+
+
+def _warn_news_detail(_j, items=None):
+    """点火卡末尾“消息传导明细”折叠体：模型 news_brief 优先（传导/暗线/动作），否则退回原始标题。
+    与旧版差别：放宽硬截断、按句读收束、空字段不占行。返回 (html, 条数)。"""
+    rows = []
+    _nb = (_j.get('news_brief') or []) if isinstance(_j, dict) else []
+    if _nb:
+        _ki = 0
+        for _n in _nb[:8]:
+            if not isinstance(_n, dict):
+                continue
+            _t = str(_n.get('t') or '').strip()
+            if not _t:
+                continue
+            _ki += 1
+            _c = _warn_clip(_n.get('core'), 120)
+            _sec = _warn_clip(_n.get('sec'), 40)
+            _theme = _warn_clip(_n.get('theme'), 40)
+            _dark = _warn_clip(_n.get('dark'), 110)
+            _p = _warn_clip(_n.get('p'), 90)
+            _act = _warn_clip(_n.get('act'), 100)
+            if not _dark:
+                try:
+                    _dark = _news_dark(_t + ' ' + str(_n.get('core') or ''))
+                except Exception:
+                    _dark = ''
+            if any(_x in _dark for _x in ('暂无明确映射', '无硬连接', '没有明确', '暂时落不到')):
+                _dark = ''
+            if not _c:
+                _c = _p
+            _path = _sec
+            if _theme and _theme != _sec:
+                _path = (_sec + '；' + _theme) if _sec else _theme
+            _line = ('<div style="border-left:2px solid #334155;padding:2px 0 5px 8px;margin:7px 0;">'
+                     '<div style="color:#fff;font-size:12.5px;font-weight:700;line-height:1.5;">%d. %s</div>'
+                     % (_ki, _warn_clip(_t, 70)))
+            if _c or _path:
+                _line += ('<div style="color:#94d4d0;font-size:11.5px;margin-top:2px;line-height:1.55;">'
+                          '传导：%s%s</div>'
+                          % (_c, (' → ' + _path) if _path else ''))
+            if _dark:
+                _line += ('<div style="color:#a78bfa;font-size:11.5px;margin-top:1px;line-height:1.55;">'
+                          '暗线：%s</div>' % _dark)
+            if _act:
+                _line += ('<div style="color:#ff8787;font-size:11.5px;margin-top:1px;line-height:1.55;">'
+                          '动作：%s</div>' % _act)
+            _line += '</div>'
+            rows.append(_line)
+    else:
+        for _n in (items or [])[:15]:
+            _t = str((_n or {}).get('title') or '').strip()
+            if _t:
+                rows.append('<div style="color:#c8d0e0;font-size:12px;margin:4px 0;line-height:1.55;">%s</div>'
+                            % _warn_clip(_t, 80))
+    if not rows:
+        return '', 0
+    return '<div style="background:#161e2b;border-radius:8px;padding:6px 10px;">' + ''.join(rows) + '</div>', len(rows)
+
+
+def _warn_render_fire(_j, items=None, mood=None):
+    """2026-12-29 点火卡 V2：情绪基调总闸 → 主攻方向折叠卡（成色/打法/身位/确认/认栽）
+    → 回避与持仓 → 消息传导明细整体折叠沉底。缺字段整块隐藏，不输出占位废话。"""
+    if not isinstance(_j, dict):
+        _j = {}
+    out = []
+
+    def _row(icon, text, col, size=12):
+        text = str(text or '').strip()
+        if not text:
+            return ''
+        return ('<div style="color:%s;font-size:%spx;line-height:1.62;margin-top:5px;">%s %s</div>'
+                % (col, size, icon, text))
+
+    # 1) 今日基调：模型 mood_call + 昨日真实情绪胶囊
+    _call = _warn_clip(_j.get('mood_call'), 150)
+    _bar = _warn_mood_bar(mood)
+    if _call or _bar:
+        out.append(
+            '<div style="background:#1a2230;border:1px solid #2a3340;border-left:3px solid %s;'
+            'border-radius:8px;padding:9px 11px;margin:4px 0 10px;">'
+            '<div style="font-size:13.5px;font-weight:800;color:%s;">🧭 今日基调</div>'
+            '%s%s</div>'
+            % (GOLD, GOLD, _bar,
+               ('<div style="color:#e9ecef;font-size:12.5px;line-height:1.62;margin-top:5px;">%s</div>' % _call)
+               if _call else ''))
+
+    # 2) 主攻方向（折叠卡）
+    fire = _j.get('fire') or []
+    if fire:
+        out.append('<div style="font-size:14px;font-weight:800;color:#ff922b;margin:8px 0 2px;">'
+                   '🔥 点火盯盘清单（%d 个方向 · 09:25 竞价验证，不见确认不动手）</div>'
+                   % len(fire[:3]))
+    for i, f_ in enumerate(fire[:3], 1):
+        if not isinstance(f_, dict):
+            continue
+        sector = _warn_clip(f_.get('sector'), 30) or ('方向%d' % i)
+        grade = str(f_.get('grade') or '').strip()
+        heat = _warn_clip(f_.get('heat'), 90)
+        logic = _warn_clip(f_.get('logic'), 170)
+        play = _warn_clip(f_.get('play'), 140)
+        vg = _warn_clip(f_.get('vanguard'), 90)
+        md = _warn_clip(f_.get('mid'), 80)
+        tl = _warn_clip(f_.get('tail'), 90)
+        verify = _warn_clip(f_.get('verify'), 150)
+        fail = _warn_clip(f_.get('fail_if'), 150)
+        risk = _warn_clip(f_.get('risk'), 110)
+        data = str(f_.get('data') or '').strip()
+        # 旧 data 字段：盘前“待验证”类占位是必然废话，吞掉；只有像真实数据才保留
+        if data and any(_bad in data for _bad in
+                        ('待09:25', '待竞价', '无盘中数据', '开盘前无', '暂无盘中', '待开盘验证')):
+            data = ''
+
+        if any(_k in grade for _k in ('传闻', '旧闻', '待证')):
+            accent, lab_bg, lab_fg = '#868e96', '#2a2f3a', '#aeb8c4'
+        elif any(_k in grade for _k in ('政策', '产业')):
+            accent, lab_bg, lab_fg = RED, '#3a1f24', '#ff8787'
+        elif '公司' in grade:
+            accent, lab_bg, lab_fg = TEAL, '#16303a', '#63e6be'
+        else:
+            accent, lab_bg, lab_fg = GOLD, '#33291a', '#ffd43b'
+
+        brief = play or heat or logic
+        head = '<b style="color:#fff;font-size:13.5px;">%d. %s</b>' % (i, sector)
+        right = ('<span style="background:%s;color:%s;font-size:10.5px;padding:1px 7px;'
+                 'border-radius:10px;white-space:nowrap;">%s</span>'
+                 % (lab_bg, lab_fg, _warn_clip(grade, 12) or '观察'))
+
+        body = _row('🕰', heat, '#b0b8c4')
+        if logic and logic != brief:
+            body += _row('🔗', logic, '#cdd7e3')
+
+        def _tier(icon, name, val, col):
+            if not val or any(_x in val for _x in
+                              ('暂无可选', '该层暂无', '暂无合适', '无合适标的', '该层暂无可选')):
+                return ''
+            # 无具体代码的“需竞价确认标的/待定”半占位不占行（方向在 logic/play 已说）
+            if (not re.search(r'\d{6}', val)
+                    and re.search(r'需.{0,8}确认|具体标的|标的待定|待竞价|待定', val)):
+                return ''
+            return ('<div style="color:%s;font-size:12px;line-height:1.6;margin-top:4px;">%s '
+                    '<span style="color:#8a94a6;">%s</span> %s</div>' % (col, icon, name, val))
+
+        body += _tier('🐉', '情绪锚', vg, '#e9ecef')
+        body += _tier('🏛', '中军', md, '#e9ecef')
+        body += _tier('🧲', '补涨', tl, GOLD)
+        if data:
+            body += _row('📊', data, GREY)
+        if verify or fail:
+            body += '<div style="margin-top:7px;">'
+            if verify:
+                body += ('<div style="background:#10231f;border-left:2px solid %s;border-radius:5px;'
+                         'padding:5px 8px;margin-bottom:5px;color:#63e6be;font-size:12px;line-height:1.55;">'
+                         '✅ 这样才算点火：%s</div>' % (TEAL, verify))
+            if fail:
+                body += ('<div style="background:#2a1718;border-left:2px solid %s;border-radius:5px;'
+                         'padding:5px 8px;color:#ffa8a8;font-size:12px;line-height:1.55;">'
+                         '⛔ 走弱就认栽：%s</div>' % (GREEN, fail))
+            body += '</div>'
+        if risk:
+            body += _row('⚠️', risk, GOLD)
+
+        out.append(_fold_card(head, right, brief, body,
+                              open_default=(i == 1), accent=accent, label='', margin_bottom='9px'))
+
+    # 3) 回避方向
+    avoid = _j.get('avoid') or []
+    if avoid:
+        _av = []
+        for a_ in avoid[:3]:
+            if not isinstance(a_, dict):
+                continue
+            _sec = _warn_clip(a_.get('sector'), 24)
+            _lg = _warn_clip(a_.get('logic'), 120)
+            if _sec or _lg:
+                _av.append('<div style="font-size:12px;color:#c8d0e0;line-height:1.6;margin:4px 0;">'
+                           '<b style="color:%s;">%s</b>%s</div>'
+                           % (GREEN, ('🚫 ' + _sec) if _sec else '',
+                              ('：' + _lg) if _lg else ''))
+        if _av:
+            out.append('<div style="background:#1a1416;border-left:3px solid %s;border-radius:8px;'
+                       'padding:8px 11px;margin:6px 0;">'
+                       '<div style="font-size:13px;font-weight:800;color:%s;margin-bottom:2px;">今天躲着走</div>'
+                       '%s</div>' % (GREEN, GREEN, ''.join(_av)))
+
+    # 4) 持仓联动
+    hold = str(_j.get('hold') or '').strip()
+    if hold and not any(_x in hold for _x in ('暂无持仓', '无持仓', '无关', '没有持仓', '暂无')):
+        out.append('<div style="background:#1d1a12;border-left:3px solid %s;border-radius:8px;'
+                   'padding:8px 11px;margin:6px 0;font-size:12.5px;color:#e9d8a6;line-height:1.6;">'
+                   '📌 持仓联动：%s</div>' % (GOLD, _warn_clip(hold, 170)))
+
+    # 5) 消息传导明细（折叠沉底；没有主攻卡时默认展开，避免整屏只剩标题）
+    detail, dn = _warn_news_detail(_j, items)
+    if detail:
+        _sum = ('<span style="display:block;font-size:13px;font-weight:700;color:#9fb0c3;">'
+                '📰 消息传导明细（%d）'
+                '<span style="color:#6c7a89;font-weight:400;font-size:11.5px;">　点开看传导链 / 暗线 / 动作</span>'
+                '</span>' % dn)
+        out.append(_fold_wrap(_sum, detail, open_default=(not fire),
+                              accent='#3a4356', bg='#121823', border='#232c3a'))
     return ''.join(out)
 
 
@@ -36366,25 +36760,46 @@ def build_warn():
         _warn_diag_wecom('云端数据源全失败 | ' + ('; '.join(_WARN_DIAG_LINES) if _WARN_DIAG_LINES else '新闻空') + ' | 涨停池降级空')
         return None
     _diag_append('[build_warn] LLM key: MODELSCOPE=%s DEEPSEEK=%s' % (bool(MODELSCOPE_KEY), bool(DEEPSEEK_KEY)))
-    t = _warn_news_ds(items, _zt_pool_names())
+    _mood = None
+    try:
+        _mood = _warn_prev_mood()
+        _diag_append('[build_warn] 情绪快照 ok=%s date=%s lu=%s zb=%s zbr=%s max=%s'
+                     % (_mood.get('ok'), _mood.get('date'), _mood.get('lu'), _mood.get('zb'),
+                        _mood.get('zb_rate'), _mood.get('max_lbc')))
+    except Exception as e:
+        print('[warn] 情绪快照异常（不阻断）:', e)
+        _mood = None
+    t = _warn_news_ds(items, _zt_pool_names(), mood=_mood)
     _diag_append('[build_warn] LLM 返回长度=%d' % len(t))
     if not t:
         print('[warn] LLM 未返回且已禁规则版兜底，不推启动预警')
         return None
     try:
         _j = json.loads(t)
-    except Exception as e:
-        print('[warn] LLM JSON 解析失败且已禁规则版兜底，不推启动预警:', e)
+    except Exception:
+        # 兜底：模型偶尔包 ```json 或带前后缀，截取最外层花括号再解析一次
+        try:
+            _a, _b = t.find('{'), t.rfind('}')
+            _j = json.loads(t[_a:_b + 1]) if _a >= 0 and _b > _a else None
+        except Exception as e:
+            print('[warn] LLM JSON 解析失败且已禁规则版兜底，不推启动预警:', e)
+            return None
+    if not isinstance(_j, dict):
+        print('[warn] LLM 返回不是 JSON 对象，不推启动预警')
         return None
     if not (_j.get('fire') or _j.get('avoid')):
         print('[warn] LLM 判定今日消息面无明确点火板块，不推送（不硬凑）')
         _warn_diag_wecom('LLM判定今日消息面无明确点火板块，不硬凑；新闻%d条 来源:%s' % (len(items), _warn_src))
         return None
-    inner = (f'<div style="color:{RED};font-size:14px;font-weight:700;">🚨 板块启动预警 · 开盘前（{bj.strftime("%H:%M")}）</div>'
-             f'<div style="color:{GREY};font-size:12px;margin-top:3px;">基于{_warn_src} {len(items)} 条数据推演，最终以竞价/开盘验证为准</div>'
-             + _warn_render_fire(_j, items)
-             + '<div style="color:' + GREY + ';font-size:11px;margin-top:8px;">① 验证：板块竞价量比明显放大+多股联动才算真启动；② 纪律：高位连板不追，低吸为主。</div>')
-    return _wrap(inner, '🚨', '启动预警'), '【消息面点火预判】' + bj.strftime('%H:%M')
+    _mood_lbl = ''
+    if _mood and _mood.get('ok') and _mood.get('date') and len(str(_mood['date'])) == 8:
+        _dd = str(_mood['date'])
+        _mood_lbl = '＋%s盘面' % (_dd[4:6] + '-' + _dd[6:8])
+    inner = (f'<div style="color:{GREY};font-size:12px;margin:0 0 8px;line-height:1.6;">'
+             f'基于{_warn_src} {len(items)} 条隔夜消息{_mood_lbl} · 开盘前推演，09:25 竞价验证</div>'
+             + _warn_render_fire(_j, items, _mood)
+             + '<div style="color:' + GREY + ';font-size:11px;margin-top:8px;line-height:1.6;">竞价不见量能与板块联动就放弃；高位连板只当情绪风向标，不接飞刀。</div>')
+    return _wrap(inner, '🚨', '消息面点火预判'), '【消息面点火预判】' + bj.strftime('%H:%M')
 
 # ============ 盘中突发实时推送（break，2026-11-30 用户新增） ============
 # 用户指令：消息面点火不应只在盘前预判；盘中一旦出现突发/政策/其他重大消息，
