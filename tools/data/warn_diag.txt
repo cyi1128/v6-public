@@ -8557,3 +8557,9 @@
 03:58:02 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.5-35B-A3B tag=http_400
 03:58:02 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.5-122B-A10B tag=http_400
 04:00:55 [llm] OK purpose=batch_deep len=2831
+05:07:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:07:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:07:37 [llm] OK purpose=break len=2
+05:08:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:08:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:08:32 [llm] OK purpose=break len=2
