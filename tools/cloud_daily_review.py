@@ -526,6 +526,13 @@ AU_TURN_MIN = 0.3        # ③ 竞价换手 0.3% ~ 4.0%
 AU_TURN_MAX = 4.0
 AU_VQ_MIN = 4.5          # ⑦ 竞价量/昨日量 > 4.5%（公式已修正为手/手直算百分数）
 AU_AUX_RATIO_MIN = 0.10  # ④ 竞昨成交比 = 竞价额/昨日成交额 > 0.10%
+# ===== 2026-12-29 集合竞价量能档位（09:25 真实竞价口径；替代竞价窗口恒为 0 的连续量比 f49）=====
+AU_BID_VQ_STRONG = 8.0   # 竞价量/昨量 ≥8%：明显放量
+AU_BID_VQ_MILD = 4.5     # 与 AU_VQ_MIN 对齐：低于即缩量
+AU_BID_VQ_HUGE = 20.0    # 高开+高位且竞价量≥昨量20%：一致性过满，防兑现
+AU_BID_AMT_MIN = 3.0e6   # 竞价成交额<300万且高开：虚量（金额缺失不判，防字段缺失误杀）
+AU_BID_GAP_HIGH_MAIN = 5.0   # 主板高开“过多”阈值
+AU_BID_GAP_HIGH_CYB = 9.0    # 创业板高开“过多”阈值
 AU_LEGACY_GATES = False
 # 2026-12-09：字段可用性开关（由 build_auction 每轮按非零率重算；不可用则该条不设，卡面标注）
 _AU_LB_OK = True
@@ -5579,8 +5586,15 @@ def _calc_resonance(cands, heat, cnt, mem_days=None, is_tail=False):
             s['_ref_vol'] = ref_vol
             elapsed = _auction_elapsed_minutes()
             expected = avg_vol5 / 240.0 * elapsed if avg_vol5 > 0 and elapsed > 0 else 0.0
-            vol = (s['vol'] or 0) * 100.0
-            vr = vol / expected if expected > 0 else (s['lb'] or 0)
+            # 2026-12-29 量纲修复：东财 f5/腾讯 f6 与腾讯日K r[5] 同为“手”，
+            # 旧码 vol*100 转股后仍除以手均量，竞价量比被虚增约 100 倍、量能因子全部顶格。
+            vol = float(s.get('vol') or 0)
+            if expected > 0:
+                vr = vol / expected
+            elif ref_vol > 0:
+                vr = (vol / ref_vol) * 240.0 / max(elapsed or 5, 1)
+            else:
+                vr = float(s.get('lb') or 0)
             s['_vr'] = round(vr, 2)
     # 量价共振：题材内均值 + 个股相对强度
     qmean = {}
@@ -5652,6 +5666,119 @@ def _auction_elapsed_minutes():
     if hm <= t_close:
         return 5 + 120 + (hm - 13 * 60)
     return 5 + 240
+
+
+def _au_is_bid_window(now=None):
+    """09:25-09:29 为集合竞价撮合窗口：此时快照 vol 是竞价量、连续量比 f49 恒为 0。
+    尾盘/盘中/补推均返回 False（那些时点 vol 是当日累计量，不能套竞价口径）。"""
+    try:
+        n = now or _bj_now()
+        hm = n.hour * 60 + n.minute
+        return 9 * 60 + 25 <= hm < 9 * 60 + 30
+    except Exception:
+        return False
+
+
+def _au_bid_profile(gap, vq=None, amt=None, turn=None, pos=None, lbc=0, cyb=False):
+    """四十年交易员的集合竞价量能判读（只吃 09:25 竞价快照，纯函数便于单测）。
+    gap=竞价涨跌幅%(保留正负)；vq=竞价量/昨量%（手/手）；amt=竞价成交额(元)；
+    turn=竞价换手%；pos=60日区间位置 0~1；lbc=连板高度。
+    返回 kind/tag/fg/bg/note/act/adj。vq 与 amt 全缺时 kind='na'：不扣分、不编结论。"""
+    def _num(x):
+        try:
+            x = float(x)
+            return x if x == x and x > 0 else None
+        except Exception:
+            return None
+    try:
+        gap = float(gap or 0)
+    except Exception:
+        gap = 0.0
+    vq, amt, turn = _num(vq), _num(amt), _num(turn)
+    amt_w = (amt / 1e4) if amt is not None else None
+    hi_gap = AU_BID_GAP_HIGH_CYB if cyb else AU_BID_GAP_HIGH_MAIN
+    high_pos = (pos is not None and float(pos) >= 0.8) or int(lbc or 0) >= 3
+    if vq is None and amt_w is None:
+        return {'kind': 'na', 'tag': '量能未取得', 'fg': '#9aa6b8', 'bg': '#222834',
+                'note': '', 'act': '等数据', 'adj': 0.0}
+    # 1) 虚量高开：竞价额极小，小钱抬价，没有真承接（金额可用才判，缺金额不误杀）
+    if gap >= 2 and amt_w is not None and amt_w < AU_BID_AMT_MIN / 1e4:
+        return {'kind': 'thin', 'tag': '竞价虚量', 'fg': '#ffa94d', 'bg': '#2a2416', 'adj': -8.0,
+                'act': '不追高',
+                'note': '高开%.1f%%但竞价只成交%.0f万，小钱就能把价抬起来，没有真金承接，别追，等开盘放量站稳再说。'
+                        % (gap, amt_w)}
+    # 2) 高位巨量一致：高开过多+竞价爆量+高位/高标，防集中兑现
+    if gap >= hi_gap and vq is not None and vq >= AU_BID_VQ_HUGE and high_pos:
+        return {'kind': 'climax', 'tag': '巨量防兑现', 'fg': '#ff8787', 'bg': '#2a191b', 'adj': -10.0,
+                'act': '不接棒',
+                'note': '高开%.1f%%、竞价量顶到昨量的%.0f%%，又在高位或高标，一致性太满往往是兑现盘，不接最后一棒。'
+                        % (gap, vq)}
+    # 3) 缩量高开：价涨量没跟上，薄量虚高，开盘易回踩
+    if gap >= 2 and vq is not None and vq < AU_BID_VQ_MILD:
+        return {'kind': 'weak', 'tag': '缩量高开', 'fg': '#ffa94d', 'bg': '#2a2416', 'adj': -7.0,
+                'act': '等回踩',
+                'note': '高开%.1f%%，竞价量却只有昨量的%.1f%%，量没跟上属于薄量抬价，开盘容易回踩；不追高，等回踩企稳、量补出来再看。'
+                        % (gap, vq)}
+    # 4) 高开偏急：涨幅已越过舒适区但没到高位巨量兑现，性价比差，一律等回踩不追
+    if gap > hi_gap:
+        _vseg = ('竞价量约昨量%.1f%%，量能不算失控但也没到一致性抢筹。' % vq) if vq is not None else \
+                (('竞价额约%.0f万。' % amt_w) if amt_w is not None else '')
+        return {'kind': 'chase', 'tag': '高开偏急', 'fg': '#ffa94d', 'bg': '#2a2416', 'adj': -3.0,
+                'act': '等回踩',
+                'note': '高开%.1f%%已经偏急，%s这个位置追高性价比差，等开盘回踩不破均价、量能续上再考虑，冲不动就放弃，绝不追在尖上。'
+                        % (gap, _vseg)}
+    # 5) 放量低开：分歧换手，不接飞刀，等承接确认
+    if gap <= -2 and vq is not None and vq >= AU_BID_VQ_STRONG:
+        return {'kind': 'lowopen', 'tag': '放量低开', 'fg': '#74c0fc', 'bg': '#18293d', 'adj': -3.0,
+                'act': '等承接',
+                'note': '低开%.1f%%还放出昨量%.0f%%的竞价量，分歧不小，别急着接，等重新站回开盘价或昨收、看到承接再定。'
+                        % (gap, vq)}
+    # 6) 放量高开且位置不极端：真金抢筹（仍要求回踩确认，不追高）
+    if 1.5 <= gap <= hi_gap and vq is not None and vq >= AU_BID_VQ_STRONG \
+            and not (gap >= hi_gap and high_pos):
+        return {'kind': 'strong', 'tag': '放量抢筹', 'fg': '#63e6be', 'bg': '#132824', 'adj': 5.0,
+                'act': '轻仓接',
+                'note': '高开%.1f%%、竞价量到昨量的%.1f%%，资金是真在接；只在回踩不破开盘价或均价、量能续上时考虑，破位认栽，不直接追高。'
+                        % (gap, vq)}
+    # 7) 温和放量
+    if gap >= 0 and vq is not None and AU_BID_VQ_MILD <= vq < AU_BID_VQ_STRONG:
+        return {'kind': 'mild', 'tag': '量价温和', 'fg': '#74c0fc', 'bg': '#18293d', 'adj': 2.0,
+                'act': '等承接',
+                'note': '高开%.1f%%、竞价量约昨量%.1f%%，量能中规中矩，开盘看板块联动和量能能否续上，回踩有承接再动手，不提前追。'
+                        % (gap, vq)}
+    _tail = ('（竞价量约昨量%.1f%%）' % vq) if vq is not None else \
+            (('（竞价额%.0f万）' % amt_w) if amt_w is not None else '')
+    return {'kind': 'flat', 'tag': '量能平淡', 'fg': '#9aa6b8', 'bg': '#222834', 'adj': 0.0,
+            'act': '等企稳',
+            'note': ('竞价量能没有明显异常%s，不额外加分，按开盘承接处理，站稳均价再看。' % _tail) if _tail else ''}
+
+
+def _au_bid_of(s, pos=None, lbc=None):
+    """从候选行/缓存组装竞价量能档位；任何异常都回退 na，绝不阻断渲染与打分。"""
+    try:
+        s = s or {}
+        code = str(s.get('code') or '')
+        cyb = code.startswith(('300', '301'))
+        vq = s.get('_vqr')
+        if vq is None:
+            ref = float(s.get('_ref_vol') or 0)
+            vol = float(s.get('vol') or 0)
+            if ref > 0 and vol > 0:
+                vq = vol / ref * 100.0
+        amt = s.get('amount')
+        if not amt:
+            px, vol = float(s.get('price') or 0), float(s.get('vol') or 0)
+            if px > 0 and vol > 0:
+                amt = px * vol * 100.0
+        if pos is None:
+            pos = s.get('_pos60')
+        if lbc is None:
+            lbc = s.get('lbc') or 0
+        return _au_bid_profile(s.get('pct'), vq, amt,
+                               s.get('turn_calc') or s.get('turn'), pos, lbc, cyb)
+    except Exception:
+        return {'kind': 'na', 'tag': '', 'fg': '#9aa6b8', 'bg': '#222834',
+                'note': '', 'act': '', 'adj': 0.0}
 
 
 def _auction_revise(s, vr, pos60, bars):
@@ -5737,8 +5864,15 @@ def _auction_score_v3(s, heat, cnt, mem_days=None):
     # 2 竞价量比 25（分钟归一化：竞价量/预期量）
     elapsed = _auction_elapsed_minutes()
     expected = avg_vol5 / 240.0 * elapsed if avg_vol5 > 0 and elapsed > 0 else 0.0
-    vol = (s['vol'] or 0) * 100.0   # 手→股
-    vr = vol / expected if expected > 0 else (s['lb'] or 0)
+    # 2026-12-29 量纲修复：s['vol'] 与日K量均为手，不乘 100；均量缺失时按昨量同时长折算，
+    # 再不行才退回连续量比 lb（09:25 常为 0）。
+    vol = float(s.get('vol') or 0)
+    if expected > 0:
+        vr = vol / expected
+    elif ref_vol > 0:
+        vr = (vol / ref_vol) * 240.0 / max(elapsed or 5, 1)
+    else:
+        vr = float(s.get('lb') or 0)
     s['_vr'] = round(vr, 2)
     if vr >= 5:
         vr_score = 25
@@ -5758,11 +5892,12 @@ def _auction_score_v3(s, heat, cnt, mem_days=None):
         em_score = 10
     else:
         em_score = 0
-    # 4 量能占比 15（竞价量/昨量）
+    # 4 量能占比 15（竞价量/昨量，手/手小数；集合竞价常见 4.5%~15%，按竞价口径定档。
+    #    旧阈值 0.5/0.3 是在 vol 误乘 100 的量纲下配的，修正单位后必须同步改，否则人人 5 分。）
     vref = vol / ref_vol if ref_vol > 0 else 0.0
-    if vref >= 0.5:
+    if vref >= 0.10:
         ar_score = 15
-    elif vref >= 0.3:
+    elif vref >= 0.06:
         ar_score = 10
     else:
         ar_score = 5
@@ -5800,8 +5935,24 @@ def _auction_score_v3(s, heat, cnt, mem_days=None):
     # —— 反推修正 ——
     rv, rtag = _auction_revise(s, vr, pos60, bars)
     s['_revise'], s['_rtag'] = rv, rtag
+    # 2026-12-29 集合竞价量能档位（老交易员口径）：仅在 09:25-09:30 竞价窗口加减分并挂卡面。
+    # 盘中/补推时 vol 是当日累计量、_vqr 口径完全不同，绝不能套用竞价档位，否则会误判巨量。
+    _bid_adj = 0.0
+    if _au_is_bid_window():
+        try:
+            _bid_vq = s.get('_vqr')
+            if _bid_vq is None and ref_vol > 0:
+                _bid_vq = vol / ref_vol * 100.0
+            _bid = _au_bid_profile(
+                float(s.get('pct') or 0), _bid_vq, s.get('amount'),
+                s.get('turn_calc') or s.get('turn'), pos60,
+                s.get('lbc') or 0, cyb)
+            s['_bid'] = _bid
+            _bid_adj = float(_bid.get('adj') or 0)
+        except Exception:
+            _bid_adj = 0.0
     # v80-A36：回到小白速判原版权重（量价 0.72 / 题材 0.28），共振分不再参与排序
-    total = base * 0.72 + theme_score_v * 0.28 - risk + rv
+    total = base * 0.72 + theme_score_v * 0.28 - risk + rv + _bid_adj
     return round(total, 1)
 
 
@@ -30994,10 +31145,12 @@ def _au_card_v2(s_, i):
     pcol = RED if pc >= 0 else GREEN
     pos_bg, pos_fg = '#222834', '#adb5bd'
     pos_tag = '未定位'
+    _pos01 = None
     try:
         _po = _au_pos_of(code, px)
         if _po:
             _pv = float(_po[0])
+            _pos01 = _pv / 100.0
             if _pv <= 30:
                 pos_tag, pos_bg, pos_fg = '低位', '#163527', '#63e6be'
             elif _pv <= 55:
@@ -31020,13 +31173,46 @@ def _au_card_v2(s_, i):
             '<span style="background:%s;color:%s;font-size:10px;font-weight:700;padding:1px 6px;border-radius:3px;">%s</span>'
             '</td></tr></table>'
             % (i, _h.escape(name), _h.escape(code), _fb_badge, _sc_t, pos_bg, pos_fg, pos_tag))
-    _arr_t = ('竞昨比 %.2f%%' % arr) if arr > 0 else ''
-    _metrics = '量比 %.2f · 换手 %.2f%%' % (lb, tu) + ((' · ' + _arr_t) if _arr_t else '')
+    # 2026-12-29：09:25 集合竞价窗口连续量比 f49 恒为 0，改印真实竞价量能（昨量占比/竞价额/换手）
+    _is_bid = _au_is_bid_window()
+    _bid = s_.get('_bid') if isinstance(s_.get('_bid'), dict) else None
+    if _is_bid and (not _bid or _bid.get('kind') in (None, '', 'na')):
+        _bid = _au_bid_of(s_, _pos01)
+    _tag_html = ''
+    _note_html = ''
+    if _is_bid and _bid and _bid.get('kind') not in ('na', '', None):
+        _vq = s_.get('_vqr')
+        if _vq is None:
+            _rv0 = float(s_.get('_ref_vol') or 0)
+            if _rv0 > 0 and float(s_.get('vol') or 0) > 0:
+                _vq = float(s_['vol']) / _rv0 * 100.0
+        _amt0 = float(s_.get('amount') or 0)
+        if _amt0 <= 0 and px > 0:
+            _amt0 = px * float(s_.get('vol') or 0) * 100.0
+        _mbits = []
+        if _vq is not None:
+            _mbits.append('竞价量/昨量%.1f%%' % float(_vq))
+        if _amt0 >= 1e8:
+            _mbits.append('额%.2f亿' % (_amt0 / 1e8))
+        elif _amt0 > 0:
+            _mbits.append('额%.0f万' % (_amt0 / 1e4))
+        _mbits.append('换手%.2f%%' % tu)
+        _metrics = ' · '.join(_mbits)
+        _tag_html = ('<span style="display:inline-block;background:%s;color:%s;font-size:10px;'
+                     'font-weight:800;padding:1px 6px;border-radius:3px;margin-left:5px;">%s</span>'
+                     % (_bid.get('bg') or '#222834', _bid.get('fg') or '#adb5bd',
+                        _h.escape(str(_bid.get('tag') or ''))))
+        if _bid.get('note'):
+            _note_html = ('<div style="font-size:11px;color:#aeb8c6;margin-top:3px;line-height:1.55;">%s</div>'
+                          % _h.escape(str(_bid['note'])))
+    else:
+        _arr_t = ('竞昨比 %.2f%%' % arr) if arr > 0 else ''
+        _metrics = '量比 %.2f · 换手 %.2f%%' % (lb, tu) + ((' · ' + _arr_t) if _arr_t else '')
     _quote = ('<div style="margin-top:4px;line-height:1.4;">'
               '<span style="font-size:17px;font-weight:800;color:%s;margin-right:5px;">%.2f</span>'
               '<span style="font-size:12.5px;font-weight:700;color:%s;margin-right:8px;">%+.2f%%</span>'
-              '<span style="font-size:10.5px;color:#9aa6b8;">%s</span></div>'
-              % (pcol, px, pcol, pc, _metrics))
+              '<span style="font-size:10.5px;color:#9aa6b8;">%s%s</span></div>'
+              % (pcol, px, pcol, pc, _metrics, _tag_html)) + _note_html
     buy = round(px * 0.985, 2)
     stop = round(px * 0.97, 2)
     hi20 = 0.0
@@ -31047,6 +31233,21 @@ def _au_card_v2(s_, i):
         ('止损', stop, '必须走', '#2a191b', '#ff6b6b'),
         (tgt_lab, tgt, tgt_act, '#2a2416', '#ffd43b'),
     ]
+    # 2026-12-29 竞价量能档位决定第一格动作：缩量/虚量/巨量/低开不再给“轻仓接”的误导
+    if _is_bid and _bid and _bid.get('act'):
+        _cell_cmap = {
+            'strong': ('#132824', '#63e6be'),
+            'mild': ('#18293d', '#74c0fc'),
+            'weak': ('#2a2416', '#ffa94d'),
+            'thin': ('#2a2416', '#ffa94d'),
+            'chase': ('#2a2416', '#ffa94d'),
+            'climax': ('#2a191b', '#ff8787'),
+            'lowopen': ('#18293d', '#74c0fc'),
+            'flat': ('#222834', '#aeb8c6'),
+            'na': ('#222834', '#9aa6b8'),
+        }
+        _cbg, _cfg = _cell_cmap.get(_bid.get('kind'), ('#222834', '#aeb8c6'))
+        _cells[0] = ('回踩', buy, str(_bid['act']), _cbg, _cfg)
     _row = []
     for _k, (_lab, _val, _act, _bg, _fg) in enumerate(_cells):
         if _k:
