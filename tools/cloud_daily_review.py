@@ -9295,6 +9295,12 @@ def build_auction(title='竞价观察'):
         _factor_signal_write('auction', _sig_rows)
     except Exception as _sig_e:
         print(f'[sigcsv] auction 接入异常 {_sig_e}')
+    # 2026-12-29 机构调研行预热：按最终候选并发精确查近30日，总预算8s；墙钟已到则跳过（不占位）
+    try:
+        if not _au_overdue():
+            _au_survey_prefetch([str(_s.get('code') or '') for _s in (tops or [])])
+    except Exception:
+        pass
     _au_cards = []
     for _i_c, _s_c in enumerate((tops or []), 1):
         try:
@@ -31129,10 +31135,235 @@ def _au_ths_tag_raw_block(code):
     return ''.join(out)
 
 
+def _au_hist_bars(code):
+    """只读竞价K线缓存并剔除今日根（9:25 日K可能已有一根竞价价的今日K），返回截至昨日的 bar。
+    渲染期不联网，避免单票接口拖垮竞价墙钟；缓存由取数/批量预取阶段填充。"""
+    try:
+        sym = ('sh' if str(code).startswith('6') else 'sz') + str(code)
+        kl = _AU_KL_CACHE.get(sym) or []
+        today = _bj_now().strftime('%Y-%m-%d')
+        return [r for r in kl if str(r[0])[:10] < today]
+    except Exception:
+        return []
+
+
+def _au_dyn_ma5(hist, px):
+    """今日动态MA5：最近4个已收盘日 + 当前价（9:25 用竞价价作今日代理）；
+    竞价价缺失时退回截至昨日的静态MA5。"""
+    try:
+        cl = [float(r[2]) for r in (hist or [])]
+        px = float(px or 0)
+        if px > 0 and len(cl) >= 4:
+            return (sum(cl[-4:]) + px) / 5.0
+        if len(cl) >= 5:
+            return sum(cl[-5:]) / 5.0
+    except Exception:
+        return None
+    return None
+
+
+def _au_pivot_support(hist, px):
+    """前高平台支撑：剔除最后一根（竞价场景下多为昨日涨停/突破大阳，其高点≈昨收，
+    会和“水下=昨收”重复），取此前约一周最高价。仅当它在现价下方（已被突破、可能回踩）
+    才作为支撑返回；若在现价上方则是压力，卡面已有压力/目标格，不重复当买点。"""
+    try:
+        px = float(px or 0)
+        bars = hist or []
+        window = bars[:-1][-5:] if len(bars) >= 2 else []
+        hi = max(float(r[3]) for r in window) if window else None
+        if hi and px > 0 and hi < px * 0.995:
+            return hi
+    except Exception:
+        return None
+    return None
+
+
+def _au_buy3_flags(px, prev, ma5, pivot):
+    """竞价价相对三法触发位的临近标记（只给极短标签，不写长句，避免与量能判读重复）。"""
+    fl = {}
+    try:
+        px = float(px or 0)
+        if px <= 0:
+            return fl
+        if prev and px < float(prev):
+            fl['water'] = '竞价已在水下'
+        if ma5 and abs(px / float(ma5) - 1.0) <= 0.015:
+            fl['ma'] = '贴近5日线'
+        if pivot and abs(px / float(pivot) - 1.0) <= 0.012:
+            fl['pv'] = '贴近前高'
+    except Exception:
+        return {}
+    return fl
+
+
+def _au_org_short(x):
+    x = re.sub(r'[（(].*?[)）]', '', str(x or ''))
+    for a, b in (('股份有限公司发展研究中心', ''), ('股份有限公司', ''),
+                 ('管理有限公司', ''), ('有限责任公司', ''), ('有限公司', ''),
+                 ('发展研究中心', ''), ('研究中心', ''), ('证券研究所', '证券'),
+                 ('证券资产管理', '证券资管'), ('资产管理', '资管'),
+                 ('基金管理', '基金'), ('投资管理', '投资')):
+        x = x.replace(a, b)
+    return x.strip()
+
+
+_AU_SV_MAP = {}
+
+
+def _au_survey_pick(rows, floor=None):
+    """从单票调研记录里取最近一次真正的机构活动（排除面向全体的业绩说明会），
+    聚合头部机构名；无则 None。纯函数，便于单测。"""
+    try:
+        if floor is None:
+            floor = (_bj_now().replace(tzinfo=None) - timedelta(days=30)).strftime('%Y-%m-%d')
+        good = [x for x in (rows or [])
+                if str(x.get('dt') or '') >= floor
+                and '业绩说明会' not in str(x.get('way') or '')]
+        if not good:
+            return None
+        dt0 = max(str(x.get('dt') or '') for x in good)
+        latest = [x for x in good if str(x.get('dt') or '') == dt0] or good[:1]
+        way = str(latest[0].get('way') or '').strip()
+        names = []
+        for x in latest:
+            for part in re.split(r'[、,，;；]', str(x.get('obj') or '')):
+                n = _au_org_short(part)
+                if n and n not in names and len(n) <= 16:
+                    names.append(n)
+        who = '、'.join(names[:3]) + ('等' if len(names) > 3 else '')
+        return {'dt': dt0[5:], 'way': way[:12], 'who': who, 'names': names}
+    except Exception:
+        return None
+
+
+def _au_survey_fetch_one(code):
+    """单票精确查东财机构调研（全市场日期接口按机构拆行、长窗口会超分页漏票）。
+    8s 超时，任何异常返回 []，绝不拖垮竞价槽。"""
+    from urllib.parse import quote
+    f = '(SECURITY_CODE="%s")' % str(code or '')
+    u = ('https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ORG_SURVEYNEW'
+         '&columns=RECEIVE_START_DATE,RECEIVE_WAY_EXPLAIN,RECEIVE_OBJECT'
+         '&pageNumber=1&pageSize=30&sortColumns=RECEIVE_START_DATE&sortTypes=-1&filter=%s'
+         % quote(f))
+    try:
+        rq = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0',
+                                                'Referer': 'https://data.eastmoney.com/'})
+        d = json.loads(urllib.request.urlopen(rq, timeout=8).read().decode('utf-8', 'ignore'))
+        lst = (d.get('result') or {}).get('data') or []
+        return [{'dt': str(x.get('RECEIVE_START_DATE') or '')[:10],
+                 'way': str(x.get('RECEIVE_WAY_EXPLAIN') or '').split(',')[0],
+                 'obj': str(x.get('RECEIVE_OBJECT') or '')} for x in lst]
+    except Exception:
+        return []
+
+
+def _au_survey_prefetch(codes, budget=8.0):
+    """竞价渲染前并发预热最终候选（≤15只）的机构调研；总墙钟预算硬截断，失败静默，
+    无机构数据的票不占位。渲染期只读 _AU_SV_MAP，不联网。"""
+    try:
+        cs = []
+        for c in (codes or []):
+            c = str(c or '')
+            if c and c not in cs:
+                cs.append(c)
+        cs = cs[:15]
+        if not cs:
+            return _AU_SV_MAP
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        ex = ThreadPoolExecutor(max_workers=6)
+        futs = {ex.submit(_au_survey_fetch_one, c): c for c in cs}
+        try:
+            for fut in as_completed(futs, timeout=budget):
+                c = futs[fut]
+                try:
+                    rows = fut.result(timeout=1)
+                except Exception:
+                    rows = []
+                pick = _au_survey_pick(rows)
+                if pick:
+                    _AU_SV_MAP[c] = pick
+        except Exception:
+            pass
+        finally:
+            ex.shutdown(wait=False)
+    except Exception:
+        pass
+    return _AU_SV_MAP
+
+
+def _au_survey_block(code, max_names=15):
+    """竞价卡“机构调研”展开区块：日期/方式 + 去调研的机构/券商标签全列（超出折叠成 +N）。
+    数据由 _au_survey_prefetch 预热；无记录返回''，不占位、不编造。"""
+    import html as _h
+    try:
+        it = _AU_SV_MAP.get(str(code or ''))
+        if not it:
+            return ''
+        names = list(it.get('names') or [])
+        if not names and it.get('who'):
+            names = [x for x in re.split(r'[、,，]', str(it['who']).rstrip('等')) if x]
+        if not names:
+            return ''
+        dt = str(it.get('dt') or '')
+        way = str(it.get('way') or '')
+        meta = (dt + (' ' + way if way else '')).strip()
+        shown = names[:max_names]
+        tags = ''.join(
+            '<span style="display:inline-block;background:#13283a;color:#74c0fc;font-size:10.5px;'
+            'padding:1px 7px;border-radius:3px;margin:2px 5px 0 0;line-height:1.5;">%s</span>'
+            % _h.escape(n) for n in shown)
+        more = (('<span style="color:#7c889c;font-size:10.5px;margin-left:2px;">+%d家</span>'
+                 % (len(names) - max_names)) if len(names) > max_names else '')
+        return (
+            '<div style="margin-top:6px;line-height:1.5;">'
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;">'
+            '<span style="color:#74c0fc;font-weight:700;font-size:10.5px;">机构调研</span>'
+            '<span style="color:#7c889c;font-size:10px;">%s</span></div>'
+            '<div style="margin-top:2px;">%s%s</div></div>'
+            % (_h.escape(meta), tags, more))
+    except Exception:
+        return ''
+
+
+def _au_buy3_box(prev, ma5, pivot, flags):
+    """低吸三法紧凑辅助盒（2026-12-29）：只给触发价/临近短标，不写大段条件。
+    ①砸到水下（跌破昨收）②炸板回开盘价（开盘价即卡面现价，不重复印数字）
+    ③回踩今日动态MA5/前高平台。机构调研在展开体独立区块，不塞本盒。"""
+    try:
+        parts = ['<span style="color:#8b96a8;font-weight:700;">低吸三法</span>']
+        if prev:
+            _t = ('<span style="color:#63e6be;font-weight:700;"> · %s</span>' % flags['water']) \
+                if flags.get('water') else ''
+            parts.append('砸到水下(<span style="color:#63e6be;font-weight:700;">%.2f</span>下)分批接%s'
+                         % (float(prev), _t))
+        parts.append('炸板回<span style="color:#ffa94d;font-weight:700;">开盘价</span>接')
+        seg3 = []
+        if ma5:
+            _t = ('<span style="color:#74c0fc;font-weight:700;"> · %s</span>' % flags['ma']) \
+                if flags.get('ma') else ''
+            seg3.append('5日线(<span style="color:#74c0fc;font-weight:700;">%.2f</span>)%s'
+                        % (float(ma5), _t))
+        if pivot:
+            _t = ('<span style="color:#74c0fc;font-weight:700;"> · %s</span>' % flags['pv']) \
+                if flags.get('pv') else ''
+            seg3.append('前高(<span style="color:#74c0fc;font-weight:700;">%.2f</span>)%s'
+                        % (float(pivot), _t))
+        if seg3:
+            parts.append('回踩' + '/'.join(seg3) + '接')
+        body = ('<div style="line-height:1.7;">%s</div>'
+                % '<span style="color:#3a4456;">｜</span>'.join(parts))
+        return ('<div style="margin-top:6px;padding:5px 9px;background:#171e2b;'
+                'border:1px solid #283244;border-radius:6px;font-size:10.5px;'
+                'color:#9aa6b8;">%s</div>' % body)
+    except Exception:
+        return ''
+
+
 def _au_card_v2(s_, i):
-    """竞价观察新版个股卡（2026-12-24）：一张票只出一张卡，四个量价/暗线区 + 同花顺原文块。
-    ①名称代码+综合分/位置徽章 ②现价涨幅+量比换手竞昨比一行 ③三格价位（回踩接/止损/压力目标，价位全卡只此一处）
-    ④概念暗线纯概念紫标（最多4个，不显示明面主营）⑤同花顺题材标注+原文。"""
+    """竞价观察新版个股卡（2026-12-24；2026-12-29 去掉三格价位栏与确认行）：
+    ①名称代码+综合分/位置徽章 ②现价涨幅+竞价量比/竞昨比/额/换手一行+大白话判读
+    ③低吸三法紧凑盒（水下/炸板回开盘/回踩动态MA5前高）
+    ④展开体：概念暗线紫标 + 机构调研标签区块 + 同花顺题材标注/原文。"""
     import html as _h
     code = str(s_.get('code') or '')
     name = str(s_.get('name') or code)
@@ -31189,9 +31420,19 @@ def _au_card_v2(s_, i):
         _amt0 = float(s_.get('amount') or 0)
         if _amt0 <= 0 and px > 0:
             _amt0 = px * float(s_.get('vol') or 0) * 100.0
+        # 9:25 连续量比恒0：优先用评分阶段算好的竞价分钟归一分量比 _vr，缺失则按同式折算
+        _vr_bid = s_.get('_vr')
+        try:
+            if (_vr_bid is None or float(_vr_bid) <= 0) and _vq is not None:
+                _el = _auction_elapsed_minutes() or 5
+                _vr_bid = (float(_vq) / 100.0) * 240.0 / max(_el, 1)
+        except Exception:
+            _vr_bid = None
         _mbits = []
+        if _vr_bid and float(_vr_bid) > 0:
+            _mbits.append('竞价量比%.1f' % float(_vr_bid))
         if _vq is not None:
-            _mbits.append('竞价量/昨量%.1f%%' % float(_vq))
+            _mbits.append('竞昨比%.1f%%' % float(_vq))
         if _amt0 >= 1e8:
             _mbits.append('额%.2f亿' % (_amt0 / 1e8))
         elif _amt0 > 0:
@@ -31207,60 +31448,30 @@ def _au_card_v2(s_, i):
                           % _h.escape(str(_bid['note'])))
     else:
         _arr_t = ('竞昨比 %.2f%%' % arr) if arr > 0 else ''
-        _metrics = '量比 %.2f · 换手 %.2f%%' % (lb, tu) + ((' · ' + _arr_t) if _arr_t else '')
+        # 2026-12-29 漏洞修复：补推/盘中重跑若连续量比仍未就绪（0），不许印假的“量比0.00”
+        if lb and lb > 0.05:
+            _lb_t = '量比 %.2f' % lb
+        else:
+            _lb_t = '量比未就绪'
+        _metrics = '%s · 换手 %.2f%%' % (_lb_t, tu) + ((' · ' + _arr_t) if _arr_t else '')
     _quote = ('<div style="margin-top:4px;line-height:1.4;">'
               '<span style="font-size:17px;font-weight:800;color:%s;margin-right:5px;">%.2f</span>'
               '<span style="font-size:12.5px;font-weight:700;color:%s;margin-right:8px;">%+.2f%%</span>'
               '<span style="font-size:10.5px;color:#9aa6b8;">%s%s</span></div>'
               % (pcol, px, pcol, pc, _metrics, _tag_html)) + _note_html
-    buy = round(px * 0.985, 2)
-    stop = round(px * 0.97, 2)
-    hi20 = 0.0
+    # 2026-12-29 按用户指令删除“回踩/止损/压力”三格价位栏：买点统一收进下方低吸三法紧凑盒，
+    # 开盘确认条件（均价/合格量）放在判读区，避免同一价位重复、卡片过高。
+    # 2026-12-29 低吸三法辅助盒：今日动态MA5/前高枢轴/水下昨收，全部只读日K缓存，不联网
+    _buy3_html = ''
     try:
-        _sym = ('sh' if code.startswith('6') else 'sz') + code
-        _kl = _AU_KL_CACHE.get(_sym) or []
-        if len(_kl) >= 15:
-            hi20 = max(float(r[3]) for r in _kl[-20:])
+        _hist = _au_hist_bars(code)
+        _prev3 = float(s_.get('prev') or 0) or (float(_hist[-1][2]) if _hist else None)
+        _ma5d = _au_dyn_ma5(_hist, px)
+        _pivot = _au_pivot_support(_hist, px)
+        _fl3 = _au_buy3_flags(px, _prev3, _ma5d, _pivot)
+        _buy3_html = _au_buy3_box(_prev3, _ma5d, _pivot, _fl3)
     except Exception:
-        hi20 = 0.0
-    if hi20 > px * 1.015:
-        tgt, tgt_lab, tgt_act = round(min(hi20, px * 1.07), 2), '压力', '先减半'
-    else:
-        tgt, tgt_lab, tgt_act = round(px * 1.05, 2), '目标', '先减半'
-    # 紧凑单行：标签 + 价位(全卡唯一) + 三字纪律，替代原三行高色块
-    _cells = [
-        ('回踩', buy, '轻仓接', '#132824', '#63e6be'),
-        ('止损', stop, '必须走', '#2a191b', '#ff6b6b'),
-        (tgt_lab, tgt, tgt_act, '#2a2416', '#ffd43b'),
-    ]
-    # 2026-12-29 竞价量能档位决定第一格动作：缩量/虚量/巨量/低开不再给“轻仓接”的误导
-    if _is_bid and _bid and _bid.get('act'):
-        _cell_cmap = {
-            'strong': ('#132824', '#63e6be'),
-            'mild': ('#18293d', '#74c0fc'),
-            'weak': ('#2a2416', '#ffa94d'),
-            'thin': ('#2a2416', '#ffa94d'),
-            'chase': ('#2a2416', '#ffa94d'),
-            'climax': ('#2a191b', '#ff8787'),
-            'lowopen': ('#18293d', '#74c0fc'),
-            'flat': ('#222834', '#aeb8c6'),
-            'na': ('#222834', '#9aa6b8'),
-        }
-        _cbg, _cfg = _cell_cmap.get(_bid.get('kind'), ('#222834', '#aeb8c6'))
-        _cells[0] = ('回踩', buy, str(_bid['act']), _cbg, _cfg)
-    _row = []
-    for _k, (_lab, _val, _act, _bg, _fg) in enumerate(_cells):
-        if _k:
-            _row.append('<td style="width:5px;"></td>')
-        _row.append(
-            '<td style="background:%s;border-radius:6px;padding:5px 2px;text-align:center;'
-            'white-space:nowrap;line-height:1.3;">'
-            '<span style="font-size:10.5px;color:%s;font-weight:700;">%s</span>'
-            '<b style="font-size:14.5px;color:%s;font-weight:800;margin:0 3px;">%.2f</b>'
-            '<span style="font-size:10px;color:#aeb8c6;">%s</span></td>'
-            % (_bg, _fg, _lab, _fg, _val, _act))
-    _grid = ('<table style="width:100%%;border-collapse:separate;table-layout:fixed;margin-top:5px;">'
-             '<tr>%s</tr></table>' % ''.join(_row))
+        _buy3_html = ''
     _dark_html = ''
     try:
         _dtags = _zh_dark_text(code, _concept_of(code) or {})
@@ -31274,20 +31485,25 @@ def _au_card_v2(s_, i):
         _dark_html = ('<div style="margin-top:5px;line-height:1.4;">'
                       '<span style="color:#c9b6ff;font-weight:700;font-size:10.5px;margin-right:4px;">概念暗线</span>'
                       '%s</div>' % _dc)
+    _sv_block = ''
+    try:
+        _sv_block = _au_survey_block(code)
+    except Exception:
+        _sv_block = ''
     _ths_html = _au_ths_tag_raw_block(code)
-    _au_body = (_dark_html or '') + (_ths_html or '')
+    _au_body = (_dark_html or '') + (_sv_block or '') + (_ths_html or '')
     _au_accent = TEAL if sc >= 75 else GOLD
     # 2026-12-29 展开式：名称/量价/唯一价位胶囊留在收起态，概念暗线与同花顺原文进展开体；
     # 没有可展开内容时不套 details（避免空折叠）；序号最前的票默认展开。
     if str(_au_body).strip():
         return _fold_wrap(
-            _top + _quote + _grid, _au_body,
-            open_default=(int(i or 0) <= 1), accent=_au_accent,
+            _top + _quote + _buy3_html, _au_body,
+            open_default=True, accent=_au_accent,
             bg='#141a24', border='#232d3d', padding='7px 10px',
             margin='6px 0', body_margin='5px', div_attrs='data-au="1"')
     return ('<div data-au="1" style="background:#141a24;border:1px solid #232d3d;border-left:3px solid %s;'
             'border-radius:8px;padding:7px 10px;margin:6px 0;">%s%s%s</div>'
-            % (_au_accent, _top, _quote, _grid))
+            % (_au_accent, _top, _quote, _buy3_html))
 
 
 def _au_fact_only(s_, i):
@@ -41423,7 +41639,7 @@ _ANN_GOOD2 = ('中标', '签约', '签订', '获批', '批准', '投产', '量�
 
 def _surveys_recent(days=3):
     """近 N 日机构调研（东财 RPT_ORG_SURVEYNEW）。返回 {code: [{'dt','way','org','place'}]}"""
-    ck = 'SV' + _bj_now().strftime('%Y%m%d')
+    ck = 'SV%d' % int(days) + _bj_now().strftime('%Y%m%d')
     if ck in _LIVE_CACHE:
         return _LIVE_CACHE[ck]
     from urllib.parse import quote
