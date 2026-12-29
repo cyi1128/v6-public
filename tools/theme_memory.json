@@ -1,4 +1,101 @@
 {
+ "2026-12-29": {
+  "汽车零部": {
+   "leaders": [
+    "天普股份",
+    "日上集团",
+    "光洋股份"
+   ],
+   "reason": "7只涨停·龙头天普股份",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 92502,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "天融信",
+    "启明星辰",
+    "普联软件"
+   ],
+   "reason": "7只涨停·龙头天融信",
+   "strength": 10,
+   "max_lbc": 4,
+   "fbt": 93739,
+   "divergence": false
+  },
+  "计算机设": {
+   "leaders": [
+    "中新赛克",
+    "恒为科技",
+    "声迅股份"
+   ],
+   "reason": "5只涨停·龙头中新赛克",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "通用设备": {
+   "leaders": [
+    "日发精机",
+    "秦川机床",
+    "东方中科"
+   ],
+   "reason": "4只涨停·龙头日发精机",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 95051,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "证通电子",
+    "中科金财",
+    "航天信息"
+   ],
+   "reason": "4只涨停·龙头证通电子",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 101203,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "通鼎互联",
+    "海能达",
+    "星网锐捷"
+   ],
+   "reason": "3只涨停·龙头通鼎互联",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 95557,
+   "divergence": false
+  },
+  "专用设备": {
+   "leaders": [
+    "兰石重装",
+    "爱司凯",
+    "国机通用"
+   ],
+   "reason": "3只涨停·龙头兰石重装",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93015,
+   "divergence": false
+  },
+  "房地产开": {
+   "leaders": [
+    "天地源",
+    "金 融 街"
+   ],
+   "reason": "2只涨停·龙头天地源",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 100313,
+   "divergence": false
+  }
+ },
  "2026-12-28": {
   "通用设备": {
    "leaders": [
@@ -697,100 +794,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 110147,
-   "divergence": false
-  }
- },
- "2026-12-15": {
-  "半导体": {
-   "leaders": [
-    "电科芯片",
-    "上海贝岭",
-    "大港股份"
-   ],
-   "reason": "5只涨停·龙头电科芯片",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 93127,
-   "divergence": false
-  },
-  "房地产开": {
-   "leaders": [
-    "首开股份",
-    "电子城",
-    "广宇集团"
-   ],
-   "reason": "3只涨停·龙头首开股份",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93007,
-   "divergence": false
-  },
-  "汽车零部": {
-   "leaders": [
-    "浙江荣泰",
-    "万向钱潮",
-    "铁流股份"
-   ],
-   "reason": "3只涨停·龙头浙江荣泰",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 94232,
-   "divergence": false
-  },
-  "电机Ⅱ": {
-   "leaders": [
-    "兆威机电",
-    "通达动力",
-    "华阳智能"
-   ],
-   "reason": "3只涨停·龙头兆威机电",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 94448,
-   "divergence": false
-  },
-  "电力": {
-   "leaders": [
-    "大连热电",
-    "新筑股份"
-   ],
-   "reason": "2只涨停·龙头大连热电",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 92502,
-   "divergence": false
-  },
-  "小家电": {
-   "leaders": [
-    "利仁科技",
-    "德昌股份"
-   ],
-   "reason": "2只涨停·龙头利仁科技",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 93000,
-   "divergence": false
-  },
-  "乘用车": {
-   "leaders": [
-    "海马汽车",
-    "赛力斯"
-   ],
-   "reason": "2只涨停·龙头海马汽车",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 93009,
-   "divergence": false
-  },
-  "自动化设": {
-   "leaders": [
-    "华昌达",
-    "快克智能"
-   ],
-   "reason": "2只涨停·龙头华昌达",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 94351,
    "divergence": false
   }
  }
