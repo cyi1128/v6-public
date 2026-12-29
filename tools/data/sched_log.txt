@@ -979,3 +979,15 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-29 20:05:01     stwatch| [push] FAIL code=999 msg=服务端验证错误 title=ST风险预警 12/29 20:04（补 19/19）
 12-29 20:05:01     stwatch| SLOT stwatch PUSH False 执行成功; 执行成功; 执行成功; 执行成功; 执行成功; 服务端验证错误; 服务端验证错误; 服务端验证错误; 服务端验证错误; 服务端验证错误
 12-29 20:05:01 槽位 stwatch 返回码 1
+12-29 20:05:02 持久化(stwatch)：已推送
+12-29 20:05:02 <<< 完成槽位 stwatch，用时 300.7s
+12-29 20:05:02 >>> 执行槽位 notice @ 20:05:02
+12-29 20:05:02 >>> 计划槽时刻 2005（去重键按此生成，防补跑重复推）
+12-29 20:05:02 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-29 20:14:59     notice| [push] FAIL code=999 msg=服务端验证错误 title=公告利好晚报 12/29 20:14（补 6/10）
+12-29 20:14:59     notice| [push] FAIL code=999 msg=服务端验证错误 title=公告利好晚报 12/29 20:14（补 7/10）
+12-29 20:14:59     notice| [push] FAIL code=999 msg=服务端验证错误 title=公告利好晚报 12/29 20:14（补 8/10）
+12-29 20:14:59     notice| [push] FAIL code=999 msg=服务端验证错误 title=公告利好晚报 12/29 20:14（补 9/10）
+12-29 20:14:59     notice| [push] FAIL code=999 msg=服务端验证错误 title=公告利好晚报 12/29 20:14（补 10/10）
+12-29 20:14:59     notice| SLOT notice PUSH False 执行成功; 执行成功; 执行成功; 执行成功; 执行成功; 服务端验证错误
+12-29 20:14:59 槽位 notice 返回码 1
