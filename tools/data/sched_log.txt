@@ -868,3 +868,8 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-29 14:55:26     tail3| [tail] K线失败 282/282，位置闸可能偏严（数据源异常）
 12-29 14:55:26     tail3| [tail] v7过滤：进 0（A低吸 0 / B二波 0）/ 待判 282（剔除双高超限/近5日超限/K线失败）
 12-29 14:55:26 槽位 tail3 返回码 1
+12-29 14:55:27 持久化(tail3)：已推送
+12-29 14:55:27 <<< 完成槽位 tail3，用时 322.3s
+12-29 14:55:27 滚动段调度结束（14:55），退出
+12-29 14:55:27 退出原因：roll-end
+12-29 14:55:27 今日已过窗未推 26 个槽：09:32w2s、10:45flow、11:40news、13:50pulse、14:30preclose、10:25themetopic、13:25themetopic、09:38idx30、10:08idx30、10:38idx30、11:38idx30、13:38idx30、14:08idx30、09:37break、10:22break、10:37break、11:07break、11:22break、13:22break、13:37break、14:22break、14:37break、14:52break、10:42buypoint、10:43indbuy、13:43indbuy
