@@ -949,3 +949,12 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-29 16:25:11 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-29 16:37:50     darkline| [dl] sh601728 新浪日K失败: URLError(TimeoutError('_ssl.c:994: The handshake operation t
 12-29 16:37:50     darkline| SLOT darkline PUSH True 执行成功
+12-29 16:37:51 持久化(darkline)：已推送
+12-29 16:37:51 <<< 完成槽位 darkline，用时 759.8s
+12-29 16:53:54 心跳已刷新至 2026-12-29T16:53:52+08:00
+12-29 17:00:09 >>> 执行槽位 atrack @ 17:00:09
+12-29 17:00:09 >>> 计划槽时刻 1700（去重键按此生成，防补跑重复推）
+12-29 17:00:09 >>> 预算：LLM 900s / 单模型 180s / 子进程上限 1200s
+12-29 17:20:09 槽位 atrack 撞到子进程硬上限 1200s，跳过（下个槽不会被它拖住）
+12-29 17:20:09     atrack| [超时前] [atrack] 回填历史批次 40 笔
+12-29 17:20:09     atrack| [超时前] [atrack] 补板块 2 只
