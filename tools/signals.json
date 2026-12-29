@@ -1557,7 +1557,7 @@
   "name": "钱江摩托",
   "close": 11.47,
   "pct": 6.2,
-  "next_open_pct": null
+  "next_open_pct": 0.5231037489101809
  },
  {
   "date": "2026-12-28",
@@ -1565,7 +1565,7 @@
   "name": "盈新发展",
   "close": 1.77,
   "pct": 5.99,
-  "next_open_pct": null
+  "next_open_pct": -1.1299435028248594
  },
  {
   "date": "2026-12-28",
@@ -1573,7 +1573,7 @@
   "name": "中原内配",
   "close": 10.56,
   "pct": 6.24,
-  "next_open_pct": null
+  "next_open_pct": -3.0303030303030276
  },
  {
   "date": "2026-12-28",
@@ -1581,7 +1581,7 @@
   "name": "通灵股份",
   "close": 33.1,
   "pct": 6.23,
-  "next_open_pct": null
+  "next_open_pct": 0.0
  },
  {
   "date": "2026-12-28",
@@ -1589,7 +1589,7 @@
   "name": "任子行",
   "close": 5.43,
   "pct": 6.05,
-  "next_open_pct": null
+  "next_open_pct": -2.025782688766109
  },
  {
   "date": "2026-12-28",
@@ -1597,6 +1597,6 @@
   "name": "华资实业",
   "close": 7.54,
   "pct": 6.2,
-  "next_open_pct": null
+  "next_open_pct": 0.13262599469496816
  }
 ]
