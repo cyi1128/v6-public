@@ -903,3 +903,13 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-29 15:53:19     eod| [超时前] [auction] 换手路取到 676 只，补入新增 388 只，池子 1018 只
 12-29 15:53:19     eod| [超时前] [auction] 腾讯补缺字段 1018/1018 只
 12-29 15:53:19     eod| [超时前] [auction] 取数深度：1018 只（东财 0 页），涨幅 -11.21% ~ 20.02%，窗口内 804 只
+12-29 15:53:19 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+12-29 15:53:22 持久化(eod)：已推送
+12-29 15:53:22 <<< 完成槽位 eod，用时 3002.9s
+12-29 15:53:22 >>> 执行槽位 pool @ 15:53:22
+12-29 15:53:22 >>> 计划槽时刻 1540（去重键按此生成，防补跑重复推）
+12-29 15:53:22 >>> 预算：LLM 900s / 单模型 300s / 子进程上限 1200s
+12-29 15:58:35     pool| [zhua] 诉讼剔除: [] 诉讼查询失败未剔除: 0
+12-29 15:58:35     pool| SLOT pool PUSH True 执行成功
