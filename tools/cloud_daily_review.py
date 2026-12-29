@@ -33268,9 +33268,12 @@ def _warn_render_fire_v1_legacy(_j, items=None):
     return ''.join(out)
 
 
-def _warn_news_detail(_j, items=None):
-    """点火卡末尾“消息传导明细”折叠体：模型 news_brief 优先（传导/暗线/动作），否则退回原始标题。
-    与旧版差别：放宽硬截断、按句读收束、空字段不占行。返回 (html, 条数)。"""
+_WARN_NEWS_OPEN = 5  # 盘前“今日消息速览”默认平铺条数，超出部分折叠
+
+
+def _warn_news_rows(_j, items=None):
+    """盘前消息速览条目（紧凑：标题 / 传导 / 暗线+动作合并行）。
+    模型 news_brief 优先，否则退回原始标题。返回每条 HTML 字符串列表，由渲染层决定平铺/折叠。"""
     rows = []
     _nb = (_j.get('news_brief') or []) if isinstance(_j, dict) else []
     if _nb:
@@ -33282,15 +33285,15 @@ def _warn_news_detail(_j, items=None):
             if not _t:
                 continue
             _ki += 1
-            _c = _warn_clip(_n.get('core'), 120)
-            _sec = _warn_clip(_n.get('sec'), 40)
-            _theme = _warn_clip(_n.get('theme'), 40)
-            _dark = _warn_clip(_n.get('dark'), 110)
-            _p = _warn_clip(_n.get('p'), 90)
-            _act = _warn_clip(_n.get('act'), 100)
+            _c = _warn_clip(_n.get('core'), 92)
+            _sec = _warn_clip(_n.get('sec'), 36)
+            _theme = _warn_clip(_n.get('theme'), 36)
+            _dark = _warn_clip(_n.get('dark'), 58)
+            _p = _warn_clip(_n.get('p'), 80)
+            _act = _warn_clip(_n.get('act'), 64)
             if not _dark:
                 try:
-                    _dark = _news_dark(_t + ' ' + str(_n.get('core') or ''))
+                    _dark = _warn_clip(_news_dark(_t + ' ' + str(_n.get('core') or '')), 58)
                 except Exception:
                     _dark = ''
             if any(_x in _dark for _x in ('暂无明确映射', '无硬连接', '没有明确', '暂时落不到')):
@@ -33302,33 +33305,43 @@ def _warn_news_detail(_j, items=None):
                 _path = (_sec + '；' + _theme) if _sec else _theme
             _line = ('<div style="border-left:2px solid #334155;padding:2px 0 5px 8px;margin:7px 0;">'
                      '<div style="color:#fff;font-size:12.5px;font-weight:700;line-height:1.5;">%d. %s</div>'
-                     % (_ki, _warn_clip(_t, 70)))
+                     % (_ki, _warn_clip(_t, 64)))
             if _c or _path:
                 _line += ('<div style="color:#94d4d0;font-size:11.5px;margin-top:2px;line-height:1.55;">'
-                          '传导：%s%s</div>'
+                          '%s%s</div>'
                           % (_c, (' → ' + _path) if _path else ''))
-            if _dark:
-                _line += ('<div style="color:#a78bfa;font-size:11.5px;margin-top:1px;line-height:1.55;">'
-                          '暗线：%s</div>' % _dark)
-            if _act:
-                _line += ('<div style="color:#ff8787;font-size:11.5px;margin-top:1px;line-height:1.55;">'
-                          '动作：%s</div>' % _act)
+            if _dark or _act:
+                _mix = ''
+                if _dark:
+                    _mix += '<span style="color:#a78bfa;">暗线 %s</span>' % _dark
+                if _act:
+                    if _mix:
+                        _mix += '<span style="color:#475569;">　｜　</span>'
+                    _mix += '<span style="color:#ff8787;">▸ %s</span>' % _act
+                _line += ('<div style="font-size:11.5px;margin-top:2px;line-height:1.55;">%s</div>' % _mix)
             _line += '</div>'
             rows.append(_line)
     else:
         for _n in (items or [])[:15]:
             _t = str((_n or {}).get('title') or '').strip()
             if _t:
-                rows.append('<div style="color:#c8d0e0;font-size:12px;margin:4px 0;line-height:1.55;">%s</div>'
+                rows.append('<div style="border-left:2px solid #334155;padding:2px 0 4px 8px;margin:6px 0;'
+                            'color:#c8d0e0;font-size:12px;line-height:1.55;">%s</div>'
                             % _warn_clip(_t, 80))
+    return rows
+
+
+def _warn_news_detail(_j, items=None):
+    """[兼容包装] 全量消息明细容器 (html, n)；新渲染按前 N 条速览平铺+余量折叠自行切片。"""
+    rows = _warn_news_rows(_j, items)
     if not rows:
         return '', 0
     return '<div style="background:#161e2b;border-radius:8px;padding:6px 10px;">' + ''.join(rows) + '</div>', len(rows)
 
 
 def _warn_render_fire(_j, items=None, mood=None):
-    """2026-12-29 点火卡 V2：情绪基调总闸 → 主攻方向折叠卡（成色/打法/身位/确认/认栽）
-    → 回避与持仓 → 消息传导明细整体折叠沉底。缺字段整块隐藏，不输出占位废话。"""
+    """点火卡 V2.1：情绪基调 → 今日消息速览（前 N 条平铺、余量折叠）→ 主攻方向折叠卡
+    （成色/打法/身位/确认/认栽）→ 回避与持仓。缺字段整块隐藏，不输出占位废话。"""
     if not isinstance(_j, dict):
         _j = {}
     out = []
@@ -33353,8 +33366,26 @@ def _warn_render_fire(_j, items=None, mood=None):
                ('<div style="color:#e9ecef;font-size:12.5px;line-height:1.62;margin-top:5px;">%s</div>' % _call)
                if _call else ''))
 
-    # 2) 主攻方向（折叠卡）
     fire = _j.get('fire') or []
+
+    # 2) 今日消息速览（前置：前 N 条平铺一眼扫完，余量折叠；这是盘前原料，不能埋进末尾）
+    _news_rows = _warn_news_rows(_j, items)
+    if _news_rows:
+        _nnews = len(_news_rows)
+        _k = min(_WARN_NEWS_OPEN, _nnews)
+        _box = '<div style="background:#161e2b;border-radius:8px;padding:6px 10px;margin:4px 0;">'
+        out.append(
+            '<div style="font-size:14px;font-weight:800;color:#74c0fc;margin:10px 0 2px;">'
+            '📰 今日消息速览（%d）</div>' % _nnews)
+        out.append(_box + ''.join(_news_rows[:_k]) + '</div>')
+        if _nnews > _k:
+            _rest_sum = ('<span style="display:block;font-size:12.5px;font-weight:700;color:#9fb0c3;">'
+                         '展开其余 %d 条消息</span>' % (_nnews - _k))
+            out.append(_fold_wrap(_rest_sum, _box + ''.join(_news_rows[_k:]) + '</div>',
+                                   open_default=(not fire), accent='#3a4356',
+                                   bg='#121823', border='#232c3a', margin='0 0 9px'))
+
+    # 3) 主攻方向（折叠卡）
     if fire:
         out.append('<div style="font-size:14px;font-weight:800;color:#ff922b;margin:8px 0 2px;">'
                    '🔥 点火盯盘清单（%d 个方向 · 09:25 竞价验证，不见确认不动手）</div>'
@@ -33458,15 +33489,6 @@ def _warn_render_fire(_j, items=None, mood=None):
                    'padding:8px 11px;margin:6px 0;font-size:12.5px;color:#e9d8a6;line-height:1.6;">'
                    '📌 持仓联动：%s</div>' % (GOLD, _warn_clip(hold, 170)))
 
-    # 5) 消息传导明细（折叠沉底；没有主攻卡时默认展开，避免整屏只剩标题）
-    detail, dn = _warn_news_detail(_j, items)
-    if detail:
-        _sum = ('<span style="display:block;font-size:13px;font-weight:700;color:#9fb0c3;">'
-                '📰 消息传导明细（%d）'
-                '<span style="color:#6c7a89;font-weight:400;font-size:11.5px;">　点开看传导链 / 暗线 / 动作</span>'
-                '</span>' % dn)
-        out.append(_fold_wrap(_sum, detail, open_default=(not fire),
-                              accent='#3a4356', bg='#121823', border='#232c3a'))
     return ''.join(out)
 
 
