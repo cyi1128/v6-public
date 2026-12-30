@@ -1433,3 +1433,8 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-30 14:55:42     indbuy| [超时前] [auction] 换手路取到 683 只，补入新增 564 只，池子 1279 只
 12-30 14:55:42     indbuy| [超时前] [auction] 腾讯补缺字段 1279/1279 只
 12-30 14:55:42     indbuy| [超时前] [auction] 取数深度：1279 只（东财 0 页），涨幅 -20.00% ~ 20.23%，窗口内 767 只
+12-30 14:55:43 持久化(indbuy)：已推送
+12-30 14:55:43 <<< 完成槽位 indbuy，用时 751.5s
+12-30 14:55:43 滚动段调度结束（14:55），退出
+12-30 14:55:43 退出原因：roll-end
+12-30 14:55:43 今日已过窗未推 23 个槽：09:32w2s、10:20pulse、10:45flow、11:40news、14:30preclose、10:25themetopic、13:25themetopic、11:38idx30、13:38idx30、14:38idx30、10:07break、10:22break、10:37break、10:52break、11:22break、13:22break、13:37break、14:07break、14:22break、14:37break、14:52break、10:42buypoint、10:43indbuy
