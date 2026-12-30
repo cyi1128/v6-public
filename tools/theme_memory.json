@@ -1,4 +1,85 @@
 {
+ "2026-12-30": {
+  "电池": {
+   "leaders": [
+    "时代万恒",
+    "海科新源",
+    "龙蟠科技"
+   ],
+   "reason": "7只涨停·龙头时代万恒",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 93423,
+   "divergence": false
+  },
+  "小金属": {
+   "leaders": [
+    "盛龙股份",
+    "章源钨业",
+    "国城矿业"
+   ],
+   "reason": "3只涨停·龙头盛龙股份",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 131021,
+   "divergence": false
+  },
+  "房地产开": {
+   "leaders": [
+    "天地源",
+    "金 融 街"
+   ],
+   "reason": "2只涨停·龙头天地源",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92501,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "榕基软件",
+    "电科数字"
+   ],
+   "reason": "2只涨停·龙头榕基软件",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93006,
+   "divergence": false
+  },
+  "软件开发": {
+   "leaders": [
+    "吉大正元",
+    "启明星辰"
+   ],
+   "reason": "2只涨停·龙头吉大正元",
+   "strength": 9,
+   "max_lbc": 2,
+   "fbt": 93009,
+   "divergence": false
+  },
+  "专业工程": {
+   "leaders": [
+    "中铝国际",
+    "中国海诚"
+   ],
+   "reason": "2只涨停·龙头中铝国际",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93312,
+   "divergence": false
+  },
+  "装修建材": {
+   "leaders": [
+    "中铁装配",
+    "法狮龙"
+   ],
+   "reason": "2只涨停·龙头中铁装配",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93612,
+   "divergence": false
+  }
+ },
  "2026-12-29": {
   "汽车零部": {
    "leaders": [
@@ -714,86 +795,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 101549,
-   "divergence": false
-  }
- },
- "2026-12-16": {
-  "汽车零部": {
-   "leaders": [
-    "铁流股份",
-    "双环传动",
-    "新坐标"
-   ],
-   "reason": "3只涨停·龙头铁流股份",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 104418,
-   "divergence": false
-  },
-  "房地产开": {
-   "leaders": [
-    "首开股份",
-    "广宇集团"
-   ],
-   "reason": "2只涨停·龙头首开股份",
-   "strength": 10,
-   "max_lbc": 3,
-   "fbt": 92501,
-   "divergence": false
-  },
-  "电机Ⅱ": {
-   "leaders": [
-    "兆威机电",
-    "鸣志电器"
-   ],
-   "reason": "2只涨停·龙头兆威机电",
-   "strength": 9,
-   "max_lbc": 2,
-   "fbt": 93139,
-   "divergence": false
-  },
-  "计算机设": {
-   "leaders": [
-    "维宏股份",
-    "卡莱特"
-   ],
-   "reason": "2只涨停·龙头维宏股份",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93209,
-   "divergence": false
-  },
-  "环境治理": {
-   "leaders": [
-    "华控赛格",
-    "金圆股份"
-   ],
-   "reason": "2只涨停·龙头华控赛格",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 93542,
-   "divergence": false
-  },
-  "软件开发": {
-   "leaders": [
-    "天融信",
-    "思特奇"
-   ],
-   "reason": "2只涨停·龙头天融信",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 94254,
-   "divergence": false
-  },
-  "造纸": {
-   "leaders": [
-    "青山纸业",
-    "宜宾纸业"
-   ],
-   "reason": "2只涨停·龙头青山纸业",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 110147,
    "divergence": false
   }
  }
