@@ -1541,3 +1541,10 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-30 20:05:37     stwatch| [push] FAIL code=999 msg=服务端验证错误 title=ST风险预警 12/30 20:04（补 19/19）
 12-30 20:05:37     stwatch| SLOT stwatch PUSH False 执行成功; 执行成功; 执行成功; 执行成功; 执行成功; 服务端验证错误; 服务端验证错误; 服务端验证错误; 服务端验证错误; 服务端验证错误
 12-30 20:05:37 槽位 stwatch 返回码 1
+12-30 20:05:38 持久化(stwatch)：已推送
+12-30 20:05:38 <<< 完成槽位 stwatch，用时 334.0s
+12-30 20:05:39 >>> 执行槽位 notice @ 20:05:39
+12-30 20:05:39 >>> 计划槽时刻 2005（去重键按此生成，防补跑重复推）
+12-30 20:05:39 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-30 20:14:34     notice| [LLM] ModelScope 两次尝试均失败，不输出规则结论（调用方只出数据事实）
+12-30 20:14:34     notice| SLOT notice PUSH True 执行成功; 执行成功; 执行成功; 执行成功; 执行成功
