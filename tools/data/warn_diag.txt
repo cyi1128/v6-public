@@ -8654,3 +8654,11 @@
 01:12:20 [llm] 未返回 purpose=warn_news_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
 01:15:02 [llm] OK purpose=warn_news_ds len=2708
 01:15:02 [build_warn] LLM 返回长度=2708
+01:37:44 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+01:37:44 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+01:39:43 [llm] OK purpose=break len=430
+01:39:53 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+01:39:53 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+01:41:01 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=stop
+01:41:02 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+01:42:13 [llm] OK purpose=break len=384
