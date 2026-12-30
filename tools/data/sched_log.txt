@@ -1386,3 +1386,10 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-30 14:11:38 >>> 计划槽时刻 1408（去重键按此生成，防补跑重复推）
 12-30 14:11:38 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 12-30 14:12:32     idx30| SLOT idx30 PUSH True 执行成功; 执行成功
+12-30 14:12:33 持久化(idx30)：已推送
+12-30 14:12:33 <<< 完成槽位 idx30，用时 54.7s
+12-30 14:12:33 >>> 执行槽位 hourly @ 14:12:33
+12-30 14:12:33 >>> 计划槽时刻 1400（去重键按此生成，防补跑重复推）
+12-30 14:12:33 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-30 14:14:06     hourly| [pulse] 板块榜第1次失败: URLError(TimeoutError('_ssl.c:994: The handshake operation timed out'))
+12-30 14:14:06     hourly| SLOT hourly PUSH True 执行成功
