@@ -1555,3 +1555,10 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-30 20:14:36 退出原因：roll-end
 12-30 20:14:36 今日已过窗未推 29 个槽：09:32w2s、10:20pulse、10:45flow、11:40news、14:30preclose、14:50tail3、15:20cycle、17:00atrack、15:40pool、10:25themetopic、13:25themetopic、14:25themetopic、11:38idx30、13:38idx30、14:38idx30、10:07break、10:22break、10:37break、10:52break、11:22break、13:22break、13:37break、14:07break、14:22break、14:37break、14:52break、10:42buypoint、10:43indbuy、14:43indbuy
 12-30 20:15:35 启动调度器 v6，当前北京时间 2026-12-30 20:15:35 星期三
+12-30 20:15:38 持久化(sched-active)：已推送
+12-30 20:15:38 已占用 2026-12-30 roll-2015 段调度权（至 23:55）
+12-30 20:15:39 滚动段 roll-2015 调度至 23:55，共可覆盖约 219 分钟
+12-30 20:15:39 >>> 执行槽位 notice @ 20:15:39
+12-30 20:15:39 >>> 计划槽时刻 2005（去重键按此生成，防补跑重复推）
+12-30 20:15:39 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-30 20:15:40     notice| SLOT notice 今日已推（slot_done.json 去重），跳过
