@@ -8750,3 +8750,29 @@
 03:32:07 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 03:32:07 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 03:34:03 [llm] OK purpose=break len=2
+03:34:15 [llm] 未返回 purpose=noon_extra_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:34:15 [llm] 未返回 purpose=noon_extra_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:37:39 [llm] OK purpose=noon_extra_dark len=952
+03:37:43 [llm] 未返回 purpose=mf_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:37:43 [llm] 未返回 purpose=mf_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:40:27 [llm] OK purpose=mf_dark len=654
+03:40:40 [llm] 未返回 purpose=noon_v4 model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:40:40 [llm] 未返回 purpose=noon_v4 model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:44:09 [llm] OK purpose=noon_v4 len=333
+03:44:12 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:44:12 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:48:43 [llm] OK purpose=event_dark len=461
+03:48:52 [llm] 未返回 purpose=health_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:48:52 [llm] 未返回 purpose=health_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:53:50 [llm] OK purpose=health_dark len=235
+03:53:56 [llm] 未返回 purpose=newfire_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+03:53:56 [llm] 未返回 purpose=newfire_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:57:11 [llm] OK purpose=newfire_dark len=208
+03:57:13 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.5-35B-A3B tag=http_400
+03:57:13 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.5-122B-A10B tag=http_400
+04:02:13 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.8-27B tag=timeout
+04:02:14 [llm] 未返回 purpose=batch_deep model=ZhipuAI/GLM-4.7-Flash tag=http_429
+04:04:06 [llm] 未返回 purpose=batch_deep model=Qwen/Qwen3.8-Flash-Next tag=timeout
+04:04:06 [llm] 两波并发均无返回 purpose=batch_deep
+04:04:06 [ask_deepseek] 首轮无返回即止损 purpose=batch_deep
+04:04:06 [ask_deepseek] ModelScope 两次尝试均失败，purpose=batch_deep
