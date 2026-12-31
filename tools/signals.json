@@ -1557,7 +1557,7 @@
   "name": "理工光科",
   "close": 20.0,
   "pct": 13.19,
-  "next_open_pct": null
+  "next_open_pct": -4.0000000000000036
  },
  {
   "date": "2026-12-30",
@@ -1565,7 +1565,7 @@
   "name": "金太阳",
   "close": 30.62,
   "pct": 12.16,
-  "next_open_pct": null
+  "next_open_pct": 0.0
  },
  {
   "date": "2026-12-30",
@@ -1573,7 +1573,7 @@
   "name": "ST龙元",
   "close": 1.16,
   "pct": 10.48,
-  "next_open_pct": null
+  "next_open_pct": -3.44827586206895
  },
  {
   "date": "2026-12-30",
@@ -1581,7 +1581,7 @@
   "name": "远信工业",
   "close": 28.42,
   "pct": 19.51,
-  "next_open_pct": null
+  "next_open_pct": 4.503870513722719
  },
  {
   "date": "2026-12-30",
@@ -1589,7 +1589,7 @@
   "name": "*ST集友",
   "close": 5.61,
   "pct": 10.0,
-  "next_open_pct": null
+  "next_open_pct": 1.6042780748663166
  },
  {
   "date": "2026-12-30",
@@ -1597,6 +1597,6 @@
   "name": "锐捷网络",
   "close": 82.4,
   "pct": 9.68,
-  "next_open_pct": null
+  "next_open_pct": -0.825242718446606
  }
 ]
