@@ -1472,5 +1472,6 @@
  "break|2026-12-31|1407": true,
  "buypoint|2026-12-31|1442": true,
  "indbuy|2026-12-31|1443": true,
- "pool|2026-12-31": true
+ "pool|2026-12-31": true,
+ "darkline|2026-12-31": true
 }
