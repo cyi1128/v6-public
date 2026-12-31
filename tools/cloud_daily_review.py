@@ -41368,9 +41368,58 @@ def build_hot():
         print('[hot] 板块榜失败', repr(e)[:60])
         return None
     boards.sort(key=lambda t: -int(t.get('lu') or 0))
-    themes = [b for b in boards if int(b.get('lu') or 0) >= 2][:3]
+    # —— 细分题材层归堆（2026-12-31 用户对齐同花顺题材热度榜）：全涨停池 reason_type
+    #（THS 真实题材标签）拆词数家数、按家数排热度。不用大板块层——人工智能/信创那种一口锅
+    # 会把量子科技、网络安全、AI安全、数据要素全糊在一起，看不出在炒什么。
+    _all = {}
+    for b in boards:
+        for st in (b.get('list') or []):
+            cd = str(st.get('code') or '').strip()
+            if cd and cd not in _all:
+                _all[cd] = st
+    _STOP = ('预增', '扭亏', '减亏', '预亏', '增持', '减持', '回购', '中标',
+             '整改', '扩产', '业绩', '年报', '季报', '分红', '送转', '诉讼')
+    _tag_codes = defaultdict(set)
+    for cd, st in _all.items():
+        for w in re.split(r'[+、＋|]', str(st.get('reason_type') or '')):
+            w = w.strip()
+            if len(w) >= 2 and not any(s in w for s in _STOP):
+                _tag_codes[w].add(cd)
+    # 近义折叠：短词是长词的子串且家数不多于长词 → 并进长词记作细分（如 抗量子密码→抗量子密码研发）
+    _folded = defaultdict(list)
+    _words = sorted(_tag_codes, key=lambda x: (len(x), x))
+    for w in _words:
+        if w not in _tag_codes:
+            continue
+        for h in _words:
+            if h == w or h not in _tag_codes or w not in _tag_codes:
+                continue
+            if w in h and len(_tag_codes[w]) <= len(_tag_codes[h]):
+                _folded[h].append((w, len(_tag_codes[w])))
+                _tag_codes[h] |= _tag_codes[w]
+                del _tag_codes[w]
+                break
+
+    def _mk(w):
+        lst = [_all[c] for c in _tag_codes[w] if c in _all]
+        if not lst:
+            return None
+        lead = max(lst, key=lambda s: (int(s.get('continue_num') or 0),
+                                       float(s.get('change_rate') or 0)))
+        try:
+            ch = sum(float(s.get('change_rate') or 0) for s in lst) / len(lst)
+        except Exception:
+            ch = 0.0
+        return {'name': w, 'list': lst, 'lu': len(lst),
+                'leader': str(lead.get('name') or ''), 'change': ch}
+    _ranked = []
+    for w in sorted(_tag_codes, key=lambda x: -len(_tag_codes[x])):
+        b2 = _mk(w)
+        if b2 and b2['lu'] >= 3:
+            _ranked.append(b2)
+    themes = _ranked[:3]
     if not themes:
-        print('[hot] 无≥2家涨停的主题，静默')
+        print('[hot] 无≥3家涨停的题材，静默')
         return None
     d = get_pools()
     try:
@@ -41409,6 +41458,8 @@ def build_hot():
         lu_n = int(b.get('lu') or 0)
         lead = str(b.get('leader') or '').strip()
         why = _hot_bwhy(b)
+        why = '+'.join(x.strip() for x in re.split(r'[+、＋|]', why)
+                       if x.strip() and x.strip() != bname)
         hi_n = 0
         for st in lst:
             try:
@@ -41418,9 +41469,11 @@ def build_hot():
         tw = [bname] + [w for w in re.split(r'[+、＋|]', why) if len(w.strip()) >= 2]
         # 催化：先找今日快讯命中主题词，找不到用龙头涨停原因真实原文；都没有就不印
         ev_txt, ev_ts = '', ''
+        _BAD_NW = ('否认', '尚未', '不存在', '不涉及', '澄清', '终止', '失败', '亏损',
+                   '立案', '处罚', '减持', '诉讼', '退市', '下降', '减少')
         for nw in news:
             _t = (nw.get('title') or '') + ' ' + (nw.get('summary') or '')
-            if (nw.get('title') or '') in _used_news:
+            if (nw.get('title') or '') in _used_news or any(bd in _t for bd in _BAD_NW):
                 continue
             if bname and (bname in _t or any(w and w in _t for w in tw[1:3])):
                 ev_txt = (nw.get('title') or '')[:46]
@@ -41432,7 +41485,7 @@ def build_hot():
                 if lead and str(st.get('name') or '').strip() == lead:
                     ri = re.sub(r'\s+', ' ', str(st.get('reason_info') or '')).strip()
                     ri = re.split(r'（免责声明', ri)[0]
-                    ev_txt = ri[:52]
+                    ev_txt = re.sub(r'^\s*(行业原因|公司原因)[：:]\s*', '', ri)[:52]
                     break
         # —— 筛选这些个股：龙头/高标（情绪锚）+ 同链低位候选（复用 break v5 链上反查）——
         rows = []
@@ -41505,14 +41558,37 @@ def build_hot():
             continue
         _state = ('一致期' if (hi_n >= 2 and zbr < 0.25) else
                   ('分歧期' if zbr < 0.35 else '退潮期'))
+        # 细分题材（对齐题材热度榜的父子层）：题材内共现标签＋近义折叠词
+        _co = defaultdict(int)
+        for st2 in lst:
+            for w2 in re.split(r'[+、＋|]', str(st2.get('reason_type') or '')):
+                w2 = w2.strip()
+                if len(w2) >= 2 and w2 != bname and bname not in w2 and w2 not in bname \
+                        and not any(s in w2 for s in _STOP):
+                    _co[w2] += 1
+        _kids = []
+        for w2 in sorted(_co, key=lambda x: -_co[x]):
+            if _co[w2] < max(2, len(lst) * 0.3):
+                continue
+            _kids.append('%s%d家' % (w2, len(_tag_codes[w2]) if w2 in _tag_codes else _co[w2]))
+            if len(_kids) >= 3:
+                break
+        for w2, c2 in _folded.get(bname, [])[:2]:
+            _kids.append('%s%d家' % (w2, c2))
+        _dur = ('持续' if sum(1 for s in lst if int(s.get('continue_num') or 0) >= 2) >= 2
+                else '首板为主')
         _blocks.append(
             '<div style="font-size:13px;font-weight:800;color:#ff922b;margin-top:9px;">'
-            '▍在炒%s%s｜%s %+.2f%%｜涨停%d家·最高%d板·龙头%s｜%s</div>'
-            % ('①②③'[_i - 1], bname, bname, ch, lu_n, hi_n, lead or '—', _state)
+            '▍在炒%s%s %+.2f%%｜涨停%d家·最高%d板·龙头%s｜%s·%s</div>'
+            % ('①②③'[_i - 1], bname, ch, lu_n, hi_n, lead or '—', _dur, _state)
             + (('<div style="font-size:10.5px;color:#9aa4b2;line-height:1.7;margin-top:2px;">'
-                '催化：%s%s　｜　板块共因：%s</div>'
-                % (('[%s] ' % ev_ts) if ev_ts else '', ev_txt, why or '无硬催化，纯资金接力'))
-               if ev_txt or why else '')
+                '催化：%s%s</div>'
+                % (('[%s] ' % ev_ts) if ev_ts else '', ev_txt))
+               if ev_txt else '')
+            + (('<div style="font-size:10.5px;color:#9aa4b2;line-height:1.7;margin-top:2px;">'
+                '细分：%s　｜　板块共因：%s</div>'
+                % ('·'.join(_kids), why or '无硬催化，纯资金接力'))
+               if (_kids or why) else '')
             + ''.join(cards))
         _fp.append('%s:%d:%s:%s' % (bname, lu_n, lead,
                                     ','.join(sorted(r['code'] for r in rows))))
@@ -41525,14 +41601,14 @@ def build_hot():
     if seen.get('date') == bj.strftime('%Y-%m-%d') and seen.get('fp') == fp:
         print('[hot] 在炒结构无变化（fp=%s），静默' % fp)
         return None
-    # 轮动散点：只列一行，不成主线的不展开
-    _rot = [b for b in boards[3:8] if int(b.get('lu') or 0) >= 1]
+    # 轮动散点：题材榜第4条起，只列一行，不成主线的不展开
+    _rot = [b for b in _ranked[3:9] if b.get('lu', 0) >= 2]
     _rot_line = ''
     if _rot:
         _rot_line = ('<div style="font-size:10.5px;color:#868e96;margin-top:8px;line-height:1.7;">'
                      '轮动散点（不成主线，只看不追）：%s。</div>'
-                     % '、'.join('%s%d只' % (str(b.get('name')), int(b.get('lu') or 0))
-                                 for b in _rot[:5]))
+                     % '、'.join('%s%d家' % (str(b.get('name')), int(b.get('lu') or 0))
+                                 for b in _rot[:6]))
     _sum = '、'.join('%s（%d家涨停%s）'
                      % (str(b.get('name')), int(b.get('lu') or 0),
                         ('·' + str(b.get('leader')) + str(int(b.get('list') and max(int(s.get('continue_num') or 0) for s in b.get('list')) or 0)) + '板') if b.get('leader') else '')
@@ -41552,7 +41628,8 @@ def build_hot():
     inner = ('<div style="font-size:14px;font-weight:800;color:#ff922b;">'
              '🔥 在炒什么 · 盘面反推＋个股筛选</div>' + hero + ''.join(_blocks) + _rot_line
              + '<div style="color:' + GREY + ';font-size:10.5px;margin-top:8px;line-height:1.7;">'
-               '口径：主题按同花顺涨停板块榜真实归堆，催化取今日快讯/涨停原因真实原文；'
+               '口径：主题按同花顺涨停股题材标签（reason_type）细分归堆、按涨停家数排热度，'
+               '与题材热度榜同源；题材涨跌为成分股均值；催化取今日快讯/涨停原因真实原文；'
                '个股只给证据与实时身位，不是买卖指令；已涨停票只作情绪锚不追；'
                '证据分级 ①订单/量产/涨价 ②产能/持股/收购 ③技术/合作 ④仅提及不推；'
                'ST/退市/未决诉讼硬剔；同花顺异动原文无记录则题材块整块隐藏。</div>')
