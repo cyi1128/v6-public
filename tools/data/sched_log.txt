@@ -2070,3 +2070,9 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-31 20:11:05     notice| [ann_prof] conception 失败 600346 JSONDecodeError('Expecting value: line 1 column 1
 12-31 20:11:05     notice| [ann_prof] conception 失败 603120 JSONDecodeError('Expecting value: line 1 column 1
 12-31 20:11:05     notice| SLOT notice PUSH True 执行成功; 执行成功; 执行成功; 执行成功
+12-31 20:11:06 持久化(notice)：已推送
+12-31 20:11:06 <<< 完成槽位 notice，用时 359.6s
+12-31 20:11:06 本段剩余时间内已无待跑槽位，提前让位退出
+12-31 20:11:06 滚动段调度结束（20:11），退出
+12-31 20:11:06 退出原因：roll-end
+12-31 20:11:06 今日已过窗未推 29 个槽：09:32w2s、10:45flow、11:40news、13:50pulse、14:30preclose、14:50tail3、15:10news、15:20cycle、17:00atrack、10:25themetopic、13:25themetopic、14:25themetopic、10:38idx30、11:38idx30、14:08idx30、14:38idx30、10:07break、10:22break、10:37break、11:07break、13:07break、13:22break、13:37break、14:22break、14:37break、14:52break、10:42buypoint、13:42buypoint、10:43indbuy
