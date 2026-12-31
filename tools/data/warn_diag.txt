@@ -8976,3 +8976,19 @@
 05:10:02 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
 05:10:02 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
 05:10:18 [llm] OK purpose=break len=2
+05:53:37 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:53:37 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:55:37 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:55:38 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+05:56:06 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-Flash-Next tag=stop
+05:56:06 [llm] 两波并发均无返回 purpose=break
+05:56:06 [ask_deepseek] 首轮无返回即止损 purpose=break
+05:56:06 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
+05:56:07 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:56:07 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:57:27 [llm] OK purpose=break len=341
+05:57:38 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+05:57:38 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+05:59:38 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+05:59:40 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
+06:00:05 [llm] OK purpose=break len=2
