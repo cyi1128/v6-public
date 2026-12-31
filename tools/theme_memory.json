@@ -1,4 +1,101 @@
 {
+ "2026-12-31": {
+  "软件开发": {
+   "leaders": [
+    "吉大正元",
+    "京北方",
+    "海量数据"
+   ],
+   "reason": "19只涨停·龙头吉大正元",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 93218,
+   "divergence": false
+  },
+  "IT服务Ⅱ": {
+   "leaders": [
+    "电科数字",
+    "证通电子",
+    "紫光股份"
+   ],
+   "reason": "11只涨停·龙头电科数字",
+   "strength": 10,
+   "max_lbc": 2,
+   "fbt": 93003,
+   "divergence": false
+  },
+  "汽车零部": {
+   "leaders": [
+    "天普股份",
+    "嵘泰股份",
+    "宁波华翔"
+   ],
+   "reason": "6只涨停·龙头天普股份",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 141914,
+   "divergence": false
+  },
+  "计算机设": {
+   "leaders": [
+    "中新赛克",
+    "同有科技",
+    "金溢科技"
+   ],
+   "reason": "4只涨停·龙头中新赛克",
+   "strength": 10,
+   "max_lbc": 3,
+   "fbt": 92500,
+   "divergence": false
+  },
+  "工业金属": {
+   "leaders": [
+    "金诚信",
+    "西部矿业",
+    "洛阳钼业"
+   ],
+   "reason": "4只涨停·龙头金诚信",
+   "strength": 10,
+   "max_lbc": 1,
+   "fbt": 105117,
+   "divergence": false
+  },
+  "军工电子": {
+   "leaders": [
+    "邦彦技术",
+    "航天发展",
+    "奥普光电"
+   ],
+   "reason": "3只涨停·龙头邦彦技术",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 93135,
+   "divergence": false
+  },
+  "通信设备": {
+   "leaders": [
+    "楚天龙",
+    "瑞斯康达",
+    "映翰通"
+   ],
+   "reason": "3只涨停·龙头楚天龙",
+   "strength": 9,
+   "max_lbc": 1,
+   "fbt": 94836,
+   "divergence": false
+  },
+  "消费电子": {
+   "leaders": [
+    "可川科技",
+    "科森科技"
+   ],
+   "reason": "2只涨停·龙头可川科技",
+   "strength": 8,
+   "max_lbc": 1,
+   "fbt": 93719,
+   "divergence": false
+  }
+ },
  "2026-12-30": {
   "电池": {
    "leaders": [
@@ -700,101 +797,6 @@
    "strength": 8,
    "max_lbc": 1,
    "fbt": 93051,
-   "divergence": false
-  }
- },
- "2026-12-17": {
-  "通信设备": {
-   "leaders": [
-    "汇源通信",
-    "美格智能",
-    "广和通"
-   ],
-   "reason": "5只涨停·龙头汇源通信",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 92500,
-   "divergence": false
-  },
-  "汽车零部": {
-   "leaders": [
-    "秦安股份",
-    "北特科技",
-    "天龙股份"
-   ],
-   "reason": "5只涨停·龙头秦安股份",
-   "strength": 10,
-   "max_lbc": 1,
-   "fbt": 93107,
-   "divergence": false
-  },
-  "消费电子": {
-   "leaders": [
-    "国光电器",
-    "惠威科技",
-    "慧为智能"
-   ],
-   "reason": "4只涨停·龙头国光电器",
-   "strength": 10,
-   "max_lbc": 2,
-   "fbt": 93024,
-   "divergence": false
-  },
-  "电网设备": {
-   "leaders": [
-    "华菱线缆",
-    "新亚电缆",
-    "百利电气"
-   ],
-   "reason": "3只涨停·龙头华菱线缆",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 93154,
-   "divergence": false
-  },
-  "IT服务Ⅱ": {
-   "leaders": [
-    "电科数字",
-    "太极股份",
-    "证通电子"
-   ],
-   "reason": "3只涨停·龙头电科数字",
-   "strength": 9,
-   "max_lbc": 1,
-   "fbt": 95437,
-   "divergence": false
-  },
-  "房地产开": {
-   "leaders": [
-    "首开股份",
-    "粤宏远Ａ"
-   ],
-   "reason": "2只涨停·龙头首开股份",
-   "strength": 10,
-   "max_lbc": 4,
-   "fbt": 92501,
-   "divergence": false
-  },
-  "计算机设": {
-   "leaders": [
-    "电科网安",
-    "魅视科技"
-   ],
-   "reason": "2只涨停·龙头电科网安",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 100809,
-   "divergence": false
-  },
-  "化学制品": {
-   "leaders": [
-    "鹿山新材",
-    "中广核技"
-   ],
-   "reason": "2只涨停·龙头鹿山新材",
-   "strength": 8,
-   "max_lbc": 1,
-   "fbt": 101549,
    "divergence": false
   }
  }
