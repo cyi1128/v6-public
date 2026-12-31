@@ -22120,28 +22120,78 @@ def _st_theme(c6):
     return '·'.join(out)
 
 
-def _st_item(code, name, fact, tag, color, bg, qm, thm):
-    """一只票一行式紧凑卡：名称/代码 + 现价/涨幅/流通市值 + 事实 + 暗线题材。"""
+def _st_item(code, name, fact, tag, color, bg, qm):
+    """高危票紧凑卡：名称/代码 + 现价/涨幅/流通市值 + 硬事实。
+    2026-12-31 去掉题材行（风险卡不做主营/题材延展，且每只一次 F10 拖慢槽位），压缩样式省字符。"""
     px, pct, fc = (qm.get(code) or (None, None, None))
-    q = ''
     if px is not None and pct is not None:
-        q = ('<span style="color:#cdd7e3;">%.2f</span> <span style="color:%s;font-weight:700;">'
-             '%+.2f%%</span>' % (px, _c(pct), pct))
+        q = ('<span style="color:#cdd7e3;">%.2f</span> <b style="color:%s;">'
+             '%+.2f%%</b>' % (px, _c(pct), pct))
         if fc:
-            q += ' <span style="color:#6b7280;">流通%.1f亿</span>' % (fc / 1e8)
+            q += ' <span style="color:#6b7280;">流通%.0f亿</span>' % (fc / 1e8)
     else:
-        q = '<span style="color:#5c6675;">行情未取到</span>'
+        q = '<span style="color:#5c6675;">行情—</span>'
     tg = ('<span style="background:%s;color:%s;font-size:9.5px;padding:0 4px;'
           'border-radius:3px;">%s</span> ' % (bg, color, tag)) if tag else ''
-    th = ('<div style="font-size:10px;color:#b1852e;margin-top:1px;">题材 %s</div>' % thm) if thm else ''
     return ('<div style="background:#141a24;border:1px solid #232c3a;border-left:3px solid %s;'
-            'border-radius:7px;padding:4px 9px;margin-bottom:2px;">'
+            'border-radius:6px;padding:3px 8px;margin-bottom:2px;">'
             '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;">'
-            '<div style="font-size:13px;font-weight:800;color:#e6edf3;white-space:nowrap;">%s '
-            '<span style="font-size:10.5px;color:#7c8494;font-weight:400;">%s</span></div>'
-            '<div style="font-size:11px;white-space:nowrap;">%s</div></div>'
-            '<div style="margin-top:2px;font-size:11px;color:#8b949e;line-height:1.5;">%s%s</div>'
-            '%s</div>' % (color, name, code, q, tg, fact, th))
+            '<span style="font-size:12.5px;font-weight:800;color:#e6edf3;white-space:nowrap;">%s '
+            '<span style="font-size:10px;color:#7c8494;font-weight:400;">%s</span></span>'
+            '<span style="font-size:10.5px;white-space:nowrap;">%s</span></div>'
+            '<div style="margin-top:1px;font-size:10.5px;color:#9aa4b2;line-height:1.5;">%s%s</div>'
+            '</div>' % (color, name, code, q, tg, fact))
+
+
+def _st_text_line(code, name, text, color='#8b949e'):
+    """同质/低危票一行名单：名字代码 + 短事实，不带行情与多层卡片，极致省字符（票不丢）。"""
+    cd = ('<span style="color:#66727f;"> %s</span>' % code) if code else ''
+    return ('<div style="font-size:11px;line-height:1.65;color:#aeb8c6;">'
+            '<b style="color:#dbe3ee;font-weight:700;">%s</b>%s '
+            '<span style="color:%s;">%s</span></div>'
+            % (name, cd, color, text))
+
+
+_ST_FLOW_CHARS = 6000
+
+
+def _st_flow_group(title, sub, count_txt, lines, color, *, max_chars=_ST_FLOW_CHARS):
+    """极简流式名单组（2026-12-31）：一个标题 + 公共样式容器，每行一只用 <br>，
+    按字符预算拆成多个兄弟 div，便于 _split_html 在 div 边界分页。
+    不用 details 壳、不用每只多层卡片，把源码压到最小；条目一条不删。
+    lines: [(name, code, fact)]，fact 为纯文本或短内联 HTML。"""
+    if not lines:
+        return ''
+    head = ('<div style="margin:10px 0 4px;font-size:13px;font-weight:800;color:%s;line-height:1.35;">'
+            '%s <span style="background:#1b2230;color:%s;font-size:10px;font-weight:700;'
+            'padding:1px 6px;border-radius:9px;">%s</span>'
+            '<span style="display:block;font-size:10px;color:#7c8494;font-weight:400;'
+            'margin-top:1px;line-height:1.5;">%s</span></div>'
+            % (color, title, color, count_txt, sub or ''))
+    rows = []
+    for name, code, fact in lines:
+        cd = ('<span style="color:#66727f;">%s</span> ' % code) if code else ''
+        rows.append('<b style="color:#dbe3ee;">%s</b> %s<span style="color:%s;">%s</span>'
+                    % (name, cd, color, fact))
+    batches, cur, ln = [], [], 0
+    for r in rows:
+        if cur and ln + len(r) > max_chars:
+            batches.append(cur)
+            cur, ln = [], 0
+        cur.append(r)
+        ln += len(r) + 4
+    if cur:
+        batches.append(cur)
+    out = [head]
+    for bi, seg in enumerate(batches):
+        _cont = ('<div style="font-size:10px;color:#6b7280;margin:4px 0 1px;">%s · 续 %d</div>'
+                 % (title, bi + 1)) if bi else ''
+        out.append(_cont
+                  + '<div style="font-size:11px;line-height:1.7;color:#aeb8c6;background:#121826;'
+                    'border:1px solid #202838;border-left:3px solid %s;border-radius:6px;'
+                    'padding:5px 9px;">%s</div>'
+                  % (color, '<br>'.join(seg)))
+    return ''.join(out)
 
 
 _ST_FOLD_BATCH = 10   # 每个 ST 折叠块最多条目：保证单块远小于 PushPlus 分页预算，details 不跨页
@@ -22348,9 +22398,9 @@ def build_stwatch():
     Hrev = [h for h in hard if h[4] >= 0]
     N = list(near)
     # 行情 + 暗线题材：只给真正上卡的票取，避免 130 只全打一遍 F10
-    _AC = [t[0] for v in grp.values() for t in v] + [h[0] for h in Hneg + Hrev] + [n[0] for n in N]
-    QM = _st_qt(_AC)
-    TH = {c: _st_theme(c) for c in dict.fromkeys(_AC)}
+    # 2026-12-31 只有自曝戴帽/造假的少量卡片保留行情；财报与低危名单不抓行情，提速降体积
+    _AC = [t[0] for t in (grp['A'] + grp['D'])]
+    QM = _st_qt(_AC) if _AC else {}
 
     rows = []
     rows.append('<div style="display:flex;gap:6px;margin:8px 0 12px;">'
@@ -22365,66 +22415,65 @@ def build_stwatch():
                 'font-weight:900;">%d</div><div style="color:#8b949e;font-size:10.5px;">离门槛只差一步</div></div>'
                 '</div>' % (len(hard), nA, len(near)))
 
-    def _fin(items, color, bg, lvname, sub, capped, open_default=False):
-        if not items:
-            return
-        _ih = []
+    def _fin_lines(items):
+        """财报条目压成 (名称,代码,短事实) 行，营收/门槛/净利/净资产数字一个不丢。"""
+        ls = []
         for code, name, est, np_, bps, lim, why in items:
             if bps < 0:
-                fact = ('净资产每股 <span style="color:#ff8a8a;">%.2f 元</span>' % bps
-                        if bps else '净资产已经是负的')
+                fact = ('每股净资产 %.2f 元' % bps) if bps else '净资产已经为负'
             elif est < 1e6:
-                fact = ('营收<span style="color:#cdd7e3;">几乎为零</span> / 门槛 %.0f 亿'
-                        '　净利 <span style="color:#c2504a;">%.2f 亿</span>'
-                        % (lim / 1e8, np_ / 1e8))
+                fact = '营收近零/门槛%.0f亿，净利%.2f亿' % (lim / 1e8, np_ / 1e8)
             else:
-                fact = ('营收折算 <span style="color:#cdd7e3;">%.2f 亿</span> / 门槛 %.0f 亿'
-                        '　净利 <span style="color:#c2504a;">%.2f 亿</span>'
-                        % (est / 1e8, lim / 1e8, np_ / 1e8))
-            _ih.append(_st_item(code, name, fact, '', color, bg, QM, TH.get(code, '')))
-        # 2026-12-29 分组展开式：标题即折叠条，大组自动拆批，条目一条不删。
-        rows.append(_st_group_blocks(
-            lvname, sub, ('%d 只%s' % (capped[0], capped[1])), _ih,
-            color, bg, open_default=open_default))
+                fact = '营收%.2f亿/门槛%.0f亿，净利%.2f亿' % (est / 1e8, lim / 1e8, np_ / 1e8)
+            ls.append((name, code, fact))
+        return ls
 
-    _fin(Hneg, '#ff6b6b', '#2a1f22', '🚨 净资产已经为负（直接踩 *ST 线）',
-         '口径：%s 每股净资产为负，年报审计确认后按「期末净资产为负」直接戴 *ST'
-         % rd[:7],
-         (len([h for h in hard if h[4] < 0]),
-          ''),
-         open_default=(len(Hneg) <= 8))
-    _fin(Hrev, '#ff6b6b', '#2a1f22', '🚨 全年营收够不到门槛还在亏钱',
-         '主板门槛 3 亿、创业板·科创 1 亿（净利润为负 + 营收低于门槛 = 财务类退市风险警示）',
-         (len([h for h in hard if h[4] >= 0]),
-          ''))
-    _fin(N, '#a78bfa', '#241d33', '🔎 离门槛只差最后一步',
-         '营收刚好压在门槛上方又还在亏钱，四季度再掉一点就从「逼近」变「踩线」',
-         (len(near), ''))
+    rows.append(_st_flow_group(
+        '🚨 净资产已经为负（直接踩 *ST 线）',
+        '%s 每股净资产为负，年报审计确认后按「期末净资产为负」直接戴 *ST' % rd[:7],
+        '%d 只' % len(Hneg), _fin_lines(Hneg), '#ff7a7a'))
+    rows.append(_st_flow_group(
+        '🚨 营收够不到门槛还在亏钱',
+        '净利润为负 + 营收低于门槛（主板 3 亿、创业/科创 1 亿）= 财务类退市风险警示',
+        '%d 只' % len(Hrev), _fin_lines(Hrev), '#ff8a8a'))
+    rows.append(_st_flow_group(
+        '🔎 离门槛只差最后一步',
+        '营收压在门槛上方又还在亏钱，四季度再掉一点就从「逼近」变「踩线」',
+        '%d 只' % len(N), _fin_lines(N), '#b79cf0'))
 
 
-    def _blk(items, color, bg, lvname, sub, open_default=False):
-        if not items:
-            return
-        _ih = []
+    def _ann_card_items(items):
+        ih = []
         for code, name, ti, w, why in items:
             fact = ('%s<div style="font-size:10px;color:#6b7280;margin-top:1px;line-height:1.45;">%s</div>'
                     % (ti[:52], why))
-            _ih.append(_st_item(code, name, fact, w, color, bg, QM, TH.get(code, '')))
-        # 2026-12-29 分组展开式：高危组默认展开，其余收起；大组自动拆批防分页切穿。
-        rows.append(_st_group_blocks(
-            lvname, sub, ('%d 条' % len(items)), _ih,
-            color, bg, open_default=open_default))
+            ih.append(_st_item(code, name, fact, w, '#ff6b6b', '#2a1f22', QM))
+        return ih
 
-    _blk(grp['A'], '#ff6b6b', '#2a1f22', '🚨 已经明说要戴帽',
-         '公司自己公告的，不是推测；持仓里有它，明天开盘先处理', open_default=True)
-    _blk(grp['D'], '#ff4d6d', '#2a1f22', '💀 造假 / 内控被打不合格',
-         '这条线一旦落地不是戴 ST 而是重大违法强制退市，没有第二次机会', open_default=True)
-    _blk(grp['B'], '#ffa94d', '#2b2410', '⚠️ 踩到 ST 触发条件', '这些是戴帽的硬条件，年报或处理结果一出就落地')
-    _blk(grp['E'], '#ff8a3d', '#2b2010', '💸 欠钱 / 资产被冻 / 破产',
-         '债务违约、资产被冻、破产重整，都会把票推到规范类或其他风险警示上')
-    _blk(grp['F'], '#c084fc', '#241d33', '⚖️ 官司 / 仲裁 / 索赔',
-         '败诉赔的钱直接从净资产里扣，赔到净资产转负就踩 ST 线')
-    _blk(grp['C'], '#a78bfa', '#241d33', '🔎 监管在问', '还没到戴帽，但问到收入真实性、净资产就要当真')
+    def _ann_lines(items):
+        # 低危档：公告短标题即事实，压成流式一行，不套卡不抓行情
+        return [(name, code, ti[:36]) for code, name, ti, w, why in items]
+
+    rows.append(_st_group_blocks(
+        '🚨 已经明说要戴帽', '公司自己公告的，不是推测；持仓里有它，明天开盘先处理',
+        ('%d 条' % len(grp['A'])), _ann_card_items(grp['A']),
+        '#ff6b6b', '#2a1f22', open_default=True))
+    rows.append(_st_group_blocks(
+        '💀 造假 / 内控被打不合格', '这条线一旦落地不是戴 ST 而是重大违法强制退市，没有第二次机会',
+        ('%d 条' % len(grp['D'])), _ann_card_items(grp['D']),
+        '#ff4d6d', '#2a1f22', open_default=True))
+    rows.append(_st_flow_group(
+        '⚠️ 踩到 ST 触发条件', '戴帽硬条件，年报或处理结果一出就落地',
+        '%d 条' % len(grp['B']), _ann_lines(grp['B']), '#ffb061'))
+    rows.append(_st_flow_group(
+        '💸 欠钱 / 资产被冻 / 破产', '债务违约、资产冻结、破产重整会推到规范类或其他风险警示',
+        '%d 条' % len(grp['E']), _ann_lines(grp['E']), '#ff9a52'))
+    rows.append(_st_flow_group(
+        '⚖️ 官司 / 仲裁 / 索赔', '败诉赔偿直接冲减净资产，赔到净资产转负就踩 ST 线',
+        '%d 条' % len(grp['F']), _ann_lines(grp['F']), '#c79bf5'))
+    rows.append(_st_flow_group(
+        '🔎 监管在问', '还没到戴帽，但问到收入真实性、净资产就要当真',
+        '%d 条' % len(grp['C']), _ann_lines(grp['C']), '#b79cf0'))
 
     if not (nA or nD or nB or nE or nF or nC):
         rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.75;margin:10px 0;">'
@@ -22434,7 +22483,7 @@ def build_stwatch():
         rows.append('<div style="font-size:10.5px;color:#7c8494;line-height:1.6;margin:8px 0 0;">'
                     '公告层计数：明说要戴帽 %d · 造假内控 %d · 触发条件 %d · 欠钱破产 %d · '
                     '官司索赔 %d · 监管问询 %d（同一票只上最高一档：明说戴帽 > 造假内控 > '
-                    '触发条件 > 欠钱破产 > 官司索赔 > 监管问询，超出口径名额的已折叠）</div>'
+                    '触发条件 > 欠钱破产 > 官司索赔 > 监管问询；高危保留卡片，其余收成一行名单，票不删）</div>'
                     % (nA, nD, nB, nE, nF, nC))
 
     # 快讯层：公告之外、快讯先冒头的雷
@@ -22443,35 +22492,16 @@ def build_stwatch():
     _nm_pool += [a[2] for a in anns if 'ST' not in str(a[2]).upper() and '退' not in str(a[2])]
     fl = _st_flash(skip_titles=[t[2] for v in grp.values() for t in v], names=_nm_pool)
     if fl:
-        rows.append('<div style="margin:16px 0 8px;padding-top:11px;border-top:1px solid #222b38;'
-                    'font-size:14px;font-weight:800;color:#7dd3fc;line-height:1.35;">'
-                    '📰 快讯里正在报的雷 '
-                    '<span style="background:#16232b;color:#7dd3fc;font-size:11px;font-weight:600;'
-                    'padding:1px 7px;border-radius:9px;">%d 条</span>'
-                    '<div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">'
-                    '公告还没正式挂网、快讯先报出来的，原文照录；同一只票的后续进展也在这里补最新一句</div></div>'
-                    % len(fl))
-        for ts, t in fl:
-            rows.append('<div style="font-size:11.5px;color:#cdd7e3;line-height:1.6;'
-                        'margin-bottom:4px;padding-left:6px;border-left:2px solid #7dd3fc;">'
-                        '<span style="color:#7c8494;font-size:10.5px;">%s</span> %s</div>' % (ts, t))
+        _fl = [(str(ts), '', str(t)[:60]) for ts, t in fl]
+        rows.append(_st_flow_group(
+            '📰 快讯里正在报的雷', '公告还没正式挂网、快讯先报；同一只票的后续进展也在这里',
+            ('%d 条' % len(fl)), _fl, '#8fd6e8'))
 
-    rows.append('<div style="font-size:12.5px;color:#cdd7e3;line-height:1.75;margin:14px 0 6px;">'
-                '💡 怎么用：这张卡分三层 —— 财报层（全市场 5854 只按 2026 三季报硬筛「已经在 *ST 线上」'
-                '和「差一步」）、公告层（今晚公告里明说戴帽、造假内控非标、踩到触发条件、'
-                '欠钱被冻破产、官司仲裁索赔、监管问询）、快讯层（公告还没挂网、快讯先报的雷）。'
-                '先拿你的持仓和自选对着这三层扫一遍，凡是对上的，明天不管涨不涨都先减出来；'
-                'ST 是制度性风险，跌下来不是靠反弹能修复的，公告票一律不碰</div>')
-    rows.append('<div style="font-size:10.5px;color:#5c6675;line-height:1.7;margin-top:8px;">'
-                '口径：财报层取东财全市场业绩表（RPT_LICO_FN_CPD）最新报告期 2026-09-30，'
-                '营收按已披露 9 个月折算全年（×4/3），主板门槛 3 亿、创业板·科创板 1 亿，'
-                '净利润取归母口径，净资产用每股净资产（BPS）判正负；'
-                '公告层取东财全市场披露列表（np-anotice）今天与明天的公告标题做词命中，'
-                '覆盖虚假记载/财务造假/欺诈发行/虚增、内控否定或无法表示意见、净资产为负、'
-                '债务逾期/失信被执行/资产与账号被冻结/破产重整、重大诉讼与仲裁、'
-                '资金占用/违规担保/立案调查/行政处罚；'
-                '快讯层取东财 7×24 与新浪滚动快讯标题。三层都是前置预警，'
-                '最终以年报审计结论、处罚决定和交易所认定为定</div>')
+    rows.append('<div style="font-size:11px;color:#8b949e;line-height:1.7;margin:12px 0 4px;">'
+                '💡 用法：明说戴帽、造假、净资产为负、营收踩线是制度性硬风险，持仓对上明天先处理；'
+                '其余逼近、欠钱、官司、问询是自查线索，点开名单看。口径：财报取 2026 三季报'
+                '（营收按已披露月数折算全年，主板门槛 3 亿、创业板·科创板 1 亿，净资产看每股 BPS），'
+                '公告取当晚披露标题词命中，另加快讯；均为前置预警，最终以年报审计、处罚决定和交易所认定为准。</div>')
     return _wrap(''.join(rows), '🧨', 'ST 风险预警', disclaimer=True)
 
 
