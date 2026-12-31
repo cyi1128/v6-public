@@ -2182,3 +2182,11 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-31 22:50:11 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
 12-31 23:00:01     evening| [holiday] 流通市值批量失败: HTTP Error 502: Bad Gateway
 12-31 23:00:01     evening| SLOT evening PUSH True 执行成功; 执行成功; 执行成功
+12-31 23:00:03 持久化(evening)：已推送
+12-31 23:00:03 <<< 完成槽位 evening，用时 591.5s
+12-31 23:16:06 心跳已刷新至 2026-12-31T23:16:05+08:00
+12-31 23:32:09 心跳已刷新至 2026-12-31T23:32:08+08:00
+12-31 23:48:13 心跳已刷新至 2026-12-31T23:48:11+08:00
+12-31 23:55:13 滚动段调度结束（23:55），退出
+12-31 23:55:13 退出原因：roll-end
+12-31 23:55:13 今日已过窗未推 54 个槽：09:32w2s、10:45flow、11:40news、13:50pulse、14:30preclose、14:50tail3、15:10news、15:20cycle、17:00atrack、10:25themetopic、13:25themetopic、14:25themetopic、21:05orgsurvey、10:38idx30、11:38idx30、14:08idx30、14:38idx30、10:07break、10:22break、10:37break、11:07break、13:07break、13:22break、13:37break、14:22break、14:37break、14:52break、10:42buypoint、13:42buypoint、10:43indbuy、09:32hot、09:42hot、09:52hot、10:02hot、10:12hot、10:22hot、10:32hot、10:42hot、10:52hot、11:02hot、11:12hot、11:22hot、13:02hot、13:12hot、13:22hot、13:32hot、13:42hot、13:52hot、14:02hot、14:12hot、14:22hot、14:32hot、14:42hot、14:52hot
