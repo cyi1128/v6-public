@@ -2966,7 +2966,7 @@ def ask_deepseek(payload, purpose='eod', system_text=None):
     system_text 缺省用全局 _ASK_DS_SYS；特殊场景可传独立系统提示词。"""
     global _DS_EXHAUSTED, _DS_FAILED
     system_text = system_text or _ASK_DS_SYS
-    if purpose not in ('zforce_radar', 'deep6', 'board', 'risk_card', 'theme_health_card', 'factor_weekly_card', 'board_reverse', 'ext_window', 'themetopic', 'ann_plain'):
+    if purpose not in ('zforce_radar', 'deep6', 'board', 'risk_card', 'theme_health_card', 'factor_weekly_card', 'board_reverse', 'ext_window', 'themetopic', 'ann_plain', 'pre_mainline'):
         # 全局「股票深挖铁律」注入所有模块（主力雷达 ZSYS 已有等价 bottom_logic 必填、deep6 手动完整版、board 小白通俗150字硬限 不注入）
         # risk_card/theme_health_card/factor_weekly_card 是大盘级/统计级判读、不含个股，注入个股深挖铁律会诱导编造个股，故豁免
         system_text = _DEEP_DIG_RULE + '\n' + system_text
@@ -7537,6 +7537,591 @@ def _sina_boards(kind='industry'):
         return []
 
 
+def _hour_rank_boards(boards, k=3):
+    """盘中主线综合排序：涨停家数（资金聚焦）＋连板/持续高度（接力意愿）＋板块涨幅。"""
+    def _sc(b):
+        try:
+            lu = int(b.get('lu') or 0)
+            cont = int(b.get('cont') or 0)
+            chg = float(b.get('change') or 0)
+        except Exception:
+            lu, cont, chg = 0, 0, 0.0
+        return lu * 3 + cont * 2 + chg
+    return sorted(boards or [], key=lambda b: -_sc(b))[:k]
+
+
+def _hour_board_why(b):
+    """板块涨停共因：成分股 reason_type 共性词（≥2次）优先，否则取龙头完整标签。"""
+    words = defaultdict(int)
+    lead = str((b or {}).get('leader') or '').strip()
+    for st in ((b or {}).get('list') or []):
+        for w in re.split(r'[+、＋|]', str(st.get('reason_type') or '')):
+            w = w.strip()
+            if len(w) >= 2:
+                words[w] += 1
+    common = [w for w, c in words.items() if c >= 2]
+    if common:
+        return '+'.join(sorted(common, key=lambda w: -words[w])[:4])
+    for st in ((b or {}).get('list') or []):
+        if lead and str(st.get('name') or '').strip() == lead:
+            return str(st.get('reason_type') or '').strip()
+    return ''
+
+
+def _hour_clean_reason(rt, limit=40):
+    """涨停原因标签紧凑化：拆分隔符、去空、最多3段并截断。"""
+    parts = [x.strip() for x in re.split(r'[+＋|]', str(rt or '')) if x.strip()]
+    out = '、'.join(parts[:3])
+    return out[:limit]
+
+
+def _hour_ladder(d):
+    """连板梯队：rows=[(板数,[名字])...]（≥2板，已降序），first_n=首板估算，max_lbc=最高板。"""
+    d = d or {}
+    rows = []
+    for lbc, names in (d.get('ladder') or []):
+        try:
+            lbc = int(lbc)
+        except Exception:
+            continue
+        if lbc >= 2:
+            rows.append((lbc, list(names or [])))
+    high = int(d.get('max_lbc') or (rows[0][0] if rows else 0) or 0)
+    linked = sum(len(ns) for _, ns in rows)
+    try:
+        first_n = max(0, int(d.get('lu') or 0) - linked)
+    except Exception:
+        first_n = 0
+    return {'rows': rows, 'first_n': first_n, 'max_lbc': high}
+
+
+def _hour_dedup_boards(boards, k=3):
+    """同一批涨停股常同时挂数据安全/DeepSeek/信创/华为鲲鹏等多个概念榜。
+    用成分股代码重叠判同源（比龙头名/原因首词更稳，龙头会在连板高度间切换）：
+    交集≥4只，或交集≥2且占较小板块成分≥60%，即并为一条主线，被并概念留作别名。
+    返回 [(board, [alias,...])]，最多 k 个不同方向。"""
+    ranked = _hour_rank_boards(boards, k=max(len(boards or []), k))
+    groups = []  # [主board, 别名, 成分code并集]
+    for b in ranked:
+        codes = {str(s.get('code') or '') for s in (b.get('list') or []) if s.get('code')}
+        hit = None
+        for gi, (_gb, _al, gc) in enumerate(groups):
+            inter = len(codes & gc)
+            small = min(len(codes), len(gc)) or 1
+            if inter >= 4 or (inter >= 2 and inter / small >= 0.6):
+                hit = gi
+                break
+        if hit is None:
+            groups.append([b, [], set(codes)])
+        else:
+            gb, al, gc = groups[hit]
+            nm = str(b.get('name') or '')
+            if nm and nm != str(gb.get('name') or '') and nm not in al:
+                al.append(nm)
+            gc |= codes
+        if len(groups) >= k:
+            break
+    return [(b, al) for b, al, _ in groups]
+
+
+# ───────────────────────── 盘中涨因聚合（2026-12-31） ─────────────────────────
+# 用户：“我要知道他涨的原因”。同花顺 reason_info 自带「行业原因/公司原因」两段（机构观点+公告），
+# 东财7×24 有当日盘中事件（预算/通报/订单/合作）。这里只做真实素材匹配与压缩，不编消息、不编数字。
+_HOUR_GENERIC_KW = {'AI', '软件', '算力', '华为', '人工智能', '科技', '智能', '数字化',
+                    '云计算', '大数据', '数据', '国产'}
+_HOUR_SYN = {
+    '数据安全': ['网络安全', '信息安全', 'AI安全', '数据安全', '商用密码', '密码', '数据要素',
+                '银企直连', '数据保护', '安全事件'],
+    '网络安全': ['数据安全', '信息安全', 'AI安全', '网络安全', '商用密码', '密码', '银企直连',
+                '安全事件', '网络攻击'],
+    '信创': ['国产软件', '国产化', '自主可控', '信创', '国产替代', '操作系统', '数据库',
+            '中间件', '金融IT', '金融科技'],
+    '软件开发': ['国产软件', '金融IT', '金融科技', '行业IT', '应用软件', '信创'],
+    '华为鲲鹏': ['鲲鹏', '昇腾', '鸿蒙', '欧拉', '华为算力', '国产算力'],
+    '华为概念': ['鲲鹏', '昇腾', '鸿蒙', '欧拉', '华为算力'],
+    '人工智能': ['大模型', '智能体', 'AIGC', 'AI应用', 'AI安全', 'AI代理'],
+    'AI应用': ['大模型', '智能体', 'AIGC', 'AI代理', 'AI办公'],
+    'DeepSeek概念': ['DeepSeek', '大模型', '智能体', 'AI应用', '国产算力'],
+}
+_HOUR_NEWS_STRONG = ('预算', '招标', '中标', '订单', '采购', '政策', '印发', '出台', '补贴', '法案',
+                     '获批', '突破', '涨价', '提价', '业绩', '预告', '并购', '重组', '合作', '落地',
+                     '需求', '支出', '通报', '攻击', '漏洞', '国产替代', '国产化', '自主可控', '加码',
+                     '扩产', '签约', '战略', '投资', '增长', '风险', '会议', '试点', '事件', '催化')
+# 这些是“涨的结果/盘面复述”，不是原因，打分降权，避免“XX板块拉升、ETF涨超”被当成催化
+_HOUR_NEWS_RESULT = ('ETF', '涨超', '涨停', '拉升', '走高', '走强', '概念涨', '直线', '高开', '收涨',
+                     '涨势', '掀涨停潮', '领涨', '震荡拉升', '回暖', '涨势扩大')
+_HOUR_NEWS_BAD = ('减持', '立案', '退市', '处罚', '亏损', '暴跌', '重挫')
+_HOUR_NEWS_SAFE = ('网络攻击', '安全事件', '漏洞', '风险', '通报', '银企直连')
+# 公司花絮/复盘聚合不是涨停催化：薪酬福利、龙虎榜资金、收评午评；除非同时带订单/业绩/合作等硬词
+_HOUR_NEWS_NOISE = ('年薪', '薪酬', '福利', '招聘', '员工', '富豪', '龙虎榜', '资金流向',
+                    '收评', '午评', '晚报', '日报', '复盘')
+
+
+def _hour_news_tag(ti):
+    """这条是硬事件（预算/订单/通报/合作…）还是盘面复述（拉升/涨停/ETF）。"""
+    return '消息' if any(w in str(ti or '') for w in _HOUR_NEWS_STRONG) else '盘面'
+
+
+def _hour_clean_kw(x):
+    return re.sub(r'(概念|板块|指数|Ⅲ|Ⅱ|II)$', '', str(x or '').strip())
+
+
+def _hour_kw_for(b, alias):
+    """一个主线族的快讯匹配词：板块名+别名+共因词+同义专指词（强词），成分股名（命中更直接）。"""
+    strong, names = set(), set()
+    b = b or {}
+    seeds = [b.get('name')] + list(alias or [])
+    seeds += [w for w in re.split(r'[+＋、|]', str(_hour_board_why(b) or '')) if w]
+    for x in seeds:
+        x = _hour_clean_kw(x)
+        if len(x) >= 2:
+            strong.add(x)
+    label_blob = ' '.join([str(b.get('name') or '')] + [str(a) for a in (alias or [])])
+    for k, vs in _HOUR_SYN.items():
+        if k in label_blob:
+            strong.update(vs)
+    for s in (b.get('list') or [])[:10]:
+        n = str((s or {}).get('name') or '').strip()
+        if n:
+            names.add(n)
+    return strong, names
+
+
+def _hour_core_kw(b, alias):
+    """本族最硬的原词（族名/别名/涨停共因），不含同义词扩展；用于行业原因相关性加权，
+    防止归并大族里“国产芯片适配”这类沾边段靠长度挤掉更贴共因的“网络安全预算”段。"""
+    core = set()
+    b = b or {}
+    seeds = [b.get('name')] + list(alias or [])
+    seeds += [w for w in re.split(r'[+＋、|]', str(_hour_board_why(b) or '')) if w]
+    for x in seeds:
+        x = _hour_clean_kw(x)
+        if len(x) >= 2 and '无统一' not in x:
+            core.add(x)
+    return core
+
+
+def _hour_news_match(kws, news, limit=2):
+    """从当日快讯里挑该族的“事件型催化”。返回 [(score, 'HH:MM', title)]，事件词加权、盘面复述降权。
+    仅命中“软件/AI/华为”这类泛词不算（防止微软言论被当成A股软件催化）；公司负面个案不当板块涨因。"""
+    strong, names = kws or (set(), set())
+    generic = {w for w in strong if w in _HOUR_GENERIC_KW}
+    _nowd = _bj_now()
+    _today_s = _nowd.strftime('%Y-%m-%d')
+    _yest_s = (_nowd - timedelta(days=1)).date()
+    out, seen = [], set()
+    for it in news or []:
+        ti = str((it or {}).get('title') or '').strip()
+        if not ti:
+            continue
+        blob = ti + ' ' + str((it or {}).get('summary') or '')[:180]
+        hit_s = [w for w in strong if w and w in blob]
+        hit_n = [n for n in names if n and n in blob]
+        spec = [w for w in hit_s if w not in generic]
+        if not spec and not hit_n:
+            continue
+        if any(bad in ti for bad in _HOUR_NEWS_BAD) and not any(safe in ti for safe in _HOUR_NEWS_SAFE):
+            if hit_n or re.match(r'^\s*(?:\d{6}|[一-龥]{2,8}(?:股份|科技|集团|银行|证券|能源|电子|生物|汽车))', ti):
+                continue
+        if any(nz in ti for nz in _HOUR_NEWS_NOISE) and not any(w in ti for w in _HOUR_NEWS_STRONG):
+            continue
+        score = 3 * len(set(spec)) + 4 * len(set(hit_n))
+        _hard = [w for w in _HOUR_NEWS_STRONG if w in ti]
+        _res = [w for w in _HOUR_NEWS_RESULT if w in ti]
+        score += min(6, 2 * len(set(_hard)))
+        if _res and not _hard:
+            score -= 8          # 纯盘面复述（拉升/ETF/涨停家数）是结果不是原因，硬事件优先
+        elif _res:
+            score -= 1
+        if any(w in ti for w in spec + hit_n):
+            score += 2
+        _ts = str((it or {}).get('ts') or '')
+        if not _ts.startswith(_today_s):
+            score -= 2          # 隔夜消息可作背景，但排在当日新事件之后
+        key = ti[:14]
+        if key in seen:
+            continue
+        seen.add(key)
+        if _ts.startswith(_today_s):
+            lab = _ts[11:16]
+        else:
+            try:
+                _d0 = datetime.strptime(_ts[:10], '%Y-%m-%d').date()
+                if _d0 == _yest_s:
+                    lab = '昨晚' + _ts[11:16]
+                else:
+                    lab = _ts[5:10] + ' ' + _ts[11:16]
+            except Exception:
+                lab = _ts[5:16]
+        out.append((score, lab, ti))
+    out.sort(key=lambda x: x[1], reverse=True)
+    out.sort(key=lambda x: x[0], reverse=True)
+    return out[:limit]
+
+
+_HOUR_NEWS_CACHE = {'day': '', 'items': []}
+
+
+def _hour_news_today():
+    """当日东财7×24（进程内按日缓存，一次拉取供所有主线族匹配）；失败返回 []，不造消息。"""
+    day = _bj_now().strftime('%Y-%m-%d')
+    if _HOUR_NEWS_CACHE['day'] == day and _HOUR_NEWS_CACHE['items']:
+        return _HOUR_NEWS_CACHE['items']
+    items = []
+    try:
+        items, _pg, _ok = _wk_fetch_multi(day, max_pages=8)
+    except Exception as e:  # noqa: BLE001
+        print('[hour] 快讯取数失败:', repr(e)[:80])
+    _HOUR_NEWS_CACHE['day'] = day
+    _HOUR_NEWS_CACHE['items'] = items or []
+    return _HOUR_NEWS_CACHE['items']
+
+
+def _hour_reason_info_ind(ri):
+    """从同花顺 reason_info 抽「行业原因」段（机构观点/行业数据），去掉公司原因与免责声明。"""
+    s = str(ri or '').split('（免责声明')[0]
+    if '行业原因' not in s:
+        return ''
+    seg = s.split('行业原因', 1)[1]
+    seg = re.split(r'公司原因|个股原因|【\s*公司', seg)[0]
+    seg = seg.lstrip('：: \n\r\t')
+    seg = re.sub(r'\s+', ' ', seg).strip()
+    seg = re.sub(r'^[0-9]+[、.．]\s*', '', seg)
+    if len(seg) > 120:
+        cut = seg[:120]
+        ms = list(re.finditer(r'[。；]', cut))
+        seg = (cut[:ms[-1].start() + 1] if ms else cut.rstrip() + '…')
+    return seg
+
+
+def _hour_ind_reason(b, strong=None, core=None):
+    """板块行业原因：优先取与本族“核心共因词”相关的行业段（core 命中权重3，扩展同义词1），
+    相关度相同取更长者；一个相关词都命中不了就不显示，不硬挂。core=None 时退化为旧的扩展词计数。"""
+    strong = strong or set()
+    core = core or None
+
+    def _sc(t):
+        if core is not None:
+            c = sum(1 for w in core if w not in _HOUR_GENERIC_KW and w in t) * 3
+            e = sum(1 for w in strong if w not in _HOUR_GENERIC_KW and w not in core and w in t)
+            return c + e
+        return sum(1 for w in strong if w not in _HOUR_GENERIC_KW and w in t)
+
+    best, best_sc, best_len = '', -1, 0
+    for s in (b or {}).get('list') or []:
+        t = _hour_reason_info_ind((s or {}).get('reason_info'))
+        if not t:
+            continue
+        sc = _sc(t)
+        if sc > best_sc or (sc == best_sc and len(t) > best_len):
+            best, best_sc, best_len = t, sc, len(t)
+    threshold = 2 if core is not None else 1
+    if strong and best_sc < threshold:
+        return ''
+    return best
+
+
+def _hour_stock_identity(st, common):
+    """个股括号身份：板数/20cm + 最具体的“业务细分标签”（国产数据库/商用密码/金融IT）。
+    按 +/顿号/逗号 拆细；避开板块共因词、风险提示段，以及合作/中标/业绩这类“事件句”
+    （事件已在“消息”区和④明细里，不拿事件句冒充业务身份）；找不到干净身份就留空。"""
+    st = st or {}
+    code = str(st.get('code') or '')
+    try:
+        cn = int(st.get('continue_num') or 0)
+    except Exception:
+        cn = 0
+    tags = [x.strip() for x in re.split(r'[+＋|、，,；;]', str(st.get('reason_type') or '')) if x.strip()]
+    bad = ('暂未', '未形成', '不确定', '风险', '亏损', '下滑', '处罚', '立案', '减持', '提示')
+    ev = ('合作', '签约', '战略', '增持', '回购', '中标', '订单', '获批', '收购', '重组',
+         '业绩', '涨停', '异动', '首次', '公告', '设立', '投产', '量产')
+    common = set(common or ())
+
+    def _risk(t):
+        return any(b in t for b in bad)
+
+    def _event(t):
+        return any(e in t for e in ev)
+
+    def _shared(t):
+        return any(c and c in t for c in common)
+
+    pick = ''
+    # 首选：非风险、非事件、不含板块共因词的细分业务词
+    for t in tags:
+        if 2 <= len(t) <= 10 and not _risk(t) and not _event(t) and not _shared(t):
+            pick = t
+            break
+    # 次选：非事件的业务词（即使和共因接近）
+    if not pick:
+        for t in tags:
+            if 2 <= len(t) <= 10 and not _risk(t) and not _event(t):
+                pick = t
+                break
+    if len(pick) > 8:
+        pick = pick[:8]
+    if cn >= 2:
+        lb = '%d板' % cn
+    elif code[:3] in ('300', '301', '688'):
+        lb = '20cm'
+    elif code[:3] == '920' or code[:1] in ('8', '4'):
+        lb = '30cm'
+    else:
+        lb = '首板'
+    return lb, pick
+
+
+def _hour_code_words(boards):
+    """code -> 该股 reason_type 词频，用于把东财行业集群成分 join 到同花顺真实标签。"""
+    m = {}
+    for b in boards or []:
+        for s in (b or {}).get('list') or []:
+            c = str((s or {}).get('code') or '')
+            if not c:
+                continue
+            cnt = defaultdict(int)
+            for w in re.split(r'[+＋、|]', str((s or {}).get('reason_type') or '')):
+                w = w.strip()
+                if 2 <= len(w) <= 10 and '暂未' not in w and '未形成' not in w:
+                    cnt[w] += 1
+            m[c] = cnt
+    return m
+
+
+def _hour_top_common(sts, code_words, n=3):
+    """东财行业集群（无 reason 字段）借 code 关联出的共性标签，如 商用密码/金融IT。"""
+    cnt = defaultdict(int)
+    for s in sts or []:
+        c = str((s or {}).get('c') or (s or {}).get('code') or '')
+        for w, k in (code_words.get(c) or {}).items():
+            cnt[w] += k
+    return [w for w, _ in sorted(cnt.items(), key=lambda x: (-x[1], x[0]))[:n]]
+
+
+def _hour_plain_why(has_news, has_ind):
+    if has_news:
+        return ('盘中有预算、通报、订单或合作这类真消息在点火，资金不是空炒概念；但消息明牌时龙头大多已封死，'
+                '后手只能等分歧回踩，别在直线拉升那一下追高。')
+    if has_ind:
+        return ('行业逻辑是现成的（机构预测、政策或刚需支出），今天是资金借题集中发酵；逻辑偏中线，'
+                '买点仍按日内位置来，一致高开之后不追。')
+    return ('没刷到国家级新消息，更多是资金合力与题材轮动，别当成基本面突变；这种集群龙头一炸板跟风散得快，'
+            '只低吸不追板。')
+
+
+def _hour_next_rule(zbr, maxbc, stage='', lu=0):
+    try:
+        zbr = float(zbr)
+    except Exception:
+        zbr = 0.0
+    if zbr >= 0.40:
+        return ('炸板率%.0f%%偏高、封板不干净：有浮盈的冲高不封就走，没仓的只等龙头分歧回封或回踩均价，不接跟风。'
+                % (zbr * 100))
+    if maxbc >= 3 or stage == '一致期':
+        return ('已走到一致预期和%d板高度，是先手赚后手的阶段：不追高，等分歧回踩均价不破、龙头回封再看；'
+                '龙头炸板放量不回封就是退潮信号。' % max(maxbc, 1))
+    if lu >= 8:
+        return '集群以首板为主，明天看谁顶出二板确认身位；高开低走、跟风批量翻绿就是一日游，不格局。'
+    return '看龙头能否继续带量、跟风是否扩散；冲高放量回落或龙头炸板，按兑现处理。'
+
+
+def _hour_code_st(boards):
+    """code -> 同花顺完整成分记录（跨概念榜保留信息最全的一条：有行业原因/连板数优先）。"""
+    m = {}
+    for b in boards or []:
+        for s in (b or {}).get('list') or []:
+            c = str((s or {}).get('code') or '')
+            if not c:
+                continue
+            old = m.get(c)
+            if old is None:
+                m[c] = s
+                continue
+            score = lambda x: (bool(str(x.get('reason_info') or '').strip()),
+                              int(x.get('continue_num') or 0),
+                              len(str(x.get('reason_type') or '')))
+            try:
+                if score(s) > score(old):
+                    m[c] = s
+            except Exception:
+                pass
+    return m
+
+
+def _hour_split_industry(tops, core_codes, code_words, top_subs=2):
+    """东财行业集群三分层（用户口径：主线落点 / 副线一、副线二 / 轮动散点）。
+    - inside：与②主线代表概念成分高度重叠（交集≥3或≥一半），是同一批票的行业落点，不重复当副线；
+    - subs：非主线、涨停≥2只的独立行业，按只数+高度取前 top_subs（副线一/二）；
+    - rotate：其余（落选的小集群与单只行业），只做轮动散点。
+    返回 (inside, subs, rotate)，每项 dict(hy,sts,n,mx,lead_n,codes,full,cw)。"""
+    core_codes = set(core_codes or ())
+    recs = []
+    for hy, sts in (tops or [])[:12]:
+        sts = [x for x in (sts or []) if x]
+        if not sts:
+            continue
+        codes = {str(x.get('c') or x.get('code') or '') for x in sts if x.get('c') or x.get('code')}
+        try:
+            lead = max(sts, key=lambda x: int(x.get('lbc') or x.get('continue_num') or 0))
+        except Exception:
+            lead = sts[0]
+        try:
+            mx = int(lead.get('lbc') or lead.get('continue_num') or 0)
+        except Exception:
+            mx = 0
+        lead_n = str(lead.get('n') or lead.get('name') or '—')
+        cw = _hour_top_common(sts, code_words, 3)
+        recs.append({'hy': _hour_hy_full(hy), 'sts': sts, 'n': len(sts), 'mx': mx,
+                     'lead_n': lead_n, 'codes': codes, 'cw': cw})
+    inside, outside = [], []
+    for r in recs:
+        inter = len(r['codes'] & core_codes)
+        if core_codes and (inter >= 3 or (r['codes'] and inter / len(r['codes']) >= 0.5)):
+            inside.append(r)
+        else:
+            outside.append(r)
+    sub_cand = sorted([r for r in outside if r['n'] >= 2],
+                     key=lambda r: (-r['n'], -r['mx'], r['hy']))
+    subs = sub_cand[:top_subs]
+    sub_ids = {id(r) for r in subs}
+    rotate = [r for r in outside if id(r) not in sub_ids]
+    inside.sort(key=lambda r: (-r['n'], -r['mx']))
+    return inside, subs, rotate
+
+
+def _hour_sub_plain(hard_news, has_ind, n, mx, has_evid=False, any_news=False):
+    """副线一句老手定性：公司公告/研报依据 > 独立硬消息 > 行业逻辑 > 盘面联动 > 纯外溢；不设问、不喊单。"""
+    _h = ('%d板' % mx) if mx >= 2 else '首板'
+    if has_evid:
+        return ('龙头自身有合作、订单、产能或券商研报依据，不是纯蹭概念；但集群只有%d只、最高%s，按副线轮动对待，'
+                '龙头封死就看低位补涨，直线拉升不追。' % (n, _h))
+    if hard_news:
+        return ('有独立消息在点火，不是纯蹭主线；但集群只有%d只、最高%s，按副线轮动对待，'
+                '龙头封死就看低位补涨，直线拉升不追。' % (n, _h))
+    if has_ind:
+        return ('行业有现成逻辑，但资金只做了%d只、身位不高；能不能从副线走成主线，看明天能否扩到5只以上并顶出二板，'
+                '今天只低吸不追高。' % n)
+    if any_news:
+        return ('只刷到盘面拉升/涨停复述，没有独立新催化，更多是随主线和板块情绪联动；按轮动补涨看，'
+                '龙头一封死跟风就容易冲高回落，不直线追。')
+    return ('没有独立硬催化，更像主线外溢和行业轮动，持续性存疑，只当散点看，追高容易隔日没溢价。')
+
+
+# 东财涨停池 hybk 是截断到4个汉字的行业名（“汽车零部件”→“汽车零部”），展示层补全；只补有把握的常见名
+_HOUR_HY_FULL = {
+    '汽车零部': '汽车零部件', '计算机设': '计算机设备', '电子化学': '电子化学品',
+    '金属新材': '金属新材料', '自动化设': '自动化设备', '通用设': '通用设备',
+    '专用设': '专用设备', '仪器仪': '仪器仪表', '互联网服': '互联网服务',
+    '半导体及': '半导体及元件', '电源设': '电源设备', '家电零部': '家电零部件',
+    '医疗服': '医疗服务', '生物制': '生物制品', '农牧饲': '农牧饲渔',
+}
+
+
+def _hour_hy_full(h):
+    s = _hour_clean_kw(h)
+    return _HOUR_HY_FULL.get(s, s)
+
+
+def _hour_evid(st):
+    """从 reason_info 抽第一条带日期的公告/研报依据（与主线④同一口径），无则 ''，不造依据。"""
+    ri = str((st or {}).get('reason_info') or '').split('（免责声明')[0]
+    m = re.search(r'据(\d{4}年\d{1,2}月\d{1,2}日[^，,]{0,12})[，,]\s*([^。]{8,200})', ri)
+    if not m:
+        return ''
+    body = re.sub(r'^[1-9]、', '', m.group(2)).strip()
+    out = ''
+    for seg in re.split(r'[，,；;]', body):
+        seg = seg.strip()
+        if not seg:
+            continue
+        if len(out) + len(seg) > 44:
+            break
+        out = (out + '，' + seg) if out else seg
+    if not out:
+        return ''
+    return out + ('…' if len(out) >= 40 else '') + ('（%s）' % m.group(1))
+
+
+def _hour_sub_kw(r, rows):
+    """副线（东财行业、成分少）快讯匹配词：行业全名＋共性标签＋每只成分的真实原因词＋成分名。
+    不依赖龙头名匹配（东财龙头可能缺同花顺 reason 记录）。"""
+    strong, names = set(), set()
+    hy = str((r or {}).get('hy') or '')
+    if len(hy) >= 2:
+        strong.add(hy)
+    for w in (r or {}).get('cw') or []:
+        w = _hour_clean_kw(w)
+        if 2 <= len(w) <= 10:
+            strong.add(w)
+    for st in rows or []:
+        nm = str((st or {}).get('name') or '').strip()
+        if nm:
+            names.add(nm)
+        for w in re.split(r'[+＋、|]', str((st or {}).get('reason_type') or '')):
+            w = _hour_clean_kw(w)
+            if 2 <= len(w) <= 10 and '暂未' not in w and '未形成' not in w:
+                strong.add(w)
+    return strong, names
+
+
+def _hour_sub_evidence(r, code_st, news_all, news_limit=2):
+    """组装一条副线的全部异动证据（与主线同标准）：
+    rows=东财行业成分 left join 同花顺完整记录；chips=个股身份；news=快讯(区分硬消息/盘面)；
+    evs=龙头及成分的公告/研报依据；ind=行业原因段（若有）；plain=一句定性。"""
+    def _cn(st):
+        try:
+            return int(st.get('continue_num') or 0)
+        except Exception:
+            return 0
+
+    rows = []
+    for x in (r or {}).get('sts') or []:
+        c = str(x.get('c') or x.get('code') or '')
+        st = (code_st or {}).get(c)
+        try:
+            _em_lbc = int(x.get('lbc') or x.get('continue_num') or 0)
+        except Exception:
+            _em_lbc = 0
+        if st is None:
+            st = {'name': x.get('n') or x.get('name') or '', 'code': c,
+                  'reason_type': '', 'reason_info': '', 'continue_num': _em_lbc}
+        else:
+            st = dict(st)   # 不污染 code_st 缓存对象；东财涨停池 lbc 连板数更权威，缺失/滞后时补齐
+            if _em_lbc > _cn(st):
+                st['continue_num'] = _em_lbc
+        rows.append(st)
+
+    rows.sort(key=lambda s: (-_cn(s), str(s.get('code') or '')))
+    common = set((r or {}).get('cw') or [])
+    chips = []
+    for st in rows[:8]:
+        lb, tag = _hour_stock_identity(st, common)
+        chips.append({'n': str(st.get('name') or ''), 'lb': lb, 'tag': tag})
+
+    strong, names = _hour_sub_kw(r, rows)
+    nws = _hour_news_match((strong, names), news_all, news_limit)
+    hard_news = any(_hour_news_tag(ti) == '消息' for _, _, ti in nws)
+    # 行业原因：副线成分多为公司原因，真有“行业原因”段且相关才显示，不硬挂
+    fb = {'name': (r or {}).get('hy'), 'leader': (r or {}).get('lead_n'), 'list': rows}
+    ind = _hour_ind_reason(fb, strong, set(strong))
+
+    evs, used = [], set()
+    lead_n = str((r or {}).get('lead_n') or '')
+    for st in sorted(rows, key=lambda s: (str(s.get('name') or '') != lead_n, -_cn(s))):
+        nm = str(st.get('name') or '')
+        ev = _hour_evid(st)
+        if ev and nm not in used:
+            evs.append((nm, ev))
+            used.add(nm)
+        if len(evs) >= 2:
+            break
+
+    plain = _hour_sub_plain(hard_news, bool(ind), int((r or {}).get('n') or len(rows)),
+                           int((r or {}).get('mx') or 0), bool(evs), bool(nws))
+    return {'rows': rows, 'chips': chips, 'news': nws, 'ind': ind, 'evs': evs,
+            'plain': plain, 'hard_news': hard_news}
+
+
 def build_hourly():
     """每小时整点盘中体检（用户规格 2026-11-16）：📈指数一行 → 🔥盘面领涨领跌各2 + 定性 →
     ⚠️持仓两票各一行（现价/涨跌/量价定性/操作） → 💡建议一两句 → 免责。
@@ -7657,25 +8242,7 @@ def build_hourly():
     _DL_KEYS = ('重组', '并购', '注入', '跨界', '转型', '机器人', '算力', 'AI', '国资',
                 '新业务', '涨价', '提价', '出口', '订单', '产能', '中特估', '可控核聚变')
 
-    def _dl_evid(st):
-        """从 reason_info 里抽第一条公告依据（带日期），让暗线有出处、可查证。
-        按逗号/句号切成短句再拼，避免半个词被砍断（「…分镜、角（2026年…）」这种）。"""
-        ri = str(st.get('reason_info') or '').split('（免责声明')[0]
-        m = re.search(r'据(\d{4}年\d{1,2}月\d{1,2}日[^，,]{0,12})[，,]\s*([^。]{8,200})', ri)
-        if not m:
-            return ''
-        body = re.sub(r'^[1-9]、', '', m.group(2)).strip()
-        out = ''
-        for seg in re.split(r'[，,；;]', body):
-            seg = seg.strip()
-            if not seg:
-                continue
-            if len(out) + len(seg) > 44:
-                break
-            out = (out + '，' + seg) if out else seg
-        if not out:
-            return ''
-        return out + ('…' if len(out) >= 40 else '') + f'（{m.group(1)}）'
+    _dl_evid = _hour_evid   # 公告/研报依据抽取已提为模块级，主线④与副线证据包同一口径
 
     def _dl_verdict(cn, turn):
         """位置判断：暗线在不在价格里，看连板数与换手。"""
@@ -7878,10 +8445,11 @@ def build_hourly():
         _adv.append('这个时段能做多，但只打领涨板块里还没涨停的头部票，已涨停的进去就是接盘')
     else:
         _adv.append('这个时段挑着做，总仓别超过三成，等方向真正明确了再加')
-    if _loss_n:
-        _adv.append(f'持仓里有 {_loss_n} 只跌超 2%，看它能不能收回开盘价，收不回来就减到观察仓')
-    else:
-        _adv.append('两票今天都在正常波动区间，按上面各自的量价条件执行，不用急着动')
+    if HOLDINGS:
+        if _loss_n:
+            _adv.append(f'持仓里有 {_loss_n} 只跌超 2%，看它能不能收回开盘价，收不回来就减到观察仓')
+        else:
+            _adv.append('持仓今天在正常波动区间，按上面各自的量价条件执行，不用急着动')
 
     _rescan_html = _auction_rescan_html()
     # ═══════════ 版面重做（2026-11-24 用户：内容太乱看不懂、要技术派评分） ═══════════
@@ -7991,17 +8559,306 @@ def build_hourly():
             % (h['name'], _MUTE, h['code'][2:], _cu(_hpc), _hp, _cu(_hpc), _hpc,
                _MUTE, _prof, _ac, _act))
 
-    inner = (_idx_html + _main_html + _emo_html + (_dl_mini or '') + _rescan_html
-             + _sec('#ff922b', '⑤ 持仓', '只看两票的量价条件')
-             + ''.join(_hold_rows) + '</div>'
-             + _sec('#8ce99a', '⑥ 一句话')
-             + ('<div style="font-size:12.5px;font-weight:700;color:#8ce99a;">%s</div></div>'
-                % ('；'.join(_adv),))
-             + ('<div style="margin-top:8px;font-size:9.5px;color:%s;line-height:1.5;">'
-                '口径：指数与个股取腾讯实时，题材取同花顺板块榜、行业取新浪全量榜；'
-                '技术分用前复权日K（MA5/10/20、MACD 8/21/5）＋实时量比＋20日区间位置</div>'
-                % _MUTE))
-    html = _wrap(inner, '⏱️', '盘中体检', disclaimer=True)
+    # —— 2026-12-31 盘中解读重构：什么在涨 → 主线是谁 → 板块题材 → 涨停梯队 → 异动原因 ——
+    _TEAL = '#66d9e8'
+    _luv = int(d.get('lu') or 0)
+    _zbv = int(d.get('zb') or 0)
+    _dtv = int(d.get('dt') or 0)
+    _lad = _hour_ladder(d)
+    _zt_names = {str(_b.get('name') or '') for _b in _bd}
+
+    # 主线归并＋当日快讯催化（一次拉取，各主线族共用）＋行业成分 code→标签
+    _main_groups = _hour_dedup_boards(_bd, 3)
+    _mains = [_b for _b, _ in _main_groups]
+    _hour_news = _hour_news_today()
+    _code_words = _hour_code_words(_bd)
+
+    # 行业三分层（主线落点/副线一二/轮动散点）前移：头部定调与②“主线+副线”同区都要用
+    _core_codes = set()
+    for _mb, _ in _main_groups:
+        for _ms in (_mb.get('list') or []):
+            if (_ms or {}).get('code'):
+                _core_codes.add(str(_ms['code']))
+    _code_st = _hour_code_st(_bd)
+    _inside, _subs, _rotate = _hour_split_industry(d.get('tops') or [], _core_codes, _code_words, 2)
+    _sub_pre = '副线' if _core_codes else '集群'   # 主线成分缺失（限流）时不硬叫“副线”
+
+    def _lb_txt(mx):
+        return ('%d板' % mx) if mx >= 2 else '首板'
+
+    if _main_groups:
+        _b1 = _main_groups[0][0]
+        _headline = '钱主要抱团【%s】一条线（涨停%d只%s），其余多是跟风陪衬。' % (
+            _hour_clean_kw(_b1.get('name')), int(_b1.get('lu') or 0),
+            ('、最高%d板' % _lad['max_lbc']) if _lad['max_lbc'] else '')
+        if _subs:
+            _headline += '副线看%s，各就两三只、身位不高，按轮动补涨对待。' % '、'.join(
+                '%s%d只' % (r['hy'], r['n']) for r in _subs)
+        elif len(_main_groups) >= 2:
+            _b2 = _main_groups[1][0]
+            _headline += '助攻看%s（%d只）。' % (_hour_clean_kw(_b2.get('name')), int(_b2.get('lu') or 0))
+    else:
+        _headline = '涨停方向分散、没形成集群，以①的全量涨幅榜为准；这种轮动盘面追高容易挨打。'
+
+    def _same_dir(nm):
+        nm = str(nm or '')
+        for _zn in _zt_names:
+            if _zn and len(nm) >= 2 and (nm in _zn or _zn in nm):
+                return True
+        return False
+
+    # 头部（2026-12-31 版型重设计：统一 v5 结论先行 hero 卡）：一句话定调 + 涨停/炸板/跌停/炸板率/高度
+    _head = ('<div style="background:#16202c;border-left:3px solid #ff922b;border-radius:8px;'
+             'padding:8px 11px;margin:4px 0 2px;">'
+             '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🎯 盘中定调 · %s 实时</div>'
+             '<div style="font-size:13px;font-weight:700;color:#ffe3a3;line-height:1.7;margin-top:3px;">%s</div>'
+               '<div style="font-size:11.5px;color:#ffd8a8;line-height:1.65;margin-top:3px;">%s</div>'
+               '<div style="font-size:11.5px;color:%s;margin-top:5px;">'
+               '涨停 <b style="color:#ff8787;">%d</b>　炸板 <b style="color:%s;">%d</b>　'
+               '跌停 <b style="color:#69db7c;">%d</b>　炸板率 <b style="color:%s;">%.0f%%</b>　'
+               '最高 <b style="color:%s;">%d板</b></div></div>'
+             % (now.strftime('%H:%M'), _mood, _headline, _MUTE, _luv, _zbc, _zbv, _dtv, _zbc, _zb, _PUR, _lad['max_lbc']))
+
+    # ① 现在什么在涨：指数 + 行业全量 + 未集体封板的概念趋势
+    _h1 = _sec(_BLUE, '① 现在什么在涨', '指数＋行业/概念全量涨幅，和②涨停口径互补')
+    _h1 += '<div style="margin-top:3px;">' + ''.join(
+        '<span style="display:inline-block;margin-right:8px;">'
+        '<span style="font-size:10.5px;color:%s;">%s</span> '
+        '<b style="font-size:15px;color:%s;">%+.2f%%</b></span>'
+        % (_MUTE, _n, _cu(_p), _p) for _n, _p, _ in idx) + '</div>'
+
+    def _hour_line(n, p, ld):
+        return ('<div style="font-size:11.5px;line-height:1.7;margin-top:2px;">'
+                '<b style="color:#e9ecef;">%s</b> '
+                '<b style="color:%s;">%+.2f%%</b>'
+                '<span style="color:%s;">%s</span></div>'
+                % (n, _cu(p), p, _MUTE, ('　' + str(ld) + '领涨') if ld else ''))
+
+    _ind_pick = (_ind_up or _ind_least or [])[:5]
+    if _ind_pick:
+        _h1 += '<div style="color:%s;font-size:10.5px;margin-top:5px;">行业（新浪全量榜）</div>' % _MUTE
+        for _n, _p, _ld in _ind_pick:
+            _h1 += _hour_line(_n, _p, _ld)
+    _concept = _sina_boards('concept')
+    _cpt_pick = []
+    for _n, _p, _ld in [_r for _r in _concept if _r[1] > 0][:15]:
+        if not _same_dir(_n):
+            _cpt_pick.append((_n, _p, _ld))
+        if len(_cpt_pick) >= 5:
+            break
+    if _cpt_pick:
+        _h1 += '<div style="color:%s;font-size:10.5px;margin-top:5px;">概念涨幅（新浪全量口径，含主线与尚未封板的方向）</div>' % _MUTE
+        for _n, _p, _ld in _cpt_pick:
+            _h1 += _hour_line(_n, _p, _ld)
+    if not _ind_pick and not _cpt_pick:
+        _h1 += '<div style="font-size:11.5px;color:%s;margin-top:4px;">行业/概念榜暂未取到，以②涨停主线为准。</div>' % _MUTE
+    _h1 += '</div>'
+
+    # ② 主线与副线：同源概念归并；副线与主线同区，证据同标准（身份/快讯/公告研报/行业逻辑）
+    _h2 = _sec('#ff922b', '② 主线与副线·为什么涨', '主线给消息与行业逻辑，副线给成分身份、公告研报依据和盘面异动；只认真实字段')
+    if not _mains:
+        _h2 += ('<div style="font-size:12px;color:%s;margin-top:4px;line-height:1.7;">'
+                '涨停板块榜暂未取到（接口限流或当前无涨停），先看①的行业趋势，不硬造主线。</div>' % _MUTE)
+    for _i, (_b, _alias) in enumerate(_main_groups, 1):
+        _ch = float(_b.get('change') or 0)
+        _lu = int(_b.get('lu') or 0)
+        _why = _hour_board_why(_b) or '无统一硬催化，偏资金普涨/轮动'
+        _alias_txt = '、'.join(_alias[:4]) + ((' 等%d个同线概念' % len(_alias)) if len(_alias) > 4 else '')
+        _alias_html = ('<div style="font-size:10.5px;color:#94d8ff;margin-top:1px;">同线题材：%s</div>'
+                       % _alias_txt) if _alias else ''
+        if _i == 1 and _lu >= 3:
+            _badge, _bc = '今日主线', _GOLD
+        elif _i == 2:
+            _badge, _bc = '助攻方向', _TEAL
+        else:
+            _badge, _bc = '轮动方向', _BLUE
+
+        # 集群核心股＋括号细分身份（国产数据库/数字认证/金融IT…），板数与20cm标清
+        _common = set() if '无统一' in _why else set(w for w in re.split(r'[+＋]', _why) if w)
+        _chips = []
+        for _st in (_b.get('list') or [])[:10]:
+            _lb, _tag = _hour_stock_identity(_st, _common)
+            _tnm = str((_st or {}).get('name') or '')
+            _chips.append('<b style="color:#e9ecef;">%s</b><span style="color:#74c0fc;">(%s%s)</span>'
+                          % (_tnm, _lb, ('·' + _tag) if _tag else ''))
+        _chips_html = ('<div style="font-size:10.5px;color:#a5b4c8;line-height:1.7;margin-top:2px;">'
+                       '集群：%s</div>' % '、'.join(_chips)) if _chips else ''
+
+        # 涨因：当日盘中事件快讯（预算/通报/订单/合作）＋同花顺行业原因（机构观点/需求数据）
+        _kw = _hour_kw_for(_b, _alias)
+        _core = _hour_core_kw(_b, _alias)
+        _nws = _hour_news_match(_kw, _hour_news, 3)
+        _ind = _hour_ind_reason(_b, _kw[0], _core)
+        _news_html = ''.join(
+            '<div style="font-size:10.5px;color:#ffc9c9;line-height:1.6;margin-top:2px;">'
+            '<span style="color:#ffa8a8;font-weight:700;">%s%s</span> %s</div>'
+            % (_hour_news_tag(_ti), (' ' + _tm) if _tm else '', _ti[:64])
+            for _, _tm, _ti in _nws)
+        _ind_html = ('<div style="font-size:10.5px;color:#b2f2bb;line-height:1.65;margin-top:3px;">'
+                     '行业逻辑：%s</div>' % _ind) if _ind else ''
+        _plain = _hour_plain_why(bool(_nws), bool(_ind))
+        _nxt = _hour_next_rule(zbr, _lad['max_lbc'], _b.get('stage') or '', _lu)
+        _whybox = (
+            '<div style="margin-top:4px;background:#1a2230;border-radius:7px;padding:5px 8px 6px;">'
+            '<div style="font-size:11px;color:#ffd8a8;line-height:1.6;">异动共因：%s</div>'
+            '%s%s%s'
+            '<div style="font-size:11px;color:#ffe8cc;line-height:1.65;margin-top:3px;">%s</div>'
+            '</div>' % (_why, _chips_html, _news_html, _ind_html, _plain))
+
+        _h2 += (
+            '<div style="margin-top:7px;padding-top:6px;border-top:1px solid #232b36;">'
+            '<div style="font-size:13.5px;font-weight:800;color:#fff;">%d %s '
+            '<span style="color:%s;font-size:13px;">%+.2f%%</span> '
+            '<span style="font-size:10px;color:%s;border:1px solid %s;border-radius:4px;padding:0 4px;">%s</span></div>'
+            '<div style="font-size:10.5px;color:%s;margin-top:1px;">涨停 %d 只｜龙头 %s｜阶段 %s</div>'
+            '%s'
+            '%s'
+            '<div style="font-size:10.5px;color:#8ce99a;line-height:1.6;margin-top:3px;">接着看：%s</div>'
+            '</div>'
+            % (_i, _b.get('name'), _cu(_ch), _ch, _bc, _bc, _badge,
+               _MUTE, _lu, _b.get('leader') or '—', _b.get('stage') or '—',
+               _alias_html, _whybox, _nxt))
+
+    # —— 副线一/副线二：与主线同区，证据同标准（成分身份＋快讯/盘面＋公告研报依据＋行业逻辑）——
+    for _si, _r in enumerate(_subs, 1):
+        _evd = _hour_sub_evidence(_r, _code_st, _hour_news, 2)
+        _bc = _TEAL if _si == 1 else _BLUE
+        _badge_txt = '有依据' if (_evd['evs'] or _evd['hard_news']) else '轮动'
+        _chips = '、'.join(
+            '<b style="color:#e9ecef;">%s</b><span style="color:#74c0fc;">(%s%s)</span>'
+            % (c['n'], c['lb'], ('·' + c['tag']) if c['tag'] else '')
+            for c in _evd['chips'] if c.get('n'))
+        _chips_html = ('<div style="font-size:10.5px;color:#a5b4c8;line-height:1.7;margin-top:2px;">'
+                       '集群：%s</div>' % _chips) if _chips else ''
+        _news_html = ''.join(
+            '<div style="font-size:10.5px;color:#ffc9c9;line-height:1.6;margin-top:2px;">'
+            '<span style="color:#ffa8a8;font-weight:700;">%s%s</span> %s</div>'
+            % (_hour_news_tag(_ti), (' ' + _tm) if _tm else '', _ti[:60])
+            for _, _tm, _ti in _evd['news'])
+        _ev_html = ''.join(
+            '<div style="font-size:10.5px;color:#a5d8ff;line-height:1.6;margin-top:2px;">'
+            '<span style="color:#74c0fc;font-weight:700;">依据·%s</span> %s</div>'
+            % (_nm, _ev) for _nm, _ev in _evd['evs'])
+        _ind_html = ('<div style="font-size:10.5px;color:#b2f2bb;line-height:1.6;margin-top:2px;">'
+                     '行业逻辑：%s</div>' % _evd['ind'][:90]) if _evd['ind'] else ''
+        _h2 += (
+            '<div style="margin-top:7px;padding:6px 9px 7px;background:#1a2230;border-radius:7px;'
+            'border-left:3px solid %s;">'
+            '<div style="font-size:13px;font-weight:800;color:#fff;">%s%s %s '
+            '<span style="color:#ff8787;font-size:11px;">%d只</span>'
+            '<span style="color:%s;font-size:10.5px;font-weight:400;">｜最高%s｜龙头 %s</span>'
+            '<span style="float:right;font-size:10px;color:%s;border:1px solid %s;border-radius:4px;padding:0 4px;">%s</span></div>'
+            '%s%s%s%s'
+            '<div style="font-size:10.5px;color:#ffe8cc;line-height:1.6;margin-top:3px;">%s</div>'
+            '</div>'
+            % (_bc, _sub_pre, '一' if _si == 1 else '二', _r['hy'], _r['n'],
+               _MUTE, _lb_txt(_r['mx']), _r['lead_n'],
+               _bc, _bc, _badge_txt,
+               _chips_html, _news_html, _ev_html, _ind_html, _evd['plain']))
+    _h2 += '</div>'
+
+    # ③ 涨停梯队与行业分布（副线卡已上移至②与主线同区）
+    _h3 = _sec(_PUR, '③ 涨停梯队与行业分布', '连板高度看接力意愿；主线落点是同一批票的行业归类，轮动散点只看不追')
+    if _lad['rows']:
+        for _lbc, _names in _lad['rows'][:6]:
+            _show = '、'.join(_names[:8]) + ((' 等%d只' % len(_names)) if len(_names) > 8 else '')
+            _h3 += ('<div style="font-size:11.5px;line-height:1.7;margin-top:2px;">'
+                    '<b style="color:%s;">%d板</b> <span style="color:#dbe4ff;">%s</span></div>'
+                    % (_PUR, _lbc, _show))
+    else:
+        _h3 += ('<div style="font-size:11.5px;color:%s;margin-top:3px;">'
+                '没有两板以上高度，全是首板在顶，只能当日内情绪看，别当趋势做。</div>' % _MUTE)
+    # —— 主线行业落点 / 轮动散点（副线一、二已在②与主线同卡展示）——
+    if _inside:
+        _h3 += ('<div style="color:%s;font-size:10.5px;margin-top:6px;">'
+               '主线行业落点（与②同一批票，不重复展开）</div>' % _MUTE)
+        _h3 += '<div style="font-size:11px;line-height:1.8;color:#dbe4ff;">' + '、'.join(
+            '<b style="color:#e9ecef;">%s</b>%d只<span style="color:%s;">·%s·%s</span>'
+            % (r['hy'], r['n'], _MUTE, r['lead_n'], _lb_txt(r['mx']))
+            for r in _inside[:6]) + '</div>'
+
+    if _rotate:
+        _bits = []
+        for r in _rotate[:10]:
+            _tag = ('·' + r['cw'][0]) if r['cw'] else ''
+            _mx_txt = ('·%s' % _lb_txt(r['mx'])) if r['mx'] >= 2 else ''
+            _bits.append('<b style="color:#dbe4ff;">%s</b>%d只<span style="color:%s;">(%s%s%s)</span>'
+                         % (r['hy'], r['n'], _MUTE, r['lead_n'], _mx_txt, _tag))
+        _h3 += ('<div style="color:%s;font-size:10.5px;margin-top:6px;">'
+                '轮动行情（不成集群的散点，只看不追）</div>'
+                '<div style="font-size:11px;line-height:1.8;margin-top:1px;">%s%s</div>'
+                % (_MUTE, '、'.join(_bits),
+                   (' 等%d个方向' % len(_rotate)) if len(_rotate) > 10 else ''))
+
+    if not _inside and not _subs and not _rotate:
+        _h3 += '<div style="font-size:11px;color:%s;">暂无涨停行业分布。</div>' % _MUTE
+    _h3 += '</div>'
+
+    # ④ 涨停异动原因：按主线分组，真实 reason_type + 龙头公告依据，首组展开其余折叠
+    _h4 = _sec(_TEAL, '④ 涨停异动原因', '同花顺真实标签＋龙头公告依据；点开核对，不构成追涨指令')
+    _src = _mains or _show_pos[:3]
+    if not _src:
+        _h4 += '<div style="font-size:11.5px;color:%s;margin-top:3px;">暂无涨停成分与原因数据。</div>' % _MUTE
+    for _gi, _b in enumerate(_src[:4]):
+        _lst = _b.get('list') or []
+        _ev_st = None
+        _lead_nm = str(_b.get('leader') or '').strip()
+        if _lead_nm:
+            _ev_st = next((s for s in _lst if str(s.get('name') or '').strip() == _lead_nm), None)
+        if _ev_st is None and _lst:
+            try:
+                _ev_st = max(_lst, key=lambda s: int(s.get('continue_num') or 0))
+            except Exception:
+                _ev_st = _lst[0]
+        _det = []
+        for _si, _st in enumerate(_lst[:8]):
+            _nm = _st.get('name') or ''
+            _cd = _st.get('code') or ''
+            _rt = _hour_clean_reason(_st.get('reason_type'))
+            try:
+                _cn = int(_st.get('continue_num') or 0)
+            except Exception:
+                _cn = 0
+            _det.append(
+                '<div style="font-size:11.5px;line-height:1.65;margin-top:3px;">'
+                '<b style="color:#fff;">%s</b> <span style="color:%s;">%s</span> '
+                '<span style="color:%s;">%s</span>｜%s</div>'
+                % (_nm, _PUR, ('%d板' % _cn) if _cn >= 2 else '首板', _MUTE, _cd, _rt or '原因未标注'))
+            if _st is _ev_st:
+                _ev = _dl_evid(_st)
+                if _ev:
+                    _det.append('<div style="font-size:10.5px;color:%s;line-height:1.6;margin:1px 0 0 4px;">公告依据：%s</div>'
+                                % (_MUTE, _ev))
+        _summ = '%s 涨停%d只 · %s' % (
+            _b.get('name'), int(_b.get('lu') or len(_lst)),
+            _hour_clean_reason(_hour_board_why(_b), 22) or '点开看个股原因')
+        _h4 += ('<details %s style="margin-top:6px;"><summary style="cursor:pointer;font-size:12px;color:%s;font-weight:700;">%s</summary>'
+                '<div style="margin-top:2px;">%s</div></details>'
+                % ('open' if _gi == 0 else '', _TEAL, _summ, ''.join(_det)))
+    _h4 += '</div>'
+
+    # 旧的技术评分复筛与持仓不删，折叠沉底，保留滚动快照与量价条件能力
+    _more = ''
+    if _rescan_html:
+        _more += ('<details style="margin-top:9px;"><summary style="cursor:pointer;font-size:12px;color:%s;font-weight:700;">'
+                  '🔎 未涨停回踩候选·技术评分复筛（点开）</summary>%s</details>' % (_TEAL, _rescan_html))
+    if HOLDINGS and _hold_rows:
+        _more += _sec(_BLUE, '💼 持仓量价条件', '') + ''.join(_hold_rows) + '</div>'
+
+    # ⑤ 老手口径
+    _h5 = _sec('#8ce99a', '⑤ 老手口径', '')
+    for _a in _adv:
+        _h5 += '<div style="font-size:12.5px;color:#b9f6ca;line-height:1.7;margin-top:2px;">%s</div>' % _a
+    _h5 += '</div>'
+
+    _foot = ('<div style="margin-top:8px;font-size:9.5px;color:%s;line-height:1.5;">'
+             '口径：指数/个股取腾讯实时，涨停/炸板/跌停池取东财，板块、涨停原因与行业逻辑取同花顺（reason_type/reason_info），'
+             '盘中消息取东财7×24快讯，行业/概念全量榜取新浪；技术分用前复权日K（MA5/10/20、MACD 8/21/5）＋实时量比。'
+             '消息与行业原文只做归类引用，不构成投资建议；折叠只省屏幕长度。</div>' % _MUTE)
+
+    inner = _head + _h1 + _h2 + _h3 + _h4 + _more + _h5 + _foot
+
+    html = _wrap(inner, '⏱️', '盘中解读', disclaimer=True)
 
     # 这里不自己 push：main() 拿到 html 后统一 push(html, TITLES[slot])，
     # builder 内再推一次会导致每小时发两条（双推修复口径）。
@@ -8701,166 +9558,461 @@ def _focus_stocks(d, news):
     return out[:FOCUS_N]
 
 
+# ===================== 盘前主线（2026-12-31）：隔夜电报 + 新闻联播 → 今日主线 =====================
+
+def _pre_window_start(now=None):
+    """昨收窗口起点：最近一个工作日 15:00（周一回溯到周五）。只跳周末，法定假日靠多抓新闻兜底。"""
+    now = now or _bj_now()
+    back = 3 if now.weekday() == 0 else 1
+    return (now - timedelta(days=back)).replace(hour=15, minute=0, second=0, microsecond=0)
+
+
+def _pre_parse_dt(ts):
+    m = re.match(r'(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})', str(ts or ''))
+    if not m:
+        return None
+    try:
+        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                       int(m.group(4)), int(m.group(5)))
+    except Exception:
+        return None
+
+
+def _pre_filter_window(news, start_dt):
+    """只留昨收后的电报；时间解析不出的保留（宁可多不漏）。过滤后太少则回退整列表。"""
+    kept = []
+    for nw in news or []:
+        dt = _pre_parse_dt(nw.get('ts'))
+        if dt is None or dt >= start_dt:
+            kept.append(nw)
+    return kept if len(kept) >= 12 else list(news or [])
+
+
+def _xwlb_fetch_day(day):
+    """抓一晚《新闻联播》官方归档条目（tv.cctv.com/day/YYYYMMDD.shtml），失败返回 []。"""
+    url = 'https://tv.cctv.com/lm/xwlb/day/%s.shtml' % day
+    txt, ok = _getm(url, 'xwlb', timeout=8, _retries=1)
+    if not ok or not txt:
+        return []
+    raw = re.findall(
+        r'href="(?:https?://tv\.cctv\.com)?/\d{4}/\d{2}/\d{2}/[A-Za-z0-9]+\.shtml"[^>]*>(.*?)</a>',
+        txt, re.S)
+    out, seen = [], set()
+    for t in raw:
+        t = re.sub(r'<[^>]+>', '', t)
+        t = t.replace('完整版[视频]', '').replace('[视频]', '')
+        t = re.sub(r'^完整版', '', t).strip()
+        # 第一条是整期视频入口“完整版《新闻联播》YYYYMMDD 19:00”，丢掉
+        if len(t) < 6 or '新闻联播》' in t or t in seen:
+            continue
+        seen.add(t)
+        out.append(t)
+    return out
+
+
+def _xwlb_recent(start_dt, now=None, max_nights=3):
+    """取窗口起点日期到昨晚的联播（周一含周五六日），返回 [(MM-DD, [标题...])]，最近在前。"""
+    now = now or _bj_now()
+    d0, d1 = start_dt.date(), (now - timedelta(days=1)).date()
+    days, cur = [], d1
+    while cur >= d0 and len(days) < max_nights:
+        days.append(cur.strftime('%Y%m%d'))
+        cur -= timedelta(days=1)
+    res = []
+    for day in days:
+        try:
+            titles = _xwlb_fetch_day(day)
+        except Exception as e:  # noqa: BLE001
+            print('[pre] xwlb %s fail: %s' % (day, str(e)[:60]))
+            titles = []
+        if titles:
+            res.append(('%s-%s' % (day[4:6], day[6:8]), titles))
+        time.sleep(0.2)
+    return res
+
+
+_PRE_POL_THEMES = (
+    (('降准', '降息', 'LPR', '逆回购', '流动性', '货币政策', '再贷款', '存款准备金'), '货币与流动性'),
+    (('专项债', '国债', '化债', '财政', '两新', '以旧换新', '消费券', '补贴', '减税', '退税'), '财政与消费刺激'),
+    (('房地产', '住房', '公积金', '楼市', '保交楼', '购房'), '地产链'),
+    (('证监会', '上市公司', '并购重组', '退市', '分红', 'IPO', '注册制', '中长期资金'), '资本市场'),
+    (('出口', '关税', '外贸', '一带一路'), '外经贸'),
+    (('人工智能', '算力', '芯片', '半导体', '机器人', '量子', '低空', '固态电池', '创新药', '数据要素', '商业航天'), '科技成长'),
+)
+
+
+def _pre_policy_theme(text):
+    for kws, name in _PRE_POL_THEMES:
+        if any(k in text for k in kws):
+            return name
+    if any(g in text for g in _WK_GOV) and any(a in text for a in _WK_GOV_ACT):
+        return '宏观政策'
+    return ''
+
+
+# 细分板块/政策主题 → 大产业链族（盘前主线按“一条线”汇总，不把上中下游拆成三条重复说）
+_PRE_FAMILY_RULES = (
+    (('AI', '大模型', '算力', 'CPO', '液冷', '半导体', '芯片', '消费电子', '光学', '机器人',
+      '软件', '信创', '通信', '数据', '华为', '人工智能', '科技成长', '传媒', '游戏'), 'AI与科技自主'),
+    (('新能源车', '汽车零部件', '锂电', '光伏', '储能', '风电', '固态电池', '充电', '电力设备'), '新能源链'),
+    (('石油', '天然气', '煤炭', '有色', '黄金', '稀土', '化工', '钢铁'), '资源周期'),
+    (('地产', '住房', '基建', '建材', '建筑'), '地产基建'),
+    (('银行', '证券', '保险', '资本市场', '货币', '金融'), '金融'),
+    (('财政', '消费', '零售', '食品', '饮料', '家电', '医药', '医疗', '农业', '旅游', '纺服', '汽车'), '消费医药'),
+    (('外经贸', '外贸', '出口', '关税'), '外经贸'),
+)
+
+
+def _pre_family(theme):
+    t = str(theme or '')
+    for kws, name in _PRE_FAMILY_RULES:
+        if any(k in t for k in kws):
+            return name
+    return t
+
+
+# 原文语境校正：防止细分标签/公司名子串造成错族（“铜牛信息”不是有色、“农业银行”不是种植）
+_PRE_FIN_CTX = re.compile(r'银行|券商|证券|保险|信托|金融监管|财政部持股|央行|逆回购')
+_PRE_CONSUME_STRONG = re.compile(
+    r'消费|零售|白酒|食品|饮料|家电|医药|医疗|创新药|旅游|免税|酒店|餐饮|种业|生猪|粮食|乳业|汽车|乘用车')
+_PRE_RES_STRONG = re.compile(
+    r'黄金|金价|金饰|金条|金店|白银|原油|油价|天然气|油气|欧佩克|OPEC|铜价|铜矿|沪铜|伦铜|'
+    r'铝价|锌|镍|稀土|锂矿|碳酸锂|钴价|煤炭|焦煤|铁矿石|螺纹|工业金属|贵金属|有色|矿业|矿产|大宗商品')
+
+
+def _pre_refine_secs(nw, secs):
+    """对一条电报的细分板块标签做语境校正，返回清洗后的标签（最多2个）。"""
+    text = '%s %s %s' % (nw.get('title') or '', nw.get('digest') or '', nw.get('summary') or '')
+    out = []
+    for s in (secs or [])[:2]:
+        fam = _pre_family(s)
+        # 资源族必须有商品/期货强词；“铜牛信息”这类公司名子串误命中时剔除，让位给真实科技标签
+        if fam == '资源周期' and not _PRE_RES_STRONG.search(text):
+            continue
+        # “农业银行”被“农业”子串带进消费：整句是金融机构语境且无真实消费/医药词时，改挂金融
+        if fam == '消费医药' and _PRE_FIN_CTX.search(text) and not _PRE_CONSUME_STRONG.search(text):
+            s = '银行、保险'
+        if s not in out:
+            out.append(s)
+    return out[:2]
+
+
+def _pre_cluster(news, xwlb):
+    """隔夜电报按板块/政策主题聚合，联播标题加权并入；返回最多 5 个候选主线。"""
+    cmap = {}
+
+    def add(theme, tm, tag, title, sc, pol=0, xw=0):
+        c = cmap.get(theme)
+        if c is None:
+            c = {'theme': theme, 'n': 0, 'pol': 0, 'xw': 0, 'score': 0, 'items': []}
+            cmap[theme] = c
+        if tag != '联播':
+            c['n'] += 1
+        c['pol'] += pol
+        c['xw'] += xw
+        c['score'] += sc + (8 if xw else 0) + (2 if pol else 0)
+        c['items'].append((tm, tag, str(title)[:64], sc + (8 if xw else 0)))
+
+    for nw in news or []:
+        ti = str(nw.get('title') or '').strip()
+        if not ti:
+            continue
+        cat = _wk_cat(nw)
+        if cat == '海外':
+            continue  # 外围只做情绪底色，不做 A 股主线聚类
+        sc = _wk_score(nw)
+        hm = str(nw.get('ts') or '')[11:16]
+        secs = _pre_refine_secs(nw, _wk_sectors(nw))
+        if secs:
+            for s in secs[:2]:
+                add(s, hm, '政策' if cat == '政策' else '电报', ti, sc,
+                    pol=(1 if cat == '政策' else 0))
+        elif cat == '政策':
+            th = _pre_policy_theme(ti + str(nw.get('summary') or '')[:120])
+            if th:
+                add(th, hm, '政策', ti, sc, pol=1)
+
+    for md, titles in xwlb or []:
+        for ti in titles:
+            # 联播多为宏观/政策表述：政策主题优先于泛板块映射，避免“两新/公积金”被细分词抢走
+            pt = _pre_policy_theme(ti)
+            secs = _wk_sectors({'title': ti, 'summary': ''})
+            th = pt or (secs[0] if secs else '')
+            if th:
+                add(th, md, '联播', ti, 6, xw=1)
+
+    # 先对细分簇去重，再按产业链族合并（AI应用/算力/半导体 → 一条科技线）
+    fam = {}
+    for c in cmap.values():
+        dedup, uitems, dk = [], [], set()
+        for it in sorted(c['items'], key=lambda x: -x[3]):
+            key = it[2][:24]
+            if key in dk:
+                continue
+            dk.add(key)
+            uitems.append(it)
+        c['items'] = uitems
+        fname = _pre_family(c['theme'])
+        f = fam.get(fname)
+        if f is None:
+            f = {'theme': fname, 'subs': [], 'n': 0, 'pol': 0, 'xw': 0, 'score': 0, 'items': []}
+            fam[fname] = f
+        if c['theme'] not in f['subs'] and c['theme'] != fname:
+            f['subs'].append(c['theme'])
+        f['n'] += c['n']
+        f['pol'] += c['pol']
+        f['xw'] += c['xw']
+        f['score'] += c['score']
+        f['items'].extend(c['items'])
+
+    mains = list(fam.values())
+    for f in mains:
+        dedup, uitems, dk = [], [], set()
+        for it in sorted(f['items'], key=lambda x: -x[3]):
+            key = it[2][:24]
+            if key in dk:
+                continue
+            dk.add(key)
+            uitems.append(it)
+        f['items'] = uitems[:5]
+        f['subs'] = f['subs'][:4]
+    mains.sort(key=lambda c: -c['score'])
+    return mains[:8]
+
+
+def _pre_pick_top(mains, k=3):
+    """TOP3 按分数；若全是产业电报、没有政策/联播级方向，给最高的政策族保留一个席位。"""
+    top = list(mains[:k])
+    if len(top) < k or any(c['xw'] or c['pol'] for c in top):
+        return top
+    pol = [c for c in mains[k:] if c['xw'] >= 1 or c['pol'] >= 1]
+    if pol:
+        c = max(pol, key=lambda x: x['score'])
+        top[-1] = c
+    return top
+
+
+def _pre_rule_view(c):
+    th = c['theme']
+    if c['xw'] >= 1 and (c['pol'] >= 1 or c['n'] >= 3):
+        return ('联播和部委消息都在给%s定调，隔夜电报又有%d条跟进，今天最容易形成合力的就是这个方向。'
+                '明牌之后高开是常态，竞价先看龙头封单和板块红盘家数，高开超过5个点不追，'
+                '等回踩均价不破、量能续上再看低位补涨；开盘半小时跟风不足、龙头炸板放量，就是兑现不是启动。'
+                % (th, c['n']))
+    if c['xw'] >= 1 or c['pol'] >= 1:
+        return ('%s是政策级别信号，但隔夜还没看到订单、涨价、业绩这类硬实据，容易高开一下就分化。'
+                '只把它当观察方向，竞价看谁被真金白银抢筹，不按联想提前买票，没有量能承接就放弃。' % th)
+    if th == '资源周期':
+        return ('%s主要由隔夜原油、黄金等商品价格带动，资源股今天看期货脸色和竞价持续性。'
+                '商品急涨次日容易高开震荡，不追第一笔，等回踩均价、期货不跳水再看龙头，冲高放量回落就兑现。' % th)
+    return ('%s产业消息较密（%d条），资金有做题材的由头。今天看竞价身位和量能，低位回踩、首板确认的优先，'
+            '已经大涨或封死的不接，冲高分批兑现的概率不低。' % (th, c['n']))
+
+
+def _pre_confirm_fail(c):
+    th = c['theme']
+    if th == '资源周期':
+        return ('隔夜商品期货不跳水、板块高开后红盘家数扩散、龙头量比放大',
+                '期货冲高回落、龙头高开低走或炸板放量')
+    if c['xw'] >= 1 or c['pol'] >= 1:
+        return ('政策明牌后龙头大单封死、跟风家数多、量能续上',
+                '高开后跟风不足、封单撤离或龙头炸板放量，按兑现处理')
+    return ('竞价多股高开、量比放大、龙头封单稳', '高开低走、红盘家数少或龙头炸板放量')
+
+
+_PRE_MAIN_SYS = (
+    '你是有四十年经验的A股策略主编，给盘前卡写“今日主线”大白话判断。'
+    '只能依据用户给的隔夜电报与新闻联播材料，按候选主题逐个输出，禁止编造材料里没有的公司、订单和数字；'
+    '不设问，不用“值得关注、建议留意、资金认可、情绪回暖”这类空话，不堆术语。'
+    'view 用老交易员口吻讲清消息级别（联播/部委/产业）、今天大概率怎么演绎、什么位置不能追；'
+    'confirm 给竞价或开盘可验证的确认信号（封单、红盘家数、量比、均价），fail 给证伪或放弃信号，各不超过45字。'
+    '只输出JSON：{"items":[{"id":1,"view":"","confirm":"","fail":""}]}，id 必须与候选编号一致。'
+)
+
+
+def _pre_llm_views(mains, gl_avg):
+    if not mains or not MODELSCOPE_KEY:
+        return {}
+    mat = []
+    for i, c in enumerate(mains, 1):
+        ev = ' / '.join(it[2][:42] for it in c['items'][:3])
+        mat.append('C%d 主题=%s 电报%d 政策%d 联播%d；催化：%s'
+                  % (i, c['theme'], c['n'], c['pol'], c['xw'], ev))
+    payload = {'task': 'pre_mainline', 'gl_avg': round(gl_avg, 2),
+               'format': {'items': [{'id': 1, 'view': '', 'confirm': '', 'fail': ''}]},
+               'candidates': mat}
+    try:
+        r = ask_deepseek(payload, purpose='pre_mainline', system_text=_PRE_MAIN_SYS)
+        if not r:
+            return {}
+        j = json.loads(r[r.find('{'):r.rfind('}') + 1])
+        out = {}
+        for it in j.get('items') or []:
+            try:
+                i = int(it.get('id'))
+            except Exception:
+                continue
+            v = str(it.get('view') or '').strip()
+            if v:
+                out[i] = (v, str(it.get('confirm') or '').strip(), str(it.get('fail') or '').strip())
+        return out
+    except Exception as e:  # noqa: BLE001
+        print('[pre] mainline llm fail:', repr(e)[:80])
+        return {}
+
+
+def _pre_xw_html(xwlb):
+    if not xwlb:
+        return ''
+    total = sum(len(t) for _, t in xwlb)
+    h = ('<div style="margin-top:12px;font-size:15px;font-weight:800;color:#ff922b;">📺 新闻联播信号'
+         '<span style="font-size:11px;color:%s;font-weight:400;margin-left:6px;">最近一期%d条·假期自动累计</span></div>'
+         % (GREY, total))
+    for idx, (md, titles) in enumerate(xwlb):
+        rows = ''.join(
+            '<div style="font-size:12.5px;color:#d7dee9;line-height:1.7;margin:2px 0;">· %s</div>'
+            % t[:66] for t in titles[:12])
+        if idx == 0:
+            h += ('<div style="font-size:11.5px;color:%s;margin-top:4px;">%s 晚联播要点</div>%s'
+                  % (GREY, md, rows))
+        else:
+            h += ('<details style="margin-top:7px;"><summary style="cursor:pointer;font-size:12.5px;color:%s;">'
+                  '%s 晚联播（%d条，点开）</summary><div style="margin-top:4px;">%s</div></details>'
+                  % (GREY, md, len(titles), rows))
+    return h
+
+
+_PRE_EV_NEG_RE = re.compile(r'跌停|大跌|暴跌|重挫|下挫|跳水|走低|杀跌|利空|立案|退市|亏损|减持|处罚|违规|爆雷|炸板')
+
+
+def _pre_main_html(mains, llm):
+    h = ('<div style="margin-top:12px;font-size:15px;font-weight:800;color:#ff922b;">🧭 今日主线'
+         '<span style="font-size:11px;color:%s;font-weight:400;margin-left:6px;">隔夜消息＋联播汇总，只认有原文的方向</span></div>'
+         % GREY)
+    if not mains:
+        return h + ('<div style="font-size:12.5px;color:%s;line-height:1.8;margin-top:5px;">'
+                    '隔夜以公司零散公告和外围波动为主，没有政策与产业共振的方向。这种日子不预设主线，'
+                    '等9:25竞价资金选出来再跟，宁可错过也不硬做。</div>' % GREY)
+    for i, c in enumerate(mains, 1):
+        lv = llm.get(i)
+        if lv:
+            view, confirm, fail = lv
+        else:
+            view = _pre_rule_view(c)
+            confirm, fail = _pre_confirm_fail(c)
+        badges = '电报%d条' % c['n']
+        if c['pol']:
+            badges += ' · 政策%d' % c['pol']
+        if c['xw']:
+            badges += ' · 联播点名%d' % c['xw']
+        subs = '／'.join(c.get('subs')[:3])
+        subs_html = ('<div style="font-size:11px;color:#8fa0b8;margin-top:2px;">环节：%s</div>' % subs) if subs else ''
+        # 催化原文优先用电报/政策，联播原文已在上一块完整列出，避免同标题重复占版面
+        ev_src = [it for it in c['items'] if it[1] != '联播'][:3] or c['items'][:3]
+        ev = ''.join(
+            '<div style="font-size:11.5px;color:%s;line-height:1.6;margin-top:2px;">%s %s%s｜%s</div>'
+            % (GREY, tm, tag,
+               ('<span style="color:#ff6b6b;font-weight:700;">走弱</span> ' if _PRE_EV_NEG_RE.search(ti) else ''),
+               ti)
+            for tm, tag, ti, _ in ev_src)
+        h += (
+            '<div style="background:#1f2635;border-left:3px solid %s;border-radius:8px;padding:8px 11px;margin:7px 0;">'
+            '<div style="font-size:13.5px;color:#fff;font-weight:800;">%d · %s'
+            '<span style="font-size:10.5px;color:%s;font-weight:400;margin-left:6px;">%s</span></div>'
+            '%s'
+            '<div style="font-size:12.5px;color:#e9ecef;line-height:1.8;margin-top:4px;">%s</div>'
+            '<div style="font-size:11.5px;color:%s;line-height:1.7;margin-top:4px;">确认：%s<br>证伪：%s</div>'
+            '<div style="border-top:1px solid #2a3342;margin-top:6px;padding-top:4px;">%s</div>'
+            '</div>'
+            % (GOLD if i == 1 else TEAL, i, c['theme'], GREY, badges, subs_html,
+               view, TEAL, confirm, fail, ev))
+    return h
+
+
+def _pre_news_html(news):
+    rows = []
+    for nw in news or []:
+        cat = _wk_cat(nw)
+        if cat not in ('政策', '产业'):
+            continue
+        sc = _wk_score(nw)
+        if sc < 5:
+            continue
+        rows.append((sc, str(nw.get('ts') or '')[11:16], cat, str(nw.get('title') or '')[:62]))
+    rows.sort(key=lambda x: -x[0])
+    rows = rows[:15]
+    if not rows:
+        return ''
+    body = ''.join(
+        '<div style="font-size:12px;color:#cdd7e3;line-height:1.7;margin:2px 0;">'
+        '<span style="color:%s;">[%s]</span> %s %s</div>'
+        % (GOLD if cat == '政策' else TEAL, cat, hm, ti)
+        for _, hm, cat, ti in rows)
+    return ('<details style="margin-top:10px;"><summary style="cursor:pointer;font-size:13px;font-weight:700;color:#ff922b;">'
+            '📰 隔夜政策/产业要闻原文（%d条，点开核对）</summary>'
+            '<div style="margin-top:5px;">%s</div></details>' % (len(rows), body))
+
+
 def build_pre():
-    """盘前速递 08:30 · 盘前作战蓝图（证据制 v9）：
-    定调 → 隔夜背景 → 国家政策 → 证据主线（原文点名+因果句+精品/观察）→ 精品操作卡（确认/失效位）
-    → 排雷与不追 → 节奏锚点 → 早盘事件汇总（原样保留）。
-    旧版五维评分/板块风向/四类新闻/LLM操作清单全部下线：伪精度和概念沾边不再上卡。"""
+    """盘前速递 08:30 · 隔夜主线版（2026-12-31）。
+    定调 → 外盘底色 → 新闻联播 → 今日主线（催化原文/确认证伪）→ 隔夜要闻 → 早盘事件（个股暗线）→ 仓位闸。
+    旧“国家政策/证据主线/精品操作卡/排雷不追/节奏锚点”五个空占位块按用户指令删除。"""
     gl = get_global()
     gl_avg = sum(p for _, _, p in gl) / max(len(gl), 1) if gl else 0.0
     one = _global_one_line()
-    # 盘前窗口=昨收→今晨：多页抓全隔夜电报，别只拿最新60条漏掉前半夜的硬事件
-    _yst = (_bj_now() - timedelta(days=1)).strftime('%Y-%m-%d')
-    _alln, _pg, _okn = _wk_fetch_multi(_yst, max_pages=6)
-    news = [x for x in _alln if (_wk_news_date(x) or '') >= _yst] or get_news(60)
+
+    now = _bj_now()
+    start_dt = _pre_window_start(now)
+    start_day = start_dt.strftime('%Y-%m-%d')
+    # 盘前窗口=昨收→今晨：多页抓全隔夜电报（周一/节后回溯日由 start_day 决定）
+    _alln, _pg, _okn = _wk_fetch_multi(start_day, max_pages=8)
+    _dayn = [x for x in _alln if (_wk_news_date(x) or '') >= start_day]
+    news = _pre_filter_window(_dayn or get_news(60), start_dt)
     d = get_pools()
 
-    # —— 证据扫描：原文点名 + 同句具体动作 + 精品/观察分级（与周末卡同一套铁律）——
-    _WK_DARK_USED.clear()
-    _ev, _hi, _neg = [], [], []
-    for _nw in news:
-        _dk = _wk_dark_news(_nw)
-        if _dk:
-            _ev.append((_nw, _dk))
-            continue
-        _r = str(_nw.get('_wk_no') or '')
-        _mh = re.search(r'原文点名的(.+?)当日涨([0-9.]+)%', _r)
-        if _mh:
-            _hi.append((_mh.group(1), float(_mh.group(2))))
-        elif '偏空' in _r:
-            _mn = re.search(r'原文点名(.+?)，', _r)
-            if _mn:
-                _neg.append((_mn.group(1), str(_nw.get('title') or '')[:42]))
-    _prem = [(_nw, _p) for _nw, _dk in _ev for _nod, _p in _dk if _p.get('tier') == '精品']
-    _obsv = [(_nw, _p) for _nw, _dk in _ev for _nod, _p in _dk if _p.get('tier') != '精品']
+    try:
+        xwlb = _xwlb_recent(start_dt, now)
+    except Exception as e:  # noqa: BLE001
+        print('[pre] xwlb block fail:', repr(e)[:80])
+        xwlb = []
 
-    # ① 今日定调：外盘均值 + 证据条数 + 精品数，三个真实数说了算
+    _allmains = _pre_cluster(news, xwlb)
+    mains = _pre_pick_top(_allmains)
+    llm = _pre_llm_views(mains, gl_avg)
+
+    top_theme = mains[0]['theme'] if mains else ''
+    _pol_name = next((c['theme'] for c in mains if (c['xw'] or c['pol']) and c['theme'] != top_theme), '')
     if gl_avg <= -0.5:
-        _tone = '隔夜外盘拖后腿（均值%+.2f%%），今天先守后攻，竞价不抢，等10点前资金表态' % gl_avg
-    elif _prem and gl_avg >= 0:
-        _tone = '隔夜顺风（均值%+.2f%%）+原文证据%d条、精品%d只，今天可以攻，但只攻精品池，池外一律不碰' % (gl_avg, len(_ev), len(_prem))
-    elif _ev:
-        _tone = '外盘中性（均值%+.2f%%），有%d条原文证据但还没跑出精品，今天等确认再动手，开盘价不是买点' % (gl_avg, len(_ev))
+        tone = ('隔夜外盘拖后腿（均值%+.2f%%），消息面主线在「%s」%s；今天先守后攻，竞价不抢，等10点前资金表态'
+                % (gl_avg, top_theme or '无合力',
+                   ('，政策端有' + _pol_name + '托底') if _pol_name else ''))
+    elif top_theme and (mains[0]['xw'] or mains[0]['pol'] or mains[0]['n'] >= 3):
+        tone = ('外盘均值%+.2f%%，隔夜消息集中在「%s」，今天先看它能不能走出合力；'
+                '竞价只认量和龙头，高开尖上不追' % (gl_avg, top_theme))
     else:
-        _tone = '外盘均值%+.2f%%，今晨快讯里没有点名A股的硬事件，今天以持仓管理为主，不开新仓' % gl_avg
-    _tone_html = ('<div style="background:#1c2230;border-left:4px solid ' + GOLD + ';border-radius:8px;padding:10px 12px;margin-top:8px;">'
-                  '<div style="font-size:15px;font-weight:800;color:' + GOLD + ';">🎯 今日定调</div>'
-                  '<div style="font-size:13px;color:#e9ecef;line-height:1.7;margin-top:4px;">' + _tone + '</div></div>')
+        tone = ('外盘均值%+.2f%%，隔夜没有政策与产业共振的合力方向，今天等9:25竞价选方向，'
+                '开盘价不是买点' % gl_avg)
+    tone_html = (
+        '<div style="background:#1c2230;border-left:4px solid ' + GOLD + ';border-radius:8px;padding:10px 12px;margin-top:8px;">'
+        '<div style="font-size:15px;font-weight:800;color:' + GOLD + ';">🎯 今日定调</div>'
+        '<div style="font-size:13px;color:#e9ecef;line-height:1.8;margin-top:4px;">' + tone + '</div></div>')
 
-    # ② 隔夜背景：一句话总览 + 最多2条海外标题，只做背景不做映射（映射必须有原文点名，在证据主线里）
-    _abroad = [nw for nw in news if _wk_cat(nw) == '海外'][:2]
-    _ab_html = ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🌏 隔夜背景</div>'
-                '<div style="font-size:12.5px;color:#c8d0e0;line-height:1.7;margin-top:4px;">' + one + '</div>')
-    for _nw in _abroad:
-        _ab_html += ('<div style="font-size:12px;color:' + GREY + ';line-height:1.6;margin-top:3px;">· '
-                     + str(_nw.get('title') or '')[:48] + '</div>')
-    _ab_html += ('<div style="font-size:11.5px;color:' + GREY + ';margin-top:3px;">外盘只给情绪底色；要传导到个股，必须原文点名，见下方证据主线。</div>')
+    abroad = [nw for nw in news if _wk_cat(nw) == '海外'][:2]
+    ab_html = ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🌏 隔夜背景</div>'
+               '<div style="font-size:12.5px;color:#c8d0e0;line-height:1.8;margin-top:4px;">' + one + '</div>')
+    for nw in abroad:
+        ab_html += ('<div style="font-size:12px;color:' + GREY + ';line-height:1.7;margin-top:3px;">· '
+                    + str(nw.get('title') or '')[:48] + '</div>')
+    ab_html += ('<div style="font-size:11.5px;color:' + GREY + ';margin-top:4px;">'
+                '外盘只给情绪底色，真正的方向看下方主线和催化原文。</div>')
 
-    # ③ 国家政策：只认国家/部委主体+政策动作（_wk_gov_policy），公司事件混不进来
-    _pol = [nw for nw in news if _wk_cat(nw) == '政策'][:3]
-    _pol_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🏛 国家政策</div>'
-    if _pol:
-        for _nw in _pol:
-            _b1 = _wk_body(_nw, 90)
-            _pol_html += ('<div style="background:#1f2635;border-left:3px solid ' + GOLD + ';border-radius:6px;padding:6px 8px;margin:5px 0;">'
-                          '<div style="font-size:12.5px;color:#e9ecef;line-height:1.6;">' + str(_nw.get('title') or '')[:52] + '</div>'
-                          + (('<div style="font-size:11.5px;color:' + GREY + ';line-height:1.6;margin-top:2px;">' + _b1 + '</div>') if _b1 else '')
-                          + '</div>')
-        _pol_html += ('<div style="font-size:11.5px;color:' + GREY + ';margin-top:3px;">政策原文没点名公司的，不给"行业→公司"式联想票；点名了的会出现在证据主线。</div>')
-    else:
-        _pol_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今晨没有新的国家层面政策，别把公司事件当政策炒。</div>'
+    xw_html = _pre_xw_html(xwlb)
+    main_html = _pre_main_html(mains, llm)
+    news_html = _pre_news_html(news)
+    events_html = build_events('pre', news=news)
+    cap_html = pos_cap_line(_emotion_from_pools(d), None)
 
-    # ④ 证据主线：每条=事件+标的（昨收/昨日涨幅+精品/观察）+因果句
-    _ev_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">🕵 证据主线（原文点名·因果一层）</div>'
-    if _ev:
-        for _nw, _dk in _ev[:6]:
-            _rows = []
-            for _nod, _p in _dk:
-                _tag = ('<span style="color:#f0b34a;font-weight:700;">● 精品</span>' if _p.get('tier') == '精品'
-                        else '<span style="color:#7d8699;">○ 观察·不追</span>')
-                _rows.append('<b style="color:#fff;">%s</b><span style="color:%s;">%s</span>'
-                             '（昨收%.2f·昨日<span style="color:%s;">%+.2f%%</span>）%s'
-                             % (str(_p['name']).replace(' ', ''), GREY, _p['code'], _p.get('price') or 0,
-                                '#f16063' if _p['pct'] >= 0 else '#4bd08b', _p['pct'], _tag))
-            _ev_html += ('<div style="background:#1f2635;border-left:3px solid ' + TEAL + ';border-radius:6px;padding:7px 9px;margin:5px 0;">'
-                         '<div style="font-size:12.5px;color:#e9ecef;line-height:1.6;">' + str(_nw.get('title') or '')[:52] + '</div>'
-                         '<div style="font-size:12.5px;line-height:1.8;margin-top:3px;">' + '；'.join(_rows) + '</div>'
-                         + ''.join(('<div style="font-size:11.5px;color:%s;line-height:1.6;margin-top:2px;">%s</div>'
-                                    % ('#e9d18a' if _p.get('tier') == '精品' else '#7d8699',
-                                       _p.get('causal') if _p.get('tier') == '精品'
-                                       else '观察不追：%s' % (_p.get('tier_why') or '')))
-                                   for _nod, _p in _dk)
-                         + '</div>')
-    else:
-        _ev_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今晨快讯没有点名A股且带具体动作的事件，证据主线空仓，不硬凑。</div>'
-
-    # ⑤ 精品操作卡：真实均线给确认/失效位，大白话执行句
-    _op_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">● 精品操作卡（确认位·失效位）</div>'
-    if _prem:
-        for _nw, _p in _prem[:3]:
-            _c = _p['code']
-            _sym = ('sh' if str(_c).startswith('6') else 'sz') + str(_c)
-            _k = _klines_em(_sym, 30)
-            _ma5 = _ma10 = _lo10 = _hi10 = None
-            if _k and len(_k) >= 10:
-                _cl = [x[2] for x in _k]
-                _ma5 = round(sum(_cl[-5:]) / 5, 2)
-                _ma10 = round(sum(_cl[-10:]) / 10, 2)
-                _lo10 = round(min(x[4] for x in _k[-10:]), 2)
-                _hi10 = round(max(x[3] for x in _k[-10:]), 2)
-            _px = _p.get('price') or 0
-            if _ma5 and _ma10:
-                _conf = _ma10 if _px < _ma10 else _hi10
-                _fail = _ma5 if _px > _ma5 else _lo10
-                _plan = ('开盘不追价。回踩%.2f（5日线）不破再考虑；放量站上%.2f才算确认，确认前只看不买；跌破%.2f直接放弃，不抗单。'
-                         % (_ma5, _conf, _fail))
-                _lv = ('<div style="font-size:12px;color:' + TEAL + ';margin-top:3px;">确认位 %.2f ｜ 失效位 %.2f ｜ 10日区间 %.2f–%.2f</div>'
-                       % (_conf, _fail, _lo10, _hi10))
-            else:
-                _plan = '均线数据没取到，今天只观察不动手。'
-                _lv = ''
-            _op_html += ('<div style="background:#1f2635;border-left:3px solid #f0b34a;border-radius:8px;padding:8px 10px;margin:6px 0;">'
-                         '<div style="font-size:13.5px;"><b style="color:#fff;">%s</b> <span style="color:%s;">%s</span>'
-                         ' <span style="color:#f0b34a;font-weight:700;">● 精品</span></div>'
-                         '<div style="font-size:11.5px;color:#e9d18a;line-height:1.6;margin-top:3px;">%s</div>'
-                         % (str(_p['name']).replace(' ', ''), GREY, _c, _p.get('causal') or '')
-                         + _lv
-                         + '<div style="font-size:12.5px;color:#e9ecef;line-height:1.7;margin-top:3px;">' + _plan + '</div>'
-                         + '<div style="font-size:11.5px;color:' + GREY + ';margin-top:2px;">仓位服从卡底总闸，单票不超过总闸的一半；精品=可以跟踪，不是无脑买。</div>'
-                         + '</div>')
-    else:
-        _op_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今天没有过三关（量化事件+2.5%–8.5%+量能承接）的精品，空仓等待也是操作。</div>'
-
-    # ⑥ 排雷与不追：偏空点名 + 昨日≥8.5%追高名单
-    _seen_n, _hi_u, _neg_u = set(), [], []
-    for _n, _pc in _hi:
-        if _n not in _seen_n:
-            _seen_n.add(_n); _hi_u.append((_n, _pc))
-    for _n, _t in _neg:
-        if _n not in _seen_n:
-            _seen_n.add(_n); _neg_u.append((_n, _t))
-    _mine_html = '<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">💣 今日排雷与不追</div>'
-    if _neg_u:
-        _mine_html += '<div style="font-size:12.5px;color:' + GREEN + ';margin-top:4px;">偏空点名（事件砸在自己头上）</div>'
-        for _n, _t in _neg_u[:5]:
-            _mine_html += ('<div style="font-size:12.5px;color:#e9ecef;margin:3px 0;">⛔ <b>' + _n + '</b>'
-                           ' <span style="color:' + GREY + ';font-size:11.5px;">' + _t + '</span></div>')
-    if _hi_u:
-        _mine_html += '<div style="font-size:12.5px;color:' + GREEN + ';margin-top:6px;">昨日大涨≥8.5%，今天开盘不追</div>'
-        _mine_html += ('<div style="font-size:12.5px;color:#e9ecef;line-height:1.8;margin-top:2px;">'
-                       + '；'.join('%s 昨%+.1f%%' % (_n, _pc) for _n, _pc in _hi_u[:8]) + '</div>')
-    if not _neg_u and not _hi_u:
-        _mine_html += '<div style="font-size:12.5px;color:' + GREY + ';margin-top:4px;">今晨扫描没有点名偏空或追高标的。</div>'
-
-    # ⑦ 节奏锚点：和真实推送时刻表对齐
-    _rhythm = ('<div style="margin-top:10px;font-size:15px;font-weight:800;color:#ff922b;">⏰ 今日节奏锚点</div>'
-               '<div style="font-size:12.5px;color:#c8d0e0;line-height:1.8;margin-top:4px;">'
-               '9:25–9:27 竞价卡看主力态度，精品池里谁被抢筹谁被砸一目了然；'
-               '早盘事件汇总在本卡下方，盘中异动另有推送；'
-               '14:55–14:58 尾盘竞价卡决定隔夜仓，精品没走到确认位就不留隔夜。</div>')
-
-    inner = (_tone_html + _ab_html + _pol_html + _ev_html + _op_html + _mine_html + _rhythm
-             + build_events('pre') + pos_cap_line(_emotion_from_pools(d), None))
+    inner = tone_html + ab_html + xw_html + main_html + news_html + events_html + cap_html
     return _wrap(inner, '🧭', '盘前作战蓝图')
 
 
@@ -9310,7 +10462,21 @@ def build_auction(title='竞价观察'):
             _au_cards.append(_au_fact_only(_s_c, _i_c))
     if not _au_cards:
         _au_cards.append('<div style="margin-top:6px;font-size:12px;color:#9aa6b8;">本时段无符合硬条件的竞价票。</div>')
-    inner = _own_html + _cnt_line + _cond_line + ''.join(_au_cards)
+    # —— 2026-12-31 版型重设计（v5 结论先行）：竞价定调一句话在最前，个股卡沿用 12-29 三法/异动/调研版 ——
+    if tops:
+        _hero_txt = ('今天竞价最强方向在 %s，%d 只票过了硬闸。开盘先看第一只能不能放量站稳均价线，'
+                     '站稳再谈加仓，站不住就把预期降下来，别竞价一把梭。'
+                     % (('、'.join(_hot_names[:3]) if _hot_names else '题材分散、没有扎堆'), len(tops)))
+    else:
+        _hero_txt = ('今天竞价没有一只过硬闸，%s。空仓看开盘后的第一次放量方向，不为出手而出手。'
+                     % ('方向暂时集中在 %s，等盘中确认' % ('、'.join(_hot_names[:3]) if _hot_names else '')
+                        if _hot_names else '方向也不明朗'))
+    _hero = ('<div style="background:#16202c;border-left:3px solid #ff922b;border-radius:8px;'
+             'padding:8px 11px;margin:6px 0 2px;">'
+             '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🧭 竞价定调 · 结论先行</div>'
+             '<div style="font-size:12.5px;color:#e9ecef;line-height:1.75;margin-top:2px;">%s</div></div>'
+             % _hero_txt)
+    inner = _hero + _own_html + _cnt_line + _cond_line + ''.join(_au_cards)
     _ex.shutdown(wait=False)
     print('[auction] build_auction 完成，距模块加载 %.1fs，过闸只数 %d'
           % (time.time() - _PROC_T0, len(tops or [])))
@@ -11934,6 +13100,9 @@ def _slot_key(slot):
     if slot == 'idx30':
         # 半小时档一天 9 个点，必须按计划时刻分开去重，不能按天（否则后面几档全被跳过）
         return 'idx30|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
+    if slot == 'hot':
+        # 在炒什么一天十几档，按计划时刻分开去重（与调度器 slot_done_key 同格式）
+        return 'hot|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
     if slot == 'buypoint':
         # 盘中买点一天 3 档（10:42/13:42/14:42），每档扫到新买点推一次，按计划时刻分开去重
         return 'buypoint|%s|%s' % (today, _ph or _bj_now().strftime('%H%M'))
@@ -13163,7 +14332,10 @@ def build_eod():
     if _holds_txt:
         _b_one += ('<div style="font-size:11px;color:#e9ecef;margin-top:4px;line-height:1.6;">持仓：%s</div>'
                    % '；'.join(_holds_txt))
-    _rz = '；'.join(risk) if risk else ('今天炸板率 %.0f%%，接力资金不坚决' % (zbr * 100))
+    _zbt = zbr * 100
+    _emo_t = ('接力资金还敢打，前排可以拿' if _zbt < 20 else
+              ('分歧在加大，只做第一只放量的' if _zbt < 35 else '炸板太多、接力不坚决，收着做'))
+    _rz = '；'.join(risk) if risk else ('今天炸板率 %.0f%%，%s' % (_zbt, _emo_t))
     _b_one += ('<div style="font-size:10.5px;color:#ff9f43;margin-top:4px;line-height:1.55;">注意：%s</div>' % _rz)
 
     try:
@@ -13173,7 +14345,22 @@ def build_eod():
                   for _c0, _n0, _p0 in (_EOD_PICK_LAST or [])])
     except Exception as _se:
         print('[slg] eod 入账异常:', _se)
-    _parts = [('temp', _eod_sec_card('① 收盘温度', '', _EOD_COL['temp'], _b_temp)),
+    # —— 2026-12-31 版型重设计（v5 结论先行）：全天决策总结置顶；不进 _EOD_FIT_ORDER，预算裁剪不丢它 ——
+    try:
+        _hn = sum(1 for x in idx if (x.get('pct') or 0) > 0)
+        _ln = sum(1 for x in idx if (x.get('pct') or 0) < 0)
+        _iw = ('普涨' if _hn == len(idx) else
+               '普跌' if _ln == len(idx) else ('分化' if _hn and _ln else '平盘'))
+    except Exception:
+        _iw = ''
+    _ts = (scored[0][0] if scored else '')
+    _ts = {'汽车零部': '汽车零部件'}.get(_ts, _ts)
+    _hero_txt = ('今天指数%s，最强的线是%s，钱集中往那边去。炸板率 %.0f%%，%s。'
+                 % (_iw, _ts or '方向分散', _zbt, _emo_t))
+    _hero = _eod_sec_card('🧭 全天决策总结', '结论先行', _EOD_COL['temp'],
+                          '<div style="font-size:12.5px;line-height:1.8;">%s</div>' % _hero_txt)
+    _parts = [('hero', _hero),
+              ('temp', _eod_sec_card('① 收盘温度', '', _EOD_COL['temp'], _b_temp)),
               ('cause', _eod_sec_card('② 今天涨的线·钱为什么进去', '', _EOD_COL['cause'], _b_cause)),
               ('chain', _eod_sec_card('③ 这条线怎么传下来的', '', _EOD_COL['chain'], _b_chain)),
               ('pick', _eod_sec_card('④ 明天能上车的', '', _EOD_COL['pick'], _pick_html)),
@@ -32411,26 +33598,46 @@ def build_pm_relay():
                    '别买指数和权重。' % (_iavg, _top1['name'], _top1['chg'], abs(_top1['chg'] - _iavg)))
     _gauge = str((sn.get('gauge') or {}).get('suggest') or '')
 
+    # —— 2026-12-31 版型重设计（v5 结论先行）：钱往哪去→主线去向→副线轮动→钱从哪撤→梯队→纪律 ——
+    _concl = []
+    if _top1:
+        _concl.append('钱的主战场在%s：%d家涨停、%d家连板，龙头%s' % (
+            _top1['name'], int(_top1['lu'] or 0), int(_top1['cont'] or 0), _top1.get('leader') or '未标注'))
+    if _late_top:
+        _concl.append('11点后新点火在%s（轮动副线）' % '、'.join('%s%d只' % (s, n) for s, n in _late_top))
+    if _zb_top:
+        _concl.append('炸板集中在%s，钱从这撤' % '、'.join(s for s, _n in _zb_top[:2]))
+    concl_line = ('。'.join(_concl) + '。') if _concl else '板块榜数据不全，先按涨停梯队定方向，不硬猜钱的去向。'
+    _hero = ('<div style="background:#16202c;border-left:3px solid #ff922b;border-radius:8px;'
+             'padding:8px 11px;margin:8px 0;">'
+             '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🧭 钱往哪去 · 一句话结论</div>'
+             '<div style="font-size:12.5px;color:#e9ecef;line-height:1.75;margin-top:2px;">%s</div></div>'
+             % concl_line)
+
     inner = (
         f'<div style="color:#c8d0de;font-size:12.5px;">{_live_idx_line(sn)}</div>'
         + _tiles
+        + _hero
+        + _c23_sec('💰 主线 · 钱的三条去向（板块榜口径，带涨停原因证据）')
+        + _dest
+        + (f'<div style="font-size:12px;color:#a78bfa;line-height:1.65;margin-top:5px;">{_spread}</div>' if _spread else '')
+        + _c23_sec('🔁 副线一 · 轮动（11:00 后新点火）')
+        + _late_html
+        + _c23_sec('💸 副线二 · 钱撤（炸板去向）', GREEN)
+        + _zb_html
         + _c23_sec('🧱 涨停梯队（现在谁在天花板上）')
         + f'<div style="color:#c8d0de;font-size:12.5px;line-height:1.7;margin-top:3px;">'
         + f'最高 <b style="color:{RED}">{_maxlb}板</b>　2板以上 <b>{cont_n}</b> 只　'
         + f'20cm涨停 <b>{cm20}</b> 只　涨停共 <b>{sn["lu"]}</b> 只</div>'
         + _ladder
-        + _c23_sec('⏱ 上午后段（11:00 后）新点火')
-        + _late_html
-        + _c23_sec('💸 钱从哪撤了（炸板最多）', GREEN)
-        + _zb_html
-        + _c23_sec('🧭 钱的三条去向（板块榜口径）')
-        + _dest
-        + (f'<div style="font-size:12px;color:#a78bfa;line-height:1.65;margin-top:5px;">{_spread}</div>' if _spread else '')
         + _c23_sec('🎯 午后接力纪律（带数字）')
         + f'<div style="font-size:12.5px;color:#ffd43b;line-height:1.75;">① {_rule1}</div>'
         + f'<div style="font-size:12.5px;color:#ffd43b;line-height:1.75;">② {_rule2}</div>'
         + f'<div style="font-size:12.5px;color:#dfe4ee;line-height:1.75;">③ 指数均值 {_iavg:+.2f}%，'
         + f'跌破上午低点就不再加仓；{("仓位仪表盘：" + _gauge) if _gauge else "单票不超2成"}。</div>'
+        + '<div style="color:#868e96;font-size:10px;line-height:1.7;margin-top:6px;">'
+          '口径：去向与梯队全是当日真实涨停池/板块榜数字；涨停原因取龙头真实涨停原因，同源不重复；'
+          '炸板率≥35%接力只做首板、20~35%只做第一只放量。</div>'
     )
     return _wrap(inner, '🌤️', '午后接力·钱往哪去')
 
@@ -34911,25 +36118,65 @@ def _ix_boards(kind='hy', n=4, min_pct=0.0):
     return _IX_BCACHE[ck]
 
 
+def _ix_parse_q(f):
+    """腾讯明细 → dict（3价 32涨幅 33/34高低 38换手 39PE-TTM 44流通亿 45总市值亿
+    46PB 47涨停 49量比 51均价 53静态PE）。短字段安全取值，避免越界整只丢弃。"""
+    if not f or len(f) < 48:
+        return None
+
+    def _fv(i):
+        try:
+            return float(f[i] or 0) if len(f) > i else 0.0
+        except Exception:
+            return 0.0
+
+    try:
+        return {'name': f[1], 'last': _fv(3), 'pct': _fv(32), 'lb': _fv(49),
+                'hs': _fv(38), 'lt': _fv(44), 'hi': _fv(33), 'lo': _fv(34),
+                'avg': _fv(51), 'lim': _fv(47),
+                'pe': _fv(39), 'pes': _fv(53), 'mcap': _fv(45), 'pb': _fv(46)}
+    except Exception:
+        return None
+
+
 def _ix_stock_quote(code):
-    """领涨股实时（腾讯明细）：涨幅/量比/换手/流通市值/日高日低。"""
+    """领涨股实时（单只）：涨幅/量比/换手/流通市值/日高日低/均价/涨停价。"""
     c = str(code or '').strip()
     if not c:
         return None
     pre = 'sh' if c.startswith(('6', '9')) else 'sz'
     try:
         raw = _ixt('http://qt.gtimg.cn/q=%s%s' % (pre, c), enc='gbk')
-        f = raw.split('"')[1].split('~')
-        if len(f) < 50:
-            return None
-        # 字段实测：33 最高 34 最低 38 换手 44 流通市值(亿) 49 量比 47/48 涨停/跌停价
-        return {'name': f[1], 'last': float(f[3]), 'pct': float(f[32]),
-                'lb': float(f[49] or 0), 'hs': float(f[38] or 0),
-                'lt': float(f[44] or 0), 'hi': float(f[33] or 0),
-                'lo': float(f[34] or 0), 'avg': float(f[51] or 0),
-                'lim': float(f[47] or 0)}
+        return _ix_parse_q(raw.split('"')[1].split('~'))
     except Exception:
         return None
+
+
+def _ix_batch_quote(codes):
+    """批量明细行情 {纯code: q}，一次请求最多60只，供价值买点卡统一取价（均价/涨停价/日低）。"""
+    out = {}
+    cs = []
+    for c in codes or []:
+        c = str(c or '').strip()
+        if not c or c in cs:
+            continue
+        cs.append(('sh' if c.startswith(('6', '9')) else 'sz') + c)
+    for i in range(0, len(cs), 60):
+        try:
+            txt, ok = _getm('http://qt.gtimg.cn/q=' + ','.join(cs[i:i + 60]),
+                           'ixv_' + datetime.now().strftime('%Y%m%d%H%M'), encoding='gbk')
+            if not ok or not txt:
+                continue
+            for line in txt.strip().split(';'):
+                if '~' not in line or '"' not in line:
+                    continue
+                f = line.split('"')[1].split('~')
+                q = _ix_parse_q(f)
+                if q and len(f) > 2:
+                    out[str(f[2])[-6:]] = q
+        except Exception as e:
+            print('[idx30] 批量行情失败:', repr(e)[:60])
+    return out
 
 
 def _ix_why(brow, news):
@@ -35200,7 +36447,2131 @@ def _ix_tplan(pu, pc, pdm, hy, gn):
     P.append('<div style="font-size:10.5px;color:#868e96;line-height:1.7;margin-top:4px;">'
              '纪律四条，缺一条就别动手：日内振幅不到3%不做，来回一趟手续费加滑点把利润吃光；'
              '量比不到1.5不做；板块当天单边下跌不做；T仓不超过底仓三分之一，做错当天平。</div>')
-    return ''.join(P)
+# ===== 2026-12-31 指数四度空间·大白话价值版：情绪仓位＋主副线涨因＋三价值个股＋一口价 =====
+_IXV_RISK_RE = re.compile(
+    r'(暂未[^。；;，,]{0,14}(?:收入|营收|订单|商业化|销售)|未形成[^。；;，,]{0,12}(?:收入|销售|规模)|'
+    r'尚无[^。；;，,]{0,12}(?:收入|订单|商业化)|不涉及[^。；;，,]{0,10}(?:业务|产品|收入))')
+
+
+def _ix_position_cap(zbr, pos, sh_pct=0.0):
+    """炸板率＋指数价值区位置 → 保守仓位档（用户铁律：不追已涨停/大阳线，只低吸回踩）。"""
+    try:
+        zbr = float(zbr or 0)
+    except Exception:
+        zbr = 0.0
+    if zbr >= 0.40 or pos == '跌破价值区' or sh_pct <= -1.5:
+        return ('防守档：炸板率%.0f%%、指数偏弱，新仓≤1成，冲高不封就兑现，不接跟风' % (zbr * 100), '#ff8787')
+    if zbr >= 0.28:
+        return ('谨慎档：封板分歧偏大（炸板率%.0f%%），试错≤2成，只做龙头回踩、不追直线拉升' % (zbr * 100), '#ffd43b')
+    if zbr < 0.18 and pos == '站上价值区':
+        return ('进攻档：封板质量尚可（炸板率%.0f%%）且指数在价值区上沿，最强线回踩可到3成，仍不追一字秒板' % (zbr * 100), '#69db7c')
+    return ('轮动档：仓位2成上下，低吸不追高；封死的票等开板回踩，不排队打板', '#ffd8a8')
+
+
+def _ix_is_sealed(q, code='', cn=0):
+    code = str(code or '')
+    thr = 19.3 if code[:3] in ('300', '301', '688', '689') else (
+        29.5 if code[:3] == '920' or code[:1] in ('8', '4') else 9.7)
+    if q:
+        try:
+            if q.get('lim') and q['last'] >= q['lim'] * 0.995:
+                return True
+            return q.get('pct', 0) >= thr
+        except Exception:
+            pass
+    try:
+        return int(cn or 0) >= 1
+    except Exception:
+        return False
+
+
+def _ix_plan(q, code='', cn=0):
+    """一只票“什么价能操作”，全卡价位只在这里生成一次。返回 (文案, 状态)。"""
+    sealed = _ix_is_sealed(q, code, cn)
+    if not q or q.get('avg', 0) <= 0:
+        if sealed:
+            return ('在涨停榜上、分时均价暂缺：不追高排板；等开板回封或回踩分时均价企稳再看，'
+                    '跌破均价收不回就放弃。', 'sealed')
+        return ('盘口均价暂缺，不写死价格；以软件分时均价为准，回踩不破再考虑，跌破日低离场。', 'na')
+    last, avg = q['last'], q['avg']
+    lo, hi, lim = q.get('lo') or 0, q.get('hi') or 0, q.get('lim') or 0
+    stop = round(avg * 0.985, 2)
+    if sealed:
+        return ('现价%.2f封在涨停%.2f一带，不排队打板；开板回踩均价%.2f企稳（或强势回封）再看，'
+                '跌破%.2f收不回就放弃。' % (last, lim or last, avg, stop), 'sealed')
+    if last >= avg:
+        return ('现价%.2f在均价上方，等回踩均价%.2f不破再低吸，止损%.2f（均价下方约1.5%%）；'
+                '反抽日高%.2f、涨停%.2f一带不封就兑现，不追直线。'
+                % (last, avg, stop, hi or last, lim or hi or last), 'above')
+    return ('现价%.2f压在均价下方，先不接；重新站回均价%.2f再考虑，跌破日低%.2f离场，'
+            '不给弱势跟风股补仓。' % (last, avg, lo or stop), 'below')
+
+
+def _ix_biz(st):
+    """商业落地证据：带日期公告/研报 ＞ 公司自陈“暂无收入”风险句 ＞ 真实业务标签 ＞ 明说没有。"""
+    ev = _hour_evid(st)
+    if ev:
+        return ev, 'ev'
+    ri = str((st or {}).get('reason_info') or '')
+    m = _IXV_RISK_RE.search(ri)
+    if m:
+        return ('公司提示' + m.group(0)[:46], 'risk')
+    rt = _hour_clean_reason((st or {}).get('reason_type'), 40)
+    if rt:
+        return rt, 'tag'
+    return ('未披露可核对的订单、客户或收入，上涨偏资金情绪，不能当成基本面兑现。', 'none')
+
+
+def _ix_demand_for(b, alias, news):
+    """行业需求证据：同花顺行业原因（含市场规模/支出预测）＞ 当日硬消息 ＞ 涨停共因；都没有就明说。"""
+    strong, names = _hour_kw_for(b, alias)
+    core = _hour_core_kw(b, alias)
+    ind = _hour_ind_reason(b, strong, core)
+    if ind:
+        return ind[:92], '行业数据'
+    nws = _hour_news_match((strong, names), news, 1)
+    if nws:
+        return nws[0][2][:64], _hour_news_tag(nws[0][2])
+    why = _hour_board_why(b)
+    if why and '无统一' not in why:
+        return ('涨停共因：' + why[:50], '共因')
+    return '暂无权威行业需求数据，按资金合力与题材轮动看待，不替它编市场规模。', '无'
+
+
+_IXV_NEWS_SKIP = ('聘任', '辞去', '选举为', '董事长', '总经理', '总裁', '法定代表人',
+                  '股东大会', '人事变动', '任职', '离职')
+_IXV_NEWS_HARD2 = ('订单', '中标', '合同', '涨价', '提价', '业绩', '增长', '合作', '量产',
+                   '交付', '支出', '采购', '补贴', '突破', '获批', '扩产', '需求', '收购', '重组')
+
+
+def _ix_news_clean(nws):
+    """去掉人事任命/股东大会这类不是涨价催化的公司花絮（同时带订单/业绩等硬词时保留）。"""
+    out = []
+    for it in (nws or []):
+        try:
+            sc, tm, ti = it
+        except Exception:
+            continue
+        if any(w in ti for w in _IXV_NEWS_SKIP) and not any(w in ti for w in _IXV_NEWS_HARD2):
+            continue
+        out.append((sc, tm, ti))
+    return out
+
+
+def _ix_rank_subs(subs, code_st, news):
+    """副线质量排序：只数/高度为底，有公司公告研报依据、硬消息、行业需求段的优先；
+    避免纯人事/盘面噪音的大集群机械占掉副线。返回 [{r,evd,score,hard}]（全部候选，前2为副线）。"""
+    ranked = []
+    for r in (subs or []):
+        try:
+            evd = _hour_sub_evidence(r, code_st, news, 3)
+        except Exception:
+            evd = {'rows': [], 'evs': [], 'news': [], 'ind': '', 'chips': []}
+        evd['news'] = _ix_news_clean(evd.get('news'))
+        hard = any(_hour_news_tag(t[2]) == '消息' for t in evd['news'])
+        score = (int(r.get('n') or 0) * 1.0 + int(r.get('mx') or 0) * 0.5
+                 + 2.0 * len(evd.get('evs') or []) + (2.0 if hard else 0.0)
+                 + (1.0 if evd.get('ind') else 0.0))
+        ranked.append({'r': r, 'evd': evd, 'score': score, 'hard': hard})
+    ranked.sort(key=lambda x: -x['score'])
+    return ranked
+
+
+def _ix_sub_demand(rk):
+    """副线涨因：当日硬/盘面消息（消息优先）＞行业需求段＞集群共因；都没有就明说外溢。"""
+    r, evd = rk['r'], rk['evd']
+    if evd.get('news'):
+        nw = sorted(evd['news'], key=lambda t: 0 if _hour_news_tag(t[2]) == '消息' else 1)
+        return nw[0][2][:64], _hour_news_tag(nw[0][2])
+    if evd.get('ind'):
+        return evd['ind'][:92], '行业数据'
+    cw = '、'.join((r.get('cw') or [])[:3])
+    if cw:
+        return '集群共因：' + cw, '共因'
+    return '无独立硬催化，属主线外溢/轮动；按盘面强弱对待，不替它编需求。', '无'
+
+
+def _ix_own_news(st, demand, dsrc, news):
+    """个股自身被快讯点名的催化；若与线级涨因是同一条则不重复（线级已讲）。"""
+    nm = str((st or {}).get('name') or '')
+    if not nm or not news:
+        return ''
+    nws = _ix_news_clean(_hour_news_match((set(), {nm}), news, 3))
+    if not nws:
+        return ''
+    ti = nws[0][2]
+    if dsrc in ('消息', '盘面') and demand and (demand[:20] in ti or ti[:20] in demand):
+        return ''
+    return ti[:60]
+
+
+def _ix_pick_value(groups, ranked, news, main_n=3, maxn=5):
+    """选“有代表性＋有证据”的主线/副线个股：主线龙头/最高板/有公告依据优先；副线质量前2各一只。"""
+    items, seen = [], set()
+
+    def add(st, line, role, demand, dsrc, own=''):
+        code = str((st or {}).get('code') or '')
+        if not code or code in seen or not _ix_tradable(code):
+            return
+        seen.add(code)
+        try:
+            cn = int(st.get('continue_num') or 0)
+        except Exception:
+            cn = 0
+        _lb, tag = _hour_stock_identity(st, set())
+        biz, bkind = _ix_biz(st)
+        items.append({'code': code, 'name': str(st.get('name') or ''), 'cn': cn,
+                      'tag': tag, 'line': line, 'role': role,
+                      'demand': demand, 'dsrc': dsrc, 'biz': biz, 'bkind': bkind,
+                      'own_news': own})
+
+    main_budget = main_n
+    for gi, (b, alias) in enumerate(groups[:2]):
+        if main_budget <= 0:
+            break
+        demand, dsrc = _ix_demand_for(b, alias, news)
+        lead = str(b.get('leader') or '')
+
+        def _key(st, _lead=lead):
+            ev = 1 if _hour_evid(st) else 0
+            try:
+                cn = int(st.get('continue_num') or 0)
+            except Exception:
+                cn = 0
+            is_lead = 1 if (lead and str(st.get('name') or '') == lead) else 0
+            return (is_lead, ev, cn, 1 if _hour_stock_identity(st, set())[1] else 0,
+                    len(str(st.get('reason_type') or '')))
+
+        ordered = [s for s in sorted((b.get('list') or []), key=_key, reverse=True)
+                   if _ix_tradable(s.get('code'))]
+        take = min(main_budget, 2 if gi >= 1 else 3)
+        for st in ordered[:take]:
+            own = _ix_own_news(st, demand, dsrc, news)
+            add(st, _hour_clean_kw(b.get('name')), '主线' if gi == 0 else '助攻',
+                demand, dsrc, own)
+            main_budget -= 1
+
+    for si, rk in enumerate((ranked or [])[:2]):
+        r, evd = rk['r'], rk['evd']
+        trows = [s for s in (evd.get('rows') or []) if _ix_tradable(s.get('code'))]
+        if not trows:
+            continue
+        row = None
+        if evd.get('evs'):
+            want = evd['evs'][0][0]
+            row = next((s for s in trows if str(s.get('name') or '') == want), None)
+        if row is None:
+            row = trows[0]
+        demand, dsrc = _ix_sub_demand(rk)
+        add(row, r['hy'], ('副线一' if si == 0 else '副线二'), demand, dsrc)
+
+    return items[:maxn]
+
+
+def _ix_tradable(code):
+    """用户可交易范围：沪深主板（600/601/603/605、000/001/002/003）+创业板（300/301）。
+    科创板688/689、北交所8/4/920、B股一律不给操作价（无权限，只能当情绪风向）。"""
+    c = str(code or '').strip()
+    return bool(re.fullmatch(r'(60[0135]\d{3}|00[0123]\d{3}|30[01]\d{3})', c))
+
+
+def _ix_cap_zone(lt):
+    """流通市值相对用户 30–150 亿偏好的位置（只标注，不编造估值）。"""
+    try:
+        lt = float(lt or 0)
+    except Exception:
+        return ''
+    if lt <= 0:
+        return ''
+    if 30 <= lt <= 150:
+        return '流通%.0f亿·在30-150亿舒适区' % lt
+    if lt < 30:
+        return '流通%.0f亿·偏小盘、波动大' % lt
+    if lt <= 300:
+        return '流通%.0f亿·略超150亿偏好、弹性偏弱' % lt
+    return '流通%.0f亿·大盘连板弹性弱' % lt
+
+
+def _ix_dip_filter(rows, qmap, ind_words, chosen, code_st=None, maxn=2):
+    """从未封板涨幅榜里挑“同主线/副线行业、流通30-150亿、涨1-7%、站均价上、有量”的低吸补涨票。
+    纯函数，便于无网测试；不满足就返回空，绝不降低纪律硬凑。"""
+    ind_words = [str(w).strip() for w in (ind_words or []) if w and len(str(w).strip()) >= 2]
+    chosen = set(chosen or ())
+    cand = []
+    for x in (rows or []):
+        code = str(x.get('code') or '')
+        if not code or code in chosen or not _ix_tradable(code):
+            continue
+        nm = str(x.get('name') or '')
+        if 'ST' in nm.upper():
+            continue
+        q = (qmap or {}).get(code)
+        if not q or q.get('avg', 0) <= 0:
+            continue
+        lt, last, avg = q.get('lt') or 0, q['last'], q['avg']
+        pct = q.get('pct')
+        if pct is None:
+            try:
+                pct = float(x.get('pct') or 0)
+            except Exception:
+                pct = 0.0
+        lb = q.get('lb') or 0
+        if not (30 <= lt <= 150):
+            continue
+        if not (1.0 <= pct < 7.0):
+            continue
+        if last < avg:
+            continue
+        if lb and lb < 1.0:
+            continue
+        ind = str(x.get('industry') or '')
+        if ind_words and not any((w in ind) or (ind and ind in w) for w in ind_words):
+            continue
+        mid = 1 if 2.0 <= pct <= 6.0 else 0
+        near = 1 if last <= avg * 1.01 else 0   # 贴均价、没拉远，回踩性价比高
+        score = (mid, near, min(lb or 0, 5), -abs(lt - 70) / 100.0)
+        st = (code_st or {}).get(code)
+        if st:
+            biz, bkind = _ix_biz(st)
+        else:
+            biz = '同属当前主线/副线行业，但未匹配到公司公告或订单依据，按补涨跟随对待；跌破分时均价就走，不格局。'
+            bkind = 'none'
+        cand.append((score, {'code': code, 'name': nm, 'cn': 0, 'tag': ind or '补涨',
+                             'role': '低吸补涨', 'biz': biz, 'bkind': bkind,
+                             'demand': '', 'dsrc': '', 'own_news': ''}))
+    cand.sort(key=lambda z: z[0], reverse=True)
+    return [it for _s, it in cand[:maxn]]
+
+
+def _ix_pick_dips(inside, ranked, chosen, code_st):
+    """取涨幅榜（新浪替代源）→ 行业粗筛 → 腾讯批量补均价/流通 → 严格过滤。
+    返回 (items, qmap)；取数异常返回 (None, {}) 表示“这档没取到”，区别于取到但无合格票。"""
+    try:
+        words = []
+        for r in (inside or []):
+            words.append(_hour_clean_kw(r.get('hy')))
+        for rk in (ranked or [])[:2]:
+            words.append(_hour_clean_kw(rk['r'].get('hy')))
+        words = [w for w in dict.fromkeys(words) if w]
+        rows = _clist_gainers_alt('changepercent', npages=3) or []
+        # 先用新浪字段做行业/涨幅粗筛，避免对几百只批量取价
+        pre = []
+        for x in rows:
+            try:
+                pct = float(x.get('pct') or 0)
+            except Exception:
+                pct = 0
+            if not (1.0 <= pct < 7.0):
+                continue
+            ind = str(x.get('industry') or '')
+            if words and not any((w in ind) or (ind and ind in w) for w in words):
+                continue
+            if 'ST' in str(x.get('name') or '').upper():
+                continue
+            pre.append(x)
+        qmap = _ix_batch_quote([str(x.get('code') or '') for x in pre][:60])
+        items = _ix_dip_filter(pre, qmap, words, chosen, code_st)
+        return items, qmap
+    except Exception as e:
+        print('[idx30] dip fail', repr(e)[:100])
+        return None, {}
+
+
+def _ix_lag_select(rows, qmap, lines, chosen, f10map=None, ownmap=None, maxn=24, per_line=4):
+    """副线“待涨/补涨”纯筛选：同属副线题材（核心题材/当日消息）、今天未拉板、有量、贴近均价没拉远、
+    流通20-300亿；按题材挂靠/自身消息/启动位置/量能/市值偏好打分。不满足就返回空，不硬凑。
+    lines=[{'line','word','demand','dsrc'}]。
+    数量口径（2026-12-31 第八轮）：用户要求“副线有多少显示多少”，展示层不再设 3 只总上限/每线2只小配额；
+    maxn=24 与取数层 F10 候选池 rows[:24] 对齐（接口限流与240s墙钟保护，非选股上限），
+    per_line=4 只在极端行情防止最强一条线占满候选、挤掉其余副线，正常行情不触发。"""
+    f10map, ownmap, chosen = f10map or {}, ownmap or {}, set(chosen or ())
+    out = []
+    for x in (rows or []):
+        code = str(x.get('code') or '')
+        nm = str(x.get('name') or '')
+        if not code or code in chosen or not _ix_tradable(code) or 'ST' in nm.upper():
+            continue
+        q = (qmap or {}).get(code)
+        if not q or (q.get('avg') or 0) <= 0:
+            continue
+        pct = q.get('pct')
+        if pct is None:
+            try:
+                pct = float(x.get('pct') or 0)
+            except Exception:
+                pct = 0.0
+        # 未大涨：允许小幅低开/微红，上限6.5%，绝不追已涨停或7%+
+        if not (-1.0 <= pct < 6.5):
+            continue
+        last, avg = q['last'], q['avg']
+        if last < avg * 0.985 or last > avg * 1.07:   # 站均价附近、且没拉离均价太远
+            continue
+        lt = q.get('lt') or 0
+        if not (20 <= lt <= 300):
+            continue
+        lb = q.get('lb') or 0
+        if lb and lb < 0.8:
+            continue
+        ind = str(x.get('industry') or '')
+        f10 = f10map.get(code, '') or ''
+        # 只认东财“核心题材”关键词段；公司简介里的主营业务/行业描述不参与题材归线
+        theme = _ix_lag_theme_text(f10)
+        own = ownmap.get(code, '') or ''
+
+        def _kw(text, L, strong_only=False):
+            best = ''
+            for k in (L.get('kws') or [L.get('word')]):
+                if not k or len(k) < 2 or k not in (text or ''):
+                    continue
+                # 纯行业/主营分类词不单靠F10题材段入选（当日消息里出现仍算资金语言）
+                if strong_only and k in _IX_LAG_WEAK_KW:
+                    continue
+                if len(k) > len(best):
+                    best = k
+            return best
+
+        # 现在炒的是题材与当日催化，不是主营行业归属：
+        # ①个股消息/异动直接点名副线题材(news)最强（行业词在消息里也算）；
+        # ②没有自身异质消息时，核心题材里的强题材/产品/技术词(theme)才算概念补涨，泛行业/业务词不单靠；
+        # ③只有行业分类/主营相近(ind)不入选；④已有自身消息但点名的是别的题材（如商业航天≠机器人），不硬挂当前副线。
+        hit, kw_hit, src = None, '', ''
+        if own:
+            for L in lines:
+                k = _kw(own, L)
+                if k:
+                    hit, kw_hit, src = L, k, 'news'
+                    break
+        else:
+            for L in lines:
+                k = _kw(theme, L, strong_only=True)
+                if k:
+                    hit, kw_hit, src = L, k, 'theme'
+                    break
+        if not hit:
+            continue
+        score, reasons = 0, []
+        if src == 'news':
+            score += 3
+            reasons.append('今日消息/异动正在炒“%s”，题材与副线共振' % kw_hit)
+        else:
+            score += 2
+            reasons.append('核心题材含“%s”、在副线题材链上，按情绪补涨看待（非消息最正的龙头）' % kw_hit)
+        if 1.5 <= pct <= 5.0:
+            score += 1
+            reasons.append('涨%.1f%%尚未拉板、有启动迹象' % pct)
+        elif pct >= 0:
+            reasons.append('涨%.1f%%、位置不高' % pct)
+        if 1.2 <= lb <= 5:
+            score += 1
+        hs = q.get('hs') or 0
+        if 3 <= hs <= 18:
+            score += 1
+        if 30 <= lt <= 150:
+            score += 1
+        # 流通档位（舒适/偏小/偏大）已在卡头行情条 _ix_cap_zone 展示，辨识度理由不再重复同串数字
+        if last <= avg * 1.02:
+            score += 1
+            reasons.append('贴近当日均价、没被拉高')
+        out.append((score, {'code': code, 'name': nm, 'line': hit['line'],
+                           'key': hit.get('key') or hit['line'].split('·')[0],
+                           'word': hit.get('word') or '', 'demand': hit.get('demand') or '',
+                           'dsrc': hit.get('dsrc') or '', 'industry': ind,
+                           'src': src, 'kw': kw_hit, 'kws': hit.get('kws') or [],
+                           'score': score, 'reasons': reasons, 'f10': f10,
+                           'own_news': own, 'role': '副线待涨'}))
+    out.sort(key=lambda z: -z[0])
+    res, per = [], {}
+    for _s, it in out:
+        key = it.get('key') or it['line'].split('·')[0]
+        if per.get(key, 0) >= per_line:   # 仅极端行情做每线均衡，避免一条线占满候选挤掉其他副线
+            continue
+        per[key] = per.get(key, 0) + 1
+        res.append(it)
+        if len(res) >= maxn:
+            break
+    return res
+
+
+# 副线行业词 → F10/题材命中扩展词（当天副线常由共同题材共振，如机器人同时带动汽零与通用设备）。
+# 只用于“题材正宗性”文本命中，不做主营营收推断；命中后仍要过量价、流通与 F10 真实文本。
+_IX_LAG_ALIAS = {
+    '汽车零部件': ('汽车零部件', '汽车配件', '汽车零件', '汽车电子', '压铸', '汽车热管理',
+                  '线控', '轻量化', '机器人结构件', '零部件', '汽车压铸',
+                  # 人形机器人/传动链与汽零压铸、齿轮、丝杠本就是同一批共振公司与同一催化
+                  '机器人', '人形机器人', '减速器', '齿轮', '丝杠', '执行器', '传动', '轴承'),
+    '通用设备': ('通用设备', '专用设备', '自动化设备', '工程机械', '减速器', '伺服',
+                '液冷', '温控', '轴承', '阀门', '机器人', '人形机器人', '机床', '传动'),
+    '工业金属': ('工业金属', '有色金属', '铅锌', '锌价', '矿业', '精炼铜', '铜箔', '铜矿',
+               '电解铜', '铜价', '沪铜', '铜业', '铝箔', '电解铝', '氧化铝', '铝价', '沪铝', '铝业'),
+    '通信设备': ('通信设备', '光模块', '光通信', 'CPO', '高速连接', '连接器', '通信'),
+    '消费电子': ('消费电子', '精密结构件', '光学光电', '苹果链', '智能终端', '消费电子结构件'),
+    '风电设备': ('风电设备', '风电', '风机', '海上风电', '风电铸件'),
+    '专业工程': ('专业工程', '国际工程', '基建工程', '工程承包'),
+    '环保设备': ('环保设备', '环保', '水处理', '环保装备'),
+    '软件开发': ('软件开发', '信创', '网络安全', '密码', '金融科技', '国产软件'),
+    '计算机设备': ('计算机设备', '算力', '服务器', '液冷', '信创整机'),
+    '军工电子': ('军工电子', '军工', '国防军工', '商业航天', '航天', '航空装备', '军工信息化',
+               '卫星互联网', '北斗', '兵器', '船舶', '军工材料', '低空经济'),
+}
+
+# 宽行业归属/主营分类词：只说明“是哪一行、做什么业务”，不等于今天在炒这个题材。
+# 纯F10核心题材段(theme)不单靠这些词入选；当日消息/异动(news)里出现仍视为资金语言。
+_IX_LAG_WEAK_KW = {
+    '汽车零部件', '汽车配件', '汽车零件', '汽车电子', '零部件', '汽车压铸',
+    '通用设备', '专用设备', '自动化设备', '工程机械',
+    '工业金属', '有色金属', '通信设备', '消费电子', '风电设备', '专业工程',
+    '环保设备', '软件开发', '计算机设备', '军工电子', '国防军工',
+    '通信', '矿业', '风电', '环保', '军工',
+}
+# 注：机器人/减速器/商业航天/北斗/光模块等是“炒作题材/产品环节词”，不在弱词表，
+# 无当日消息时也可凭东财核心题材概念命中（用户：现在炒的是个股题材，不是F10主营）。
+
+
+def _ix_lag_pool(limit=50):
+    """全市场“未拉板+放量+流通适中”候选池（不做行业预筛，行业正宗性交 F10 文本判定）。
+    复用多源 _clist_gainers（东财+新浪+换手路+腾讯补量比/流通，本机东财分页常断连时仍有新浪兜底），
+    再按行内 pct/lb/fcap 粗筛并按启动质量排序，最多送 limit 只去腾讯取均价、F10 取题材。"""
+    rows = []
+    try:
+        rows = _clist_gainers() or []
+    except Exception as e:
+        print('[idx30] lag pool gainers fail', repr(e)[:80])
+    if not rows:
+        try:
+            rows = _clist_gainers_alt('changepercent', 8) or []
+        except Exception:
+            rows = []
+    seen, out = set(), []
+    for x in rows:
+        c = str(x.get('code') or '')
+        nm = str(x.get('name') or '')
+        if not c or c in seen or not _ix_tradable(c) or 'ST' in nm.upper():
+            continue
+        try:
+            pct = float(x.get('pct') or 0)
+        except Exception:
+            pct = 0.0
+        if not (-1.0 <= pct < 6.5):
+            continue
+        fcap = float(x.get('fcap') or x.get('cap') or 0)
+        if fcap and not (20 <= fcap <= 300):
+            continue
+        lb = float(x.get('lb') or 0)
+        if lb and lb < 0.8:
+            continue
+        seen.add(c)
+        out.append(x)
+    out.sort(key=lambda z: (0 if 1.5 <= float(z.get('pct') or 0) <= 5.5 else 1,
+                            -float(z.get('lb') or 0), -float(z.get('turn') or 0)))
+    return out[:limit]
+
+
+_IX_LAG_CN = ('一', '二', '三', '四', '五', '六')
+
+
+def _ix_lag_key(si):
+    """副线分组统一命名：副线一/二/…（与 _hour_split_industry top_subs=6 对应，超出再用数字）。"""
+    return '副线%s' % (_IX_LAG_CN[si] if 0 <= si < len(_IX_LAG_CN) else str(si + 1))
+
+
+def _ix_lag_lines(ranked, limit=0):
+    """全部成线副线的行业词、题材命中词与线级涨因（2026-12-31 第八轮：用户要求“副线有多少显示多少”，
+    不再只取前两条；上游 _hour_split_industry(top_subs=6) 已把副线限在最多6条，单只行业归 rotate 散点不进此）。
+    limit>0 时才截断（测试/特殊场景用），线上默认 0=全量。"""
+    lines = []
+    _all = (ranked or [])
+    if limit and limit > 0:
+        _all = _all[:limit]
+    for si, rk in enumerate(_all):
+        r = rk.get('r') or {}
+        w = _hour_clean_kw(r.get('hy'))
+        if not w:
+            continue
+        demand, dsrc = _ix_sub_demand(rk)
+        alias = _IX_LAG_ALIAS.get(w)
+        if not alias:  # 新浪行业名截断/近义（如“军工”vs“军工电子”）时做包含兜底
+            for k, vv in _IX_LAG_ALIAS.items():
+                if k and (k in w or w in k):
+                    alias = vv
+                    break
+        kws = [w]
+        for a in (alias or ()):
+            if a and a != w and a not in kws:
+                kws.append(a)
+        lines.append({'line': _ix_lag_key(si) + '·' + w,
+                      'key': _ix_lag_key(si),
+                      'word': w, 'kws': kws, 'demand': demand, 'dsrc': dsrc,
+                      'hy': r.get('hy'), 'n': int(r.get('n') or 0)})
+    return lines
+
+
+def _ix_pick_laggards(ranked, chosen, hnews):
+    """副线待涨取数（2026-12-31 第五轮定稿）：
+    多源强势未板池(_ix_lag_pool)→腾讯均价/流通/量比精过滤→少量F10题材与自身消息→
+    _ix_lag_select 按“行业/F10题材正宗 + 量价 + 市值”归线打分。
+    返回 (items, qmap, lines, {})；第4项保留给板块全成分中位（本机板块接口不稳，暂空，
+    行业对比由 build 用涨停/活跃小样本 _ix_sub_stat 兜底）。任何失败降级为空，不影响龙头卡。"""
+    lines = _ix_lag_lines(ranked)
+    if not lines:
+        return [], {}, lines, {}
+    chosen = set(chosen or ())
+    try:
+        pool = [x for x in _ix_lag_pool() if str(x.get('code') or '') not in chosen]
+        qmap = _ix_batch_quote([str(x.get('code') or '') for x in pool][:50]) or {}
+        rows = []
+        for x in pool:
+            c = str(x.get('code') or '')
+            q = qmap.get(c) or {}
+            pct = q.get('pct', x.get('pct'))
+            last = q.get('last') or x.get('price') or 0
+            avg = q.get('avg') or 0.0
+            lt = q.get('lt') or x.get('fcap') or 0
+            lb = q.get('lb') or x.get('lb') or 0
+            if not (-1.0 <= pct < 6.5):
+                continue
+            if not (20 <= lt <= 300):
+                continue
+            if lb and lb < 0.8:
+                continue
+            # 有均价才卡“贴均价、没拉远”；腾讯缺均价时不硬卡，避免缺字段误杀
+            if avg > 0 and last > 0 and not (avg * 0.985 <= last <= avg * 1.07):
+                continue
+            for k in ('last', 'avg', 'lt', 'mcap', 'lb', 'hs', 'pe', 'pb'):
+                if k in q and q[k]:
+                    x[k] = q[k]
+            x['pct'] = pct
+            rows.append(x)
+        # 量价合格后再按启动质量排序，只对前 24 只取 F10（每只两个请求，控速）
+        rows.sort(key=lambda z: (0 if 1.5 <= float(z.get('pct') or 0) <= 5.5 else 1,
+                                -float(z.get('lb') or 0), -float(z.get('turn') or 0)))
+        rows = rows[:24]
+        f10map, ownmap = {}, {}
+        for x in rows:
+            c, nm = str(x.get('code') or ''), str(x.get('name') or '')
+            try:
+                f10map[c] = _stock_f10(c) or ''
+            except Exception:
+                f10map[c] = ''
+            try:
+                own = _ix_own_news({'name': nm}, '', '', hnews)
+            except Exception:
+                own = ''
+            if own:
+                ownmap[c] = own
+        items = _ix_lag_select(rows, qmap, lines, chosen, f10map, ownmap)
+        # 卡片题材区统一用同花顺异动解读（真实标签+行业/公司原文）；取数层预取，渲染层保持纯函数
+        _td = _bj_now().strftime('%Y-%m-%d')
+        for it in items:
+            it['trade_date'] = _td
+            try:
+                it['ths'] = _ths_reason_get(it['code'])
+            except Exception:
+                it['ths'] = None
+        return items, qmap, lines, {}
+    except Exception as e:
+        print('[idx30] laggard fail', repr(e)[:100])
+        return [], {}, lines, {}
+
+
+def _ix_sub_stat(rk, qmap):
+    """一条副线已涨停/活跃成分的真实估值与市值中位，供待涨股做行业对比。"""
+    import statistics
+    rows = (((rk or {}).get('evd') or {}).get('rows')) or []
+    pes, pbs, mcs, n, loss = [], [], [], 0, 0
+    for s in rows:
+        c = str(s.get('code') or '')
+        q = (qmap or {}).get(c)
+        if not q:
+            continue
+        n += 1
+        pe = q.get('pe') or 0
+        if 0 < pe < 300:
+            pes.append(pe)
+        elif pe < 0:
+            loss += 1
+        if 0 < (q.get('pb') or 0) < 60:
+            pbs.append(q['pb'])
+        if q.get('mcap'):
+            mcs.append(q['mcap'])
+    return {'n': len(rows) or n, 'loss': loss,
+            'pe_med': statistics.median(pes) if pes else None,
+            'pb_med': statistics.median(pbs) if pbs else None,
+            'mc_med': statistics.median(mcs) if mcs else None}
+
+
+# ===================== idx30 估值定价账（2026-12-31 第三轮：图一范式，替代分时买点） =====================
+
+def _ix_fin_parse(j):
+    """东财 F10 主要指标 → 最新累计 + TTM（上年年报-上年同期+最新累计），单位亿。失败返回 None。"""
+    rows = (j or {}).get('data') or []
+    if not rows:
+        return None
+
+    def _num(r, k):
+        try:
+            return float(r.get(k))
+        except Exception:
+            return None
+
+    latest = rows[0] or {}
+    ld = str(latest.get('REPORT_DATE') or '')[:10]
+    if len(ld) < 10:
+        return None
+    out = {
+        'date': ld,
+        'np': (_num(latest, 'PARENTNETPROFIT') or 0.0) / 1e8,
+        'rev': (_num(latest, 'TOTALOPERATEREVE') or 0.0) / 1e8,
+        'yoy': _num(latest, 'PARENTNETPROFITTZ'),
+        'rev_yoy': _num(latest, 'TOTALOPERATEREVETZ'),
+        'roe': _num(latest, 'ROEJQ'),
+        'ttm_np': None, 'ttm_rev': None, 'nm': None,
+        'fy_np': None, 'fy_rev': None, 'fy_year': None, 'fy_list': [],
+    }
+    # 历年年报（12-31），倒序最多 4 年：周期正常化/增长趋势用
+    try:
+        for r in rows:
+            rd = str(r.get('REPORT_DATE') or '')[:10]
+            if len(rd) == 10 and rd[5:] == '12-31':
+                _n, _rv = _num(r, 'PARENTNETPROFIT'), _num(r, 'TOTALOPERATEREVE')
+                if _n is not None:
+                    out['fy_list'].append({'year': int(rd[:4]), 'np': _n / 1e8,
+                                           'rev': (_rv / 1e8) if _rv is not None else None,
+                                           'roe': _num(r, 'ROEJQ')})
+        out['fy_list'] = out['fy_list'][:4]
+    except Exception:
+        pass
+    try:
+        y = int(ld[:4])
+        by = {str(r.get('REPORT_DATE') or '')[:10]: r for r in rows}
+        same, fy = by.get('%d-%s' % (y - 1, ld[5:])), by.get('%d-12-31' % (y - 1))
+        if same is not None and fy is not None:
+            n_l, n_s, n_f = (_num(latest, 'PARENTNETPROFIT'),
+                             _num(same, 'PARENTNETPROFIT'), _num(fy, 'PARENTNETPROFIT'))
+            r_l, r_s, r_f = (_num(latest, 'TOTALOPERATEREVE'),
+                             _num(same, 'TOTALOPERATEREVE'), _num(fy, 'TOTALOPERATEREVE'))
+            if None not in (n_l, n_s, n_f):
+                out['ttm_np'] = (n_f - n_s + n_l) / 1e8
+            if None not in (r_l, r_s, r_f):
+                out['ttm_rev'] = (r_f - r_s + r_l) / 1e8
+            out['fy_np'], out['fy_rev'], out['fy_year'] = n_f / 1e8, r_f / 1e8, y - 1
+        # 若最新报告期就是年报，TTM 直接等于全年
+        if ld[5:] == '12-31' and out['ttm_np'] is None:
+            out['ttm_np'] = out['np']
+            out['ttm_rev'] = out['rev']
+        if out.get('ttm_np') is not None and out.get('ttm_rev') and out['ttm_rev'] > 0:
+            out['nm'] = out['ttm_np'] / out['ttm_rev'] * 100.0
+    except Exception:
+        pass
+    return out
+
+
+def _ix_fin_one(code):
+    c = str(code or '').strip()
+    if not c:
+        return None
+    mk = ('SH' if c.startswith('6') else 'SZ') + c
+    u = ('https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/'
+         'ZYZBAjaxNew?type=0&code=%s' % mk)
+    # 不走全局 _get：东财部分节点固定返回 gzip 而 urllib 不自动解压，需按魔数/响应头解压
+    try:
+        import gzip
+        req = urllib.request.Request(u, headers={
+            'User-Agent': 'Mozilla/5.0',
+            'Referer': 'https://emweb.securities.eastmoney.com/',
+            'Accept-Encoding': 'gzip'})
+        resp = urllib.request.urlopen(req, timeout=8)
+        raw = resp.read()
+        if resp.headers.get('Content-Encoding') == 'gzip' or raw[:2] == b'\x1f\x8b':
+            raw = gzip.decompress(raw)
+        txt = raw.decode('utf-8', 'ignore')
+        return _ix_fin_parse(json.loads(txt))
+    except Exception:
+        return None
+
+
+def _ix_financials(codes):
+    """入选个股并发取财报（≤6只）；整体失败降级串行，单只失败不影响卡片。"""
+    cs = []
+    for c in codes or []:
+        c = str(c or '').strip()
+        if c and c not in cs:
+            cs.append(c)
+    if not cs:
+        return {}
+    out = {}
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for c, v in zip(cs[:6], ex.map(_ix_fin_one, cs[:6])):
+                if v:
+                    out[c] = v
+    except Exception:
+        pass
+    # 东财偶发断连/限流会让单只返回 None：缺失的串行补两轮，避免卡片出现“亏损0.00亿”
+    for c in cs[:6]:
+        if c in out:
+            continue
+        for _try in range(2):
+            try:
+                v = _ix_fin_one(c)
+            except Exception:
+                v = None
+            if v:
+                out[c] = v
+                break
+            time.sleep(0.4)
+    return out
+
+
+# 顺序：强制造词在前，避免“金属制品”被周期的“金属”误吃
+_IX_SECTOR_RULES = [
+    ('mfg', ('汽车零部件', '汽车零部', '汽车', '机械', '设备', '军工', '国防', '电气', '家电',
+             '轻工', '制造', '零部件', '机器人', '电源', '电网', '电机', '工程', '金属制品',
+             '压铸', '自动化', '仪器', '整车', '汽配')),
+    ('cyclical', ('工业金属', '小金属', '贵金属', '钢铁', '煤炭', '石油', '油气', '化工', '化学',
+                  '建材', '水泥', '有色', '铜', '铝', '锂', '稀土', '矿业', '能源', '冶金', '化纤')),
+    ('tech', ('软件', '计算机', '通信', '电子', '半导体', '芯片', '消费电子', '光学', '光电',
+              '互联网', '人工智能', '数据', '信创', '网安', '安全', '信息', '智能', '科技', '云',
+              '算力', '元器件', 'IT服务', '计算机设备')),
+    ('consumer', ('食品', '饮料', '医药', '生物', '农业', '纺织', '服装', '商贸', '零售', '旅游',
+                  '农牧', '酒', '乳', '美妆', '家居')),
+    ('value', ('银行', '证券', '保险', '建筑', '房地产', '电力', '公用', '交运', '港口', '高速', '运营商')),
+]
+_IX_SECTOR_CN = {'cyclical': '周期资源', 'mfg': '制造/零部件', 'tech': '科技成长',
+                 'consumer': '消费医药', 'value': '金融公用', 'other': '一般行业'}
+# (悲观PE, 中性下, 中性上, 乐观PE, 框架说明)
+_IX_PE_BAND = {
+    'cyclical': (10, 9, 13, 16, '周期资源：利润随商品价格波动，高利润低PE常是景气顶部，悲观按上一完整年度利润测算'),
+    'mfg': (13, 18, 25, 35, '制造/零部件：看订单与利润增速，增收不增利或利润下滑要压倍数'),
+    'tech': (20, 30, 45, 65, '科技成长：高研发高波动，靠增长兑现，亏损时PE失效'),
+    'consumer': (15, 22, 32, 45, '消费医药：盈利相对稳，看真实需求与增速'),
+    'value': (6, 8, 12, 18, '金融/公用/建筑：低估值与分红属性，倍数中枢低'),
+    'other': (13, 18, 28, 40, '一般行业：按制造业中性框架粗估'),
+}
+
+
+def _ix_val_sector(line):
+    s = str(line or '')
+    for name, kws in _IX_SECTOR_RULES:
+        if any(k in s for k in kws):
+            return name
+    return 'other'
+
+
+def _ix_valuation(code, q, fin, line):
+    """算一只票的估值账。全部基于实时行情 q 与真实财报 fin；倍数是公开经验框架（非预测、非目标价）。
+    返回 dict；mode=loss 不算盈利目标价，nodata 表示数据不足不硬算。"""
+    q, fin = q or {}, fin or {}
+    price = float(q.get('last') or 0)
+    mcap = float(q.get('mcap') or 0)
+    pb = float(q.get('pb') or 0)
+    pe_q = float(q.get('pe') or 0)
+    base = {'code': code, 'mode': 'nodata', 'sector': _ix_val_sector(line), 'price': price, 'mcap': mcap,
+            'pb': pb, 'pe': None, 'ps': None, 'shares': (mcap / price) if price > 0 else 0.0,
+            'ttm_np': fin.get('ttm_np'), 'fy_np': fin.get('fy_np'), 'fy_year': fin.get('fy_year'),
+            'yoy': fin.get('yoy'), 'rev_yoy': fin.get('rev_yoy'), 'roe': fin.get('roe'),
+            'date': fin.get('date'), 'adj': '', 'cyc_top': False, 'bear_note': '',
+            'bear_p': None, 'lo_p': None, 'hi_p': None, 'bull_p': None,
+            'vkey': 'nodata', 'verdict': '行情或财报没取全，不算估值账。'}
+    if price <= 0 or mcap <= 0:
+        return base
+
+    ttm = fin.get('ttm_np')
+    pe_src = 'fin'
+    if ttm is None:
+        if pe_q > 0:
+            ttm, pe_src = mcap / pe_q, 'pe'   # 无 F10 时用行情 PE(TTM) 反推，口径=总市值/PE
+        elif pe_q < 0:
+            ttm, pe_src = None, 'loss'
+    base['ttm_np'] = ttm
+
+    rev = fin.get('ttm_rev') or fin.get('rev')
+    if rev and rev > 0:
+        base['ps'] = mcap / rev
+
+    # 亏损 / PE 为负：不给虚构目标价
+    if (ttm is not None and ttm <= 0) or (ttm is None and pe_q < 0):
+        pe_now = (mcap / ttm) if (ttm is not None and ttm > 0) else pe_q
+        base.update(mode='loss', pe=pe_now if pe_now else None, vkey='loss',
+                    verdict='仍处亏损或滚动利润为负，PE 无法定价；现价主要买订单、政策与题材预期，'
+                            '没有当期盈利安全垫，情绪退潮时缺少业绩锚，不能因涨停就判定便宜。')
+        return base
+
+    if not ttm or ttm <= 0:
+        base.update(mode='nodata')
+        return base
+
+    bear_pe, lo, hi, bull, desc = _IX_PE_BAND[base['sector']]
+    yoy, rev_yoy = fin.get('yoy'), fin.get('rev_yoy')
+    adj = ''
+    # 增速调整只用于非周期；周期高增长是价格周期，不外推
+    if base['sector'] != 'cyclical' and isinstance(yoy, (int, float)):
+        if yoy >= 40 and isinstance(rev_yoy, (int, float)) and rev_yoy >= 15:
+            lo, hi = lo * 1.15, hi * 1.15
+            adj = '最新季报归母同比约+%.0f%%、营收同比+%.0f%%，高增长下中性倍数上移约15%%，但需后续季度持续兑现。' % (yoy, rev_yoy)
+        elif yoy < 0:
+            f = 0.85 if yoy > -30 else 0.75
+            lo, hi, bull = lo * f, hi * f, bull * f
+            adj = '最新季报归母同比约%.0f%%、利润下滑，中性与乐观倍数同步下移；若下滑延续，乐观档不成立。' % yoy
+    base['adj'] = adj
+
+    # 周期顶部：悲观利润改用 recent 完整年度（通常是商品价格较低的年份）
+    bear_np, bear_note = ttm, '按滚动利润给保守倍数'
+    cyc_top = False
+    pe_now = mcap / ttm
+    if base['sector'] == 'cyclical':
+        fy = fin.get('fy_np')
+        if isinstance(yoy, (int, float)) and yoy > 50 and pe_now < 13 and isinstance(fin.get('roe'), (int, float)) and fin['roe'] > 12:
+            cyc_top = True
+        if fy and 0 < fy < ttm * 0.85:
+            bear_np = fy
+            bear_note = '悲观按%s完整年度归母%.1f亿（商品价格回落后的盈利）测算' % (
+                ('%d年' % fin['fy_year']) if fin.get('fy_year') else '上一', fy)
+    base['cyc_top'] = cyc_top
+    base['bear_note'] = bear_note
+
+    sh = base['shares']
+    bear_p = bear_np * bear_pe / sh
+    lo_p, hi_p, bull_p = ttm * lo / sh, ttm * hi / sh, ttm * bull / sh
+    mid = (lo_p + hi_p) / 2.0
+    if price >= bull_p * 0.98:
+        vkey, verdict = 'over', '现价已达到甚至越过最乐观一档，等于把高增长或高景气提前打满，继续上涨主要靠情绪接力，不是估值便宜。'
+    elif price >= hi_p:
+        vkey, verdict = 'rich', '处在中性上沿与乐观档之间，偏贵，需要业绩持续高增或行业景气继续超预期才撑得住。'
+    elif price >= lo_p:
+        vkey, verdict = 'in', '落在经验合理区间内，估值与当期利润大体匹配（不代表短线不会随题材情绪大幅波动）。'
+    elif price >= bear_p:
+        vkey, verdict = 'lowmid', '已低于中性下沿、靠近悲观定价，要先分清是周期见顶、业绩下滑还是被情绪错杀；周期股个位数低PE常对应利润顶部。'
+    else:
+        vkey, verdict = 'below', '比悲观情形还低，市场可能在定价利润继续下滑或商品周期回落，不能只看PE低就当便宜。'
+
+    thin = ttm < 0.3
+    base.update(mode=('thin' if thin else 'profit'), pe=pe_now,
+                bear_p=bear_p, lo_p=lo_p, hi_p=hi_p, bull_p=bull_p, mid=mid,
+                desc=desc, vkey=vkey, verdict=verdict,
+                thin_note=('滚动归母不足0.3亿，PE 被微利放大、参考意义弱，应结合 PS/PB 与订单转收入看。' if thin else ''))
+    return base
+
+
+def _ix_peers_stat(codes, qmap):
+    """同线实时估值中位（正PE且<300、PB），并统计亏损家数；说明情绪高位中位本身偏贵。"""
+    import statistics
+    pes, pbs, loss, n = [], [], 0, 0
+    for c in codes or []:
+        q = (qmap or {}).get(c)
+        if not q:
+            continue
+        n += 1
+        pe, pb = float(q.get('pe') or 0), float(q.get('pb') or 0)
+        if pe < 0:
+            loss += 1
+        elif 0 < pe < 300:
+            pes.append(pe)
+        if 0 < pb < 60:
+            pbs.append(pb)
+    return {'n': n, 'loss': loss,
+            'pe_med': statistics.median(pes) if pes else None,
+            'pb_med': statistics.median(pbs) if pbs else None}
+
+
+_IX_VSHORT = {'loss': '亏损·PE失效', 'over': '超乐观档·透支', 'rich': '中性偏贵',
+              'in': '合理区间', 'lowmid': '偏低·查周期/下滑', 'below': '低于悲观档',
+              'nodata': '数据不足', 'thin': '微利·PE失真'}
+_IX_VCOL = {'loss': '#ffa94d', 'over': '#ffa94d', 'rich': '#ffd43b', 'in': '#74c0fc',
+            'lowmid': '#ffa94d', 'below': '#ffa94d', 'nodata': '#868e96', 'thin': '#ffd43b'}
+
+
+def _ix_val_example(items, vmap):
+    """自动挑三类典型做“举例对比”：周期高位低PE、高估值但利润下滑、亏损无PE锚。全部真实数字。"""
+    cyc = down = loss = None
+    for it in items or []:
+        v = (vmap or {}).get(it['code'])
+        if not v:
+            continue
+        if cyc is None and v.get('cyc_top'):
+            cyc = (it, v)
+        if down is None and v.get('vkey') in ('over', 'rich') and isinstance(v.get('yoy'), (int, float)) and v['yoy'] < 0:
+            down = (it, v)
+        if loss is None and v.get('mode') == 'loss':
+            loss = (it, v)
+    parts = []
+    if cyc:
+        it, v = cyc
+        parts.append('%s TTM赚%.1f亿、PE仅%.0f倍，但利润同比%+.0f%%、ROE约%.0f%%，是商品高价下的周期钱，低PE不等于便宜，按上一完整年度利润的悲观档约%.1f元'
+                     % (it['name'], v['ttm_np'], v['pe'], v['yoy'] or 0, v['roe'] or 0, v['bear_p'] or 0))
+    if down:
+        it, v = down
+        parts.append('%s PE约%.0f倍而最新季报利润同比%.0f%%，现价%s，增长暂时撑不住估值'
+                     % (it['name'], v['pe'], v['yoy'],
+                        '已越过乐观档' if v['vkey'] == 'over' else '处在中性上沿'))
+    if loss:
+        it, v = loss
+        ps = ('、PS约%.1f倍' % v['ps']) if v.get('ps') else ''
+        _np = v.get('ttm_np')
+        loss_txt = ('滚动亏损%.2f亿' % (-_np)) if isinstance(_np, (int, float)) and _np < 0 \
+            else 'PE为负、尚未实现滚动盈利'
+        parts.append('%s %s%s、PB约%.1f倍，涨的是订单与政策预期而非当期利润'
+                     % (it['name'], loss_txt, ps, v.get('pb') or 0))
+    if not parts:
+        return ''
+    return ('<div style="font-size:10.5px;color:#ced4da;line-height:1.75;margin-top:5px;">'
+            '<b style="color:#ffd43b;">举例对比：</b>' + '；'.join(parts) + '。</div>')
+
+
+def _ix_compare(groups):
+    """同一条主线里“有真实落地”与“纯标签/自陈无收入”的对比；两类不齐不硬比。"""
+    if not groups:
+        return ''
+    b = groups[0][0]
+    hard, weak = None, None
+    for st in (b.get('list') or []):
+        ev = _hour_evid(st)
+        if ev and hard is None:
+            hard = (str(st.get('name') or ''), ev)
+        rt = str(st.get('reason_type') or '')
+        risk = _IXV_RISK_RE.search(str(st.get('reason_info') or ''))
+        if (risk or not rt.strip()) and weak is None:
+            txt = ('公司提示' + risk.group(0)[:34]) if risk else '涨停原因未标注'
+            weak = (str(st.get('name') or ''), txt)
+    if not hard or not weak or hard[0] == weak[0]:
+        return ''
+    return ('同线对比：<b style="color:#a5d8ff;">%s</b>有%s；而<b style="color:#ffa94d;">%s</b>%s。'
+            '要做只盯有真实客户、订单、出货或研报佐证、且肯给回踩价的龙头；纯标签或公司自己提示没收入的，'
+            '只当情绪风向标，不追高、不格局。'
+            % (hard[0], hard[1][:34], weak[0], weak[1]))
+
+
+def _ix_brief_html(pu, br, pools, zbr, cap_txt, cap_col, groups, subs):
+    """卡头大白话：指数在哪、钱进还是出、涨停情绪、几成仓、抱团哪条线——结论先行，点位只给一次。"""
+    if pu:
+        if pu['pos'] == '站上价值区':
+            idx_t = ('上证在今天成交密集区上沿 <b style="color:#fff;">%.2f</b> 上方，偏强；'
+                     '回踩 <b style="color:#fff;">%.2f</b> 不破能拿，跌回 <b style="color:#fff;">%.2f</b> 下方是假强。'
+                     % (pu['last'], pu['vah'], pu['poc']))
+        elif pu['pos'] == '跌破价值区':
+            idx_t = ('上证压在成交密集区下沿 <b style="color:#fff;">%.2f</b> 下方，偏弱；'
+                     '反抽 <b style="color:#fff;">%.2f</b> 站不回别加，破日低 <b style="color:#fff;">%.2f</b> 防直滑。'
+                     % (pu['last'], pu['val'], pu['lo']))
+        else:
+            idx_t = ('上证在 <b style="color:#fff;">%.2f~%.2f</b> 成交密集区里震荡；'
+                     '摸上沿 <b style="color:#fff;">%.2f</b> 不追，回下沿 <b style="color:#fff;">%.2f</b> 企稳再低吸，'
+                     '跌破 <b style="color:#fff;">%.2f</b> 停手。'
+                     % (pu['val'], pu['vah'], pu['vah'], pu['val'], pu['val']))
+    else:
+        idx_t = '上证分时轮廓这档没取到，先看涨停情绪、资金方向和个股价位，不猜指数点位。'
+
+    lu = int((pools or {}).get('lu') or 0)
+    zb = int((pools or {}).get('zb') or 0)
+    mx = int((pools or {}).get('max_lbc') or 0)
+    zl = float((br or {}).get('zl') or 0) / 10000.0
+    flow = ('主力合计净流入约 %.0f 亿，钱在往里进' % zl) if zl >= 0 else \
+           ('主力合计净流出约 %.0f 亿，钱在往外撤' % abs(zl))
+    up, dn, n = (br or {}).get('up', 0), (br or {}).get('dn', 0), (br or {}).get('n', 0)
+
+    line_t = ''
+    if groups:
+        b0 = groups[0][0]
+        line_t = '钱主要抱团 <b style="color:#ffd43b;">%s</b>（涨停%d只、龙头%s）' % (
+            _hour_clean_kw(b0.get('name')), int(b0.get('lu') or 0), b0.get('leader') or '—')
+        if subs:
+            line_t += '，副线看' + '、'.join('%s%d只' % (r['hy'], r['n']) for r in subs[:2])
+        line_t += '；其余多是轮动陪衬。'
+
+    return (
+        '<div style="background:#16202c;border-left:3px solid #ff922b;border-radius:9px;padding:8px 10px;margin:8px 0 4px;">'
+        '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🧭 大白话定调 · 结论先行</div>'
+        '<div style="font-size:13px;font-weight:800;color:#ffd8a8;line-height:1.65;margin-top:2px;">%s</div>'
+        '<div style="font-size:11px;color:#ced4da;line-height:1.75;margin-top:4px;">'
+        '涨停 <b style="color:#ff8787;">%d</b>、炸板 <b style="color:#ffa94d;">%d</b>、'
+        '炸板率 <b style="color:#ffd43b;">%.0f%%</b>、最高 <b style="color:#c596ff;">%d板</b>；'
+        '行业 %d 红 %d 绿，%s。</div>'
+        '<div style="font-size:11.5px;font-weight:700;color:%s;line-height:1.7;margin-top:3px;">%s</div>'
+        '<div style="font-size:11px;color:#ffd8a8;line-height:1.7;margin-top:2px;">%s</div>'
+        '</div>'
+        % (idx_t, lu, zb, zbr * 100, mx, up, dn, flow, cap_col, cap_txt, line_t))
+
+
+def _ix_mainlines_html(groups, ranked, items=None, rotate=None, news=None):
+    """主/副线涨因紧凑行（涨停口径）：这里讲线，个股证据和价位在下方卡片，不重复堆股。
+    ranked 为 _ix_rank_subs 结果（前2=副线）；rotate 为其余行业集群，压成一行轮动散点。"""
+    items = items or []
+    news = news or []
+
+    def _demand_of(role):
+        it = next((x for x in items if x.get('role') == role), None)
+        return (it['demand'], it['dsrc']) if it else ('', '')
+
+    rows = []
+    if groups:
+        b, al = groups[0]
+        demand, tag = _demand_of('主线')
+        if not demand:
+            demand, tag = _ix_demand_for(b, al, news)
+        rows.append(
+            '<div style="margin-top:4px;font-size:11.5px;line-height:1.7;">'
+            '<span style="color:#ffd43b;font-weight:800;">🎯主线 %s</span> '
+            '<span style="color:#ff8787;">%d只</span><span style="color:#868e96;">｜龙头 %s</span>'
+            '<div style="color:#9aa4b2;font-size:10.5px;">[%s] %s</div></div>'
+            % (_hour_clean_kw(b.get('name')), int(b.get('lu') or 0), b.get('leader') or '—', tag, demand))
+    for si, rk in enumerate((ranked or [])[:2]):
+        r = rk['r']
+        role = '副线一' if si == 0 else '副线二'
+        demand, tag = _demand_of(role)
+        if not demand:
+            demand, tag = _ix_sub_demand(rk)
+        rows.append(
+            '<div style="margin-top:3px;font-size:11.5px;line-height:1.7;">'
+            '<span style="color:#66d9e8;font-weight:800;">%s %s</span> '
+            '<span style="color:#ff8787;">%d只</span><span style="color:#868e96;">｜龙头 %s</span>'
+            '<div style="color:#9aa4b2;font-size:10.5px;">[%s] %s</div></div>'
+            % (role, r['hy'], r['n'], r['lead_n'], tag, demand))
+
+    # 轮动散点：质量分落选的 n≥2 集群 + 单只行业，只给名/只数/龙头/高度，不展开
+    rest = []
+    for rk in (ranked or [])[2:]:
+        rest.append(rk['r'])
+    rest += list(rotate or [])
+    if rest:
+        def _mx(r):
+            try:
+                return int(r.get('mx') or 0)
+            except Exception:
+                return 0
+        rest.sort(key=lambda r: (-int(r.get('n') or 0), -_mx(r)))
+        bits = []
+        for r in rest[:6]:
+            mx = _mx(r)
+            lb = ('%d板' % mx) if mx >= 2 else ''
+            bits.append('%s%d只（%s%s）' % (
+                r.get('hy'), int(r.get('n') or 0), r.get('lead_n') or '—', lb))
+        rows.append(
+            '<div style="margin-top:3px;font-size:10.5px;color:#868e96;line-height:1.7;">'
+            '轮动散点：%s</div>' % '、'.join(bits))
+
+    if not rows:
+        return ''
+    return ('<div style="font-size:12px;color:#74c0fc;font-weight:700;margin:11px 0 2px;">'
+            '🗺 主线与副线 · 涨因（涨停口径，个股证据和价位在下方卡片）</div>' + ''.join(rows))
+
+
+def _ix_val_block(it, v):
+    """图一范式：净利×合理PE→市值/股价，悲观/中性/乐观三档，现价对比；亏损股明说PE失效。"""
+    if not v or v.get('mode') == 'nodata':
+        return ('<div style="background:#241d12;border:1px solid #4a3520;border-radius:7px;'
+                'padding:5px 8px;margin-top:4px;font-size:10.5px;color:#adb5bd;line-height:1.65;">'
+                '💰 估值账：实时行情或财报没取全，这只不硬算利润、不给目标价。</div>')
+    col = _IX_VCOL.get(v.get('vkey'), '#ffa94d')
+    cn = _IX_SECTOR_CN.get(v.get('sector'), '')
+    date = str(v.get('date') or '')
+    yoy = v.get('yoy')
+    yoy_txt = ('%+.0f%%' % yoy) if isinstance(yoy, (int, float)) else '未披露'
+    head = ('💰 股价多少合适（直接给数）·%s' % cn) if cn else '💰 股价多少合适（直接给数）'
+
+    if v.get('mode') == 'loss':
+        rev = v.get('ttm_rev')
+        extra = ''
+        if rev:
+            extra += '、营收约%.0f亿' % rev
+        if v.get('ps'):
+            extra += '、PS约%.1f倍' % v['ps']
+        npv = v.get('ttm_np')
+        if isinstance(npv, (int, float)) and npv < 0:
+            fin_txt = ('滚动归母<b style="color:#ff8787;">亏损约%.2f亿</b>'
+                       '（%s报告期，归母同比%s）' % (-npv, date or '最新', yoy_txt))
+        else:
+            fin_txt = ('行情 PE 为负（滚动口径仍亏损），财报明细这档暂未取全；'
+                       '归母同比%s' % yoy_txt)
+        body = (
+            '<div>%s%s；PB约%.1f倍。</div>'
+            '<div style="margin-top:2px;color:#e9ecef;">%s</div>'
+            % (fin_txt, extra, v.get('pb') or 0, v['verdict']))
+    else:
+        ttm, sh = v['ttm_np'], v['shares']
+        # 增速调整已反映在价位里；市值=价×股本，反推展示更稳
+        lo_mc, hi_mc = v['lo_p'] * sh, v['hi_p'] * sh
+        body = (
+            '<div>滚动归母约<b style="color:#fff;">%.1f亿</b>（%s报告期，归母同比%s），'
+            '总股本%.2f亿股；按合理PE <b style="color:#ffd43b;">%.0f~%.0f倍</b>估算，'
+            '对应市值约%.0f~%.0f亿，折成股价<b style="color:#ffd43b;">约%.1f~%.1f元</b>。</div>'
+            '<div style="margin-top:2px;">悲观 <b style="color:#ffa94d;">%.1f元</b>（%s）；'
+            '乐观 <b style="color:#69db7c;">%.1f元</b>（需增长或景气继续兑现，不是承诺）。</div>'
+            '<div style="margin-top:2px;">现价 <b style="color:#fff;">%.2f元</b>'
+            '＝PE约%.0f倍/PB %.1f倍；<span style="color:%s;font-weight:700;">%s</span></div>'
+            % (ttm, date or '最新', yoy_txt, sh,
+               v['lo_p'] * sh / ttm, v['hi_p'] * sh / ttm, lo_mc, hi_mc,
+               v['lo_p'], v['hi_p'], v['bear_p'], v.get('bear_note') or '保守倍数',
+               v['bull_p'], v['price'], v.get('pe') or 0, v.get('pb') or 0, col, v['verdict']))
+        extra = []
+        if v.get('adj'):
+            extra.append(v['adj'])
+        if v.get('cyc_top'):
+            extra.append('周期提示：高利润＋低PE＋高ROE多为商品景气高位特征，顶部利润不能线性外推。')
+        if v.get('thin_note'):
+            extra.append(v['thin_note'])
+        if extra:
+            body += '<div style="margin-top:2px;color:#868e96;font-size:10px;line-height:1.6;">' + ' '.join(extra) + '</div>'
+
+    return (
+        '<div style="background:#241d12;border:1px solid #4a3520;border-radius:7px;padding:5px 8px;margin-top:4px;">'
+        '<div style="font-size:11px;font-weight:800;color:#ffd43b;margin-bottom:1px;">%s</div>'
+        '<div style="font-size:10.5px;color:#d8dee9;line-height:1.7;">%s</div>'
+        '<div style="font-size:9.5px;color:#6b7280;line-height:1.5;margin-top:2px;">'
+        '利润为东财最新季报+TTM真实值，PE/PB/市值为实时行情；合理倍数是按行业属性与增速的经验框架，'
+        '属粗略测算，不是目标价或买卖建议。</div></div>' % (head, body))
+
+
+def _ix_value_card(it, q, v):
+    pct = (q or {}).get('pct') or 0.0
+    pct_html = ('<b style="color:%s;">%+.2f%%</b>' % (RED if pct >= 0 else GREEN, pct)) if q else ''
+    zone = _ix_cap_zone((q or {}).get('lt'))
+    bits = [zone] if zone else []
+    if q:
+        bits.append('量比%.1f' % (q.get('lb') or 0))
+        bits.append('换手%.1f%%' % (q.get('hs') or 0))
+        lim, last = q.get('lim'), q.get('last')
+        if lim and last and last >= lim - 0.011:
+            state = '当前封在涨停价'
+        elif pct is not None:
+            state = '当前涨幅%+.1f%%' % pct
+        else:
+            state = '盘口状态待确认'
+    else:
+        state = '行情待取'
+    biz_col = '#ffa94d' if it['bkind'] == 'risk' else ('#a5d8ff' if it['bkind'] == 'ev' else '#ced4da')
+    own_html = ('<div style="font-size:10.5px;color:#b2f2bb;line-height:1.6;margin-top:2px;">'
+                '今日消息：%s</div>' % it['own_news']) if it.get('own_news') else ''
+    badge = ('%d板' % it['cn']) if it['cn'] >= 2 else (it.get('tag') or ('涨停' if it['cn'] >= 1 else '未板'))
+    return (
+        '<div style="background:#1a2230;border-left:3px solid #ff922b;border-radius:8px;padding:6px 9px;margin:5px 0;">'
+        '<div style="font-size:12.5px;font-weight:800;color:#fff;">%s '
+        '<span style="color:#868e96;font-size:10.5px;font-weight:400;">%s</span> %s '
+        '<span style="font-size:10px;color:#66d9e8;border:1px solid #2b6b78;border-radius:4px;padding:0 4px;">%s</span>'
+        '<span style="float:right;font-size:10.5px;color:#c596ff;">%s</span></div>'
+        '%s'
+        '<div style="font-size:10.5px;color:%s;line-height:1.65;margin-top:2px;">证据/商业价值：%s</div>'
+        '%s'
+        '<div style="font-size:10px;color:#868e96;line-height:1.6;margin-top:3px;">%s｜%s</div>'
+        '</div>'
+        % (it['name'], it['code'], pct_html, it['role'], badge,
+           own_html, biz_col, it['biz'], _ix_val_block(it, v),
+           '、'.join(b for b in bits if b) or '量价待取', state))
+
+
+def _ix_value_compare_html(items, vmap, peers):
+    if not items:
+        return ''
+    trs = []
+    for it in items:
+        v = (vmap or {}).get(it['code']) or {}
+        qpe, pb = v.get('pe'), v.get('pb')
+        if v.get('mode') == 'loss':
+            pe_txt = '<span style="color:#ff8787;">亏损</span>'
+        elif isinstance(qpe, (int, float)) and qpe > 0:
+            pe_txt = '%.0f' % qpe
+        else:
+            pe_txt = '—'
+        yoy = v.get('yoy')
+        if isinstance(yoy, (int, float)):
+            yc = RED if yoy >= 0 else GREEN
+            yoy_txt = '<b style="color:%s;">%+.0f%%</b>' % (yc, yoy)
+        else:
+            yoy_txt = '—'
+        vkey = v.get('vkey', 'nodata')
+        vtxt = _IX_VSHORT.get(vkey, '—')
+        vc = _IX_VCOL.get(vkey, '#868e96')
+        trs.append(
+            '<tr>'
+            '<td style="padding:2px 5px;white-space:nowrap;color:#fff;font-weight:700;">%s'
+            '<span style="color:#66d9e8;font-weight:400;font-size:9px;"> %s</span></td>'
+            '<td style="padding:2px 5px;text-align:right;">%.2f</td>'
+            '<td style="padding:2px 5px;text-align:right;">%.0f</td>'
+            '<td style="padding:2px 5px;text-align:right;">%s</td>'
+            '<td style="padding:2px 5px;text-align:right;">%.1f</td>'
+            '<td style="padding:2px 5px;text-align:right;">%s</td>'
+            '<td style="padding:2px 5px;white-space:nowrap;color:%s;font-weight:700;">%s</td>'
+            '</tr>'
+            % (it['name'], it['role'], v.get('price') or 0, v.get('mcap') or 0,
+               pe_txt, v.get('pb') or 0, yoy_txt, vc, vtxt))
+    p = peers or {}
+    peer_txt = ''
+    if p.get('n'):
+        peer_txt = ('同线 %d 只成分里，盈利股 PE 中位约 <b style="color:#ffd43b;">%.0f倍</b>、'
+                    'PB 中位约 <b style="color:#ffd43b;">%.1f倍</b>，亏损 %d 只。'
+                    '情绪高位的行业中位本身偏贵，只能当市场偏好参照，不是安全边际。'
+                    % (p['n'], p['pe_med'] or 0, p['pb_med'] or 0, p.get('loss') or 0)) \
+            if p.get('pe_med') else \
+            ('同线 %d 只里亏损 %d 只、PB 中位约 %.1f 倍，多数没有当期盈利，PE 锚失效，'
+             '只能比 PB/PS、订单与现金消耗。' % (p['n'], p.get('loss') or 0, p['pb_med'] or 0))
+    example = _ix_val_example(items, vmap)
+    return (
+        '<div style="margin-top:7px;border:1px solid #2a3340;border-radius:8px;padding:5px 8px;">'
+        '<div style="font-size:11px;font-weight:800;color:#74c0fc;margin-bottom:2px;">同线估值对比（真实财报+实时行情）</div>'
+        '<table style="border-collapse:collapse;font-size:10px;color:#ced4da;width:100%%;">'
+        '<thead><tr style="color:#868e96;">'
+        '<th style="text-align:left;padding:2px 5px;font-weight:400;">个股/角色</th>'
+        '<th style="text-align:right;font-weight:400;">现价</th>'
+        '<th style="text-align:right;font-weight:400;">市值亿</th>'
+        '<th style="text-align:right;font-weight:400;">PE</th>'
+        '<th style="text-align:right;font-weight:400;">PB</th>'
+        '<th style="text-align:right;font-weight:400;">利润同比</th>'
+        '<th style="text-align:left;font-weight:400;">估值结论</th>'
+        '</tr></thead><tbody>%s</tbody></table>'
+        '<div style="font-size:10px;color:#9aa4b2;line-height:1.65;margin-top:3px;">%s</div>'
+        '%s</div>' % (''.join(trs), peer_txt, example))
+
+
+def _ix_value_html(items, qmap, vmap, peers):
+    if not items:
+        return ''
+    cards = ''.join(_ix_value_card(it, (qmap or {}).get(it['code']),
+                                   (vmap or {}).get(it['code'])) for it in items)
+    table = _ix_value_compare_html(items, vmap, peers)
+    return (
+        '<div style="font-size:12px;color:#74c0fc;font-weight:700;margin:11px 0 2px;">'
+        '涨停核心：真实业绩、估值账与同线对比（行业需求见上方涨因）</div>'
+        + cards + table
+        + '<div style="font-size:9.5px;color:#6b7280;line-height:1.6;margin-top:4px;">'
+          '口径：归母净利/营收/ROE 来自东财最新定期报告并计算 TTM，PE(TTM)/PB/总市值为腾讯实时字段；'
+          '合理价为经验倍数情景测算，非盈利预测、非目标价；涨停股不追高，是否买卖结合自身仓位与风险承受力。</div>')
+
+
+# ===================== idx30 第四轮：现价反推定价（2026-12-31 午，替代正向PE带模板） =====================
+# 思路：不拍“合理价”硬套，而是从当前市值/现价倒推——市场已提前兑现多少利润、
+# 多少营收、几年增长；再用真实营收/利润/净利率/历史年度利润与需求证据判断能不能接上。
+# 下列倍数/净利率是公开经验情景假设，不是盈利预测或目标价。
+_IX_EXIT_PE = {  # 盈利股：正常退出PE, 情绪高位退出PE
+    'cyclical': (10, 15), 'mfg': (18, 30), 'tech': (30, 50),
+    'consumer': (22, 38), 'value': (8, 13), 'other': (18, 30)}
+_IX_MATURE_NM = {  # 亏损/微利股：成熟态可达到的净利率（保守, 乐观）
+    'cyclical': (8.0, 13.0), 'mfg': (5.0, 9.0), 'tech': (8.0, 15.0),
+    'consumer': (8.0, 13.0), 'value': (10.0, 18.0), 'other': (5.0, 10.0)}
+_IX_LOSS_PE = {  # 亏损股成熟后给的PE（保守, 乐观）
+    'cyclical': (9, 14), 'mfg': (15, 22), 'tech': (25, 35),
+    'consumer': (20, 30), 'value': (8, 12), 'other': (15, 22)}
+_IX_MOOD_PS = {  # 亏损/微利/题材股情绪期市场愿给的营收PS区间（保守, 情绪上沿），公开经验假设
+    'cyclical': (1.0, 2.0), 'mfg': (2.0, 3.5), 'tech': (5.0, 9.0),
+    'consumer': (2.5, 4.5), 'value': (0.8, 1.5), 'other': (2.0, 3.5)}
+
+
+def _ix_fmt(v, nd=1, suffix=''):
+    try:
+        if v is None:
+            return '—'
+        return ('%.' + str(nd) + 'f') % float(v) + suffix
+    except Exception:
+        return '—'
+
+
+def _ix_reverse(code, q, fin, line):
+    """从现价/市值反推隐含预期。kind: loss/thin/cyc/down/grow/normal/nodata。纯函数。"""
+    q, fin = q or {}, fin or {}
+    sec = _ix_val_sector(line)
+    price = float(q.get('last') or 0)
+    mcap = float(q.get('mcap') or 0)
+    pb = float(q.get('pb') or 0)
+    pe_q = float(q.get('pe') or 0)
+    shares = (mcap / price) if price > 0 else 0.0
+    ttm, rev = fin.get('ttm_np'), fin.get('ttm_rev')
+    yoy, ryoy, roe, nm = fin.get('yoy'), fin.get('rev_yoy'), fin.get('roe'), fin.get('nm')
+    fy, fy_year, fylist = fin.get('fy_np'), fin.get('fy_year'), fin.get('fy_list') or []
+    r = {'code': code, 'sector': sec, 'price': price, 'mcap': mcap, 'pb': pb, 'shares': shares,
+         'pe': None, 'ps': None, 'ttm_np': ttm, 'ttm_rev': rev, 'yoy': yoy, 'rev_yoy': ryoy,
+         'roe': roe, 'nm': nm, 'fy_np': fy, 'fy_year': fy_year, 'fy_list': fylist,
+         'date': fin.get('date'), 'kind': 'nodata', 'g': None,
+         'pe_c': _IX_EXIT_PE[sec][0], 'pe_h': _IX_EXIT_PE[sec][1],
+         'req_c': None, 'req_h': None, 'k_c': None, 'k_h': None,
+         'years_c': None, 'years_h': None, 'bear_p': None, 'anchor_p': None, 'bull_p': None,
+         'pe_fy': None, 'rev_mult': None, 'need_nm': None, 'nm_a': None, 'nm_b': None, 'pe_e': None}
+    if price <= 0 or mcap <= 0:
+        return r
+    if ttm is None and pe_q > 0:
+        ttm = mcap / pe_q
+        r['ttm_np'] = ttm
+    if rev and rev > 0:
+        r['ps'] = mcap / rev
+    r['pe'] = (mcap / ttm) if (ttm and ttm > 0) else (pe_q if pe_q > 0 else None)
+
+    # —— 亏损：PE 失效，用 PS＋成熟净利率/PE 反推需要多大营收、多高净利率 ——
+    if (ttm is not None and ttm <= 0) or (ttm is None and pe_q < 0):
+        r['kind'] = 'loss'
+        nma, nmb = _IX_MATURE_NM[sec]
+        pe_e = _IX_LOSS_PE[sec][1]
+        req_np = mcap / pe_e
+        r.update(nm_a=nma, nm_b=nmb, pe_e=pe_e, req_c=req_np, rev_big=False)
+        if rev and rev > 0:
+            r['need_nm'] = req_np / rev * 100.0
+            r['rev_mult'] = (req_np / (nma / 100.0)) / rev
+            # 营收体量本身已够（不足1.5倍）时，矛盾在盈利能力而非收入规模
+            r['rev_big'] = r['rev_mult'] >= 1.5
+        return r
+
+    if not ttm or ttm <= 0:
+        return r
+
+    pe_c, pe_h = _IX_EXIT_PE[sec]
+    r['req_c'] = mcap / pe_c
+    r['req_h'] = mcap / pe_h
+    r['k_c'] = r['req_c'] / ttm
+    r['k_h'] = r['req_h'] / ttm
+    _bear_pe, lo_pe, hi_pe, bull_pe = _IX_PE_BAND[sec][:4]
+    if shares > 0:
+        r['bear_p'] = ttm * lo_pe / shares
+        r['anchor_p'] = ttm * (lo_pe + hi_pe) / 2.0 / shares
+        r['bull_p'] = ttm * bull_pe / shares
+
+    # —— 周期顶部：高利润+低PE+高ROE，用完整年度正常化利润对照 ——
+    is_cyc = (sec == 'cyclical' and isinstance(yoy, (int, float)) and yoy > 50
+              and (r['pe'] or 99) < 13 and isinstance(roe, (int, float)) and roe > 12)
+    if is_cyc:
+        r['kind'] = 'cyc'
+        if fy and fy > 0:
+            r['pe_fy'] = mcap / fy
+            # 周期锚用正常化完整年度利润×中性PE（悲观倍数~中性上沿），不能用顶部 TTM；顶部口径仅作高位对照
+            if shares > 0:
+                r['norm_pe'] = (_bear_pe, hi_pe)
+                r['norm_lo_p'] = fy * _bear_pe / shares
+                r['norm_hi_p'] = fy * hi_pe / shares
+        return r
+
+    # —— 利润下滑/增收不增利：负增长不外推年限，先看盈利拐点与上一完整年度 ——
+    if isinstance(yoy, (int, float)) and yoy < 0:
+        r['kind'] = 'down'
+        if fy and fy > 0:
+            r['pe_fy'] = mcap / fy
+        return r
+
+    # —— 增长/普通：优先用营收增速（代表需求与份额，不易被低基数/降本扭曲）外推 ——
+    g = None
+    if isinstance(ryoy, (int, float)) and ryoy > 0:
+        g = float(ryoy)
+    elif isinstance(yoy, (int, float)) and yoy > 0:
+        g = min(float(yoy), 40.0)
+    r['g'] = g
+    if g and g > 0:
+        import math
+        lg = math.log(1.0 + g / 100.0)
+        r['years_c'] = max(0.0, math.log(r['k_c']) / lg) if r['k_c'] > 1 else 0.0
+        r['years_h'] = max(0.0, math.log(r['k_h']) / lg) if r['k_h'] > 1 else 0.0
+
+    thin = ttm < 0.3 or (nm is not None and 0 <= nm < 2.0)
+    if thin:
+        r['kind'] = 'thin'
+    elif isinstance(yoy, (int, float)) and yoy >= 30 and isinstance(ryoy, (int, float)) and ryoy >= 15:
+        r['kind'] = 'grow'
+    else:
+        r['kind'] = 'normal'
+    return r
+
+
+def _ix_price_anchors(v):
+    """在 _ix_reverse 结果上给两个位置（情景标尺，非目标价/买卖指令）：
+    价值位=业绩或正常化利润能接住的区间（退潮回归方向）；
+    情绪位=题材发酵/高景气维持时资金按情绪倍数给的区间。返回新 dict，数据不足为空。"""
+    if not v or v.get('kind') in (None, 'nodata'):
+        return {}
+    price, sh = v.get('price') or 0, v.get('shares') or 0
+    sec, kind = v.get('sector') or 'other', v.get('kind')
+    if price <= 0 or sh <= 0:
+        return {}
+    ttm, rev, fy = v.get('ttm_np'), v.get('ttm_rev'), v.get('fy_np')
+    pe_c, pe_h = _IX_EXIT_PE[sec]
+    _bear, lo_pe, hi_pe = _IX_PE_BAND[sec][0], _IX_PE_BAND[sec][1], _IX_PE_BAND[sec][2]
+    out = {'val_lo': None, 'val_hi': None, 'mood_lo': None, 'mood_hi': None,
+           'val_basis': '', 'mood_basis': '', 'zone': '', 'zone_txt': '', 'zone_col': '#adb5bd'}
+    thin = False   # 微利：净利率<1% 或 PE>200，当期利润锚失真，转营收正常化口径
+
+    if kind == 'loss':
+        nma, nmb = _IX_MATURE_NM[sec]
+        plo, phi = _IX_LOSS_PE[sec]
+        if rev and rev > 0:
+            out['val_lo'] = rev * nma / 100.0 * plo / sh
+            out['val_hi'] = rev * nmb / 100.0 * phi / sh
+            out['val_basis'] = ('按现有营收%.0f亿做到成熟净利率%.0f%%~%.0f%%、给%.0f~%.0f倍PE'
+                                '（未计营收增长，且要先真正扭亏）' % (rev, nma, nmb, plo, phi))
+            pslo, pshi = _IX_MOOD_PS[sec]
+            out['mood_lo'] = rev * pslo / sh
+            out['mood_hi'] = rev * pshi / sh
+            out['mood_basis'] = '题材情绪期按营收给%.1f~%.1f倍PS（当前PS约%.1f倍）' % (
+                pslo, pshi, v.get('ps') or 0)
+    elif kind == 'cyc':
+        if fy and fy > 0:
+            out['val_lo'] = fy * _bear / sh
+            out['val_hi'] = fy * hi_pe / sh
+            out['val_basis'] = '按正常年份归母%.1f亿、%.0f~%.0f倍PE（价格回落后的周期口径）' % (
+                fy, _bear, hi_pe)
+        if ttm and ttm > 0:
+            # 周期高利润时市场反而压缩PE，顶部情形用低倍数，不能拿顶部利润×成长高PE
+            out['mood_lo'] = ttm * lo_pe / sh
+            out['mood_hi'] = ttm * _bear / sh
+            out['mood_basis'] = '商品高价全年维持、顶部TTM %.1f亿给%.0f~%.0f倍的高位情形（不能当永续）' % (
+                ttm, lo_pe, _bear)
+    elif ttm and 0 < ttm < 0.3 and rev and rev > 0:
+        # 利润绝对额极小（归母不足0.3亿，PE 基本失效）才用营收恢复口径：
+        # 价值位按“现有营收恢复到成熟净利率”的正常化盈利，情绪位用营收 PS，与亏损股同一套保守框架。
+        # 有规模的薄利正利润股（营收百亿、归母1~2亿、净利率约1%的代工/集成，含利润下滑）不走这里：
+        # 低净利率多是其商业模式常态，假设跳到成熟净利率上沿再乘高恢复PE会双重乐观、锚虚高，
+        # 交给下面的当期PE/下滑口径，用已实现利润定价。
+        thin = True
+        nma, nmb = _IX_MATURE_NM[sec]
+        plo, phi = _IX_LOSS_PE[sec]
+        out['val_lo'] = rev * nma / 100.0 * plo / sh
+        out['val_hi'] = rev * nmb / 100.0 * phi / sh
+        out['val_basis'] = ('当期净利率仅%.1f%%、PE失真，按现有营收%.0f亿恢复到%.0f%%~%.0f%%成熟净利率、给%.0f~%.0f倍PE'
+                            '（未计营收增长，且要看到利润率真实修复）'
+                            % (v.get('nm') or 0, rev, nma, nmb, plo, phi))
+        pslo, pshi = _IX_MOOD_PS[sec]
+        out['mood_lo'] = rev * pslo / sh
+        out['mood_hi'] = rev * pshi / sh
+        out['mood_basis'] = '题材情绪期按营收给%.1f~%.1f倍PS（当前PS约%.1f倍）' % (
+            pslo, pshi, v.get('ps') or 0)
+    elif ttm and ttm > 0:
+        mid_pe = (pe_c + pe_h) / 2.0
+        out['val_lo'] = ttm * pe_c / sh
+        out['val_hi'] = ttm * mid_pe / sh
+        out['val_basis'] = '按滚动归母%.1f亿、正常%.0f~%.0f倍PE' % (ttm, pe_c, mid_pe)
+        out['mood_lo'] = ttm * mid_pe / sh
+        out['mood_hi'] = ttm * pe_h / sh
+        out['mood_basis'] = '情绪发酵给%.0f~%.0f倍PE（板块风险偏好上沿；利润下滑时未假设回升）' % (
+            mid_pe, pe_h)
+
+    vl, vh, mh = out['val_lo'], out['val_hi'], out['mood_hi']
+    if vl and vh and mh:
+        if price > mh * 1.02:
+            out['zone'], out['zone_col'] = 'over', '#ff8787'
+            if kind == 'loss':
+                out['zone_txt'] = '现价已越过情绪PS上沿，全靠订单/政策预期与资金接力，没有盈利底，退潮时向下空间大。'
+            elif thin:
+                out['zone_txt'] = '当期利润薄到几乎没有PE支撑，现价已越过按营收和成熟盈利能力测算的情绪上沿；利润率不修复，退潮时缺少业绩底。'
+            elif kind == 'cyc':
+                out['zone_txt'] = '现价已在顶部高价格情形之上，押的是商品继续超预期；价格或利润环比一转弱，容易向正常年份价值位回归。'
+            else:
+                out['zone_txt'] = '现价已越过情绪上沿，把更久的增长和更热的情绪都提前打满，追高性价比差。'
+        elif price > vh:
+            out['zone'], out['zone_col'] = 'ahead', '#ffa94d'
+            if kind == 'cyc':
+                out['zone_txt'] = '在正常化价值位之上、顶部高价格情形之内，市场在赌商品高价维持；盯价格、产量与利润环比。'
+            elif kind == 'loss' or thin:
+                out['zone_txt'] = '在“成熟盈利”宽口径价值位之上、当期情绪PS区间内，炒的是扭亏/利润率修复与订单预期，兑现不了就靠情绪退潮杀估值。'
+            else:
+                out['zone_txt'] = '在业绩价值位之上、情绪区间内，已在提前炒预期；能否站住看订单/增速兑现和板块情绪。'
+        elif price >= vl * 0.98:
+            out['zone'], out['zone_col'] = 'in', '#69db7c'
+            if kind == 'loss' or thin:
+                out['zone_txt'] = '按“成熟盈利后”的宽口径落在价值区间，但当期盈利很薄或仍亏损，这个位置要等扭亏和净利率兑现，不是近期硬支撑。'
+            else:
+                out['zone_txt'] = '处在当期业绩能对照的价值区间内，估值不算悬空；短线仍随板块情绪波动。'
+        else:
+            out['zone'], out['zone_col'] = 'below', '#74c0fc'
+            if kind == 'cyc':
+                out['zone_txt'] = '低于正常年份价值位，往往是市场担心商品价格/利润已见顶，先核对价格与利润环比，别当便宜捡。'
+            elif kind == 'down':
+                out['zone_txt'] = '低于当期保守价值位，通常对应利润下滑或行业被抛弃，需等利润率/同比拐点，小心价值陷阱。'
+            else:
+                out['zone_txt'] = '低于保守价值位，要么有未反映的下滑/利空，要么市场没给情绪，先查财报趋势与公告再谈修复。'
+    return out
+
+
+def _ix_anchor_html(v):
+    """价值位/情绪位双锚紧凑组件；无数据返回 ''。"""
+    a = _ix_price_anchors(v)
+    if not a or not a.get('val_lo'):
+        return ''
+
+    def rng(lo, hi):
+        return ('%.1f~%.1f元' % (lo, hi)) if (lo and hi) else '—'
+
+    return (
+        '<div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap;">'
+        '<div style="flex:1;min-width:150px;background:#16233a;border:1px solid #24405f;border-radius:7px;padding:4px 8px;">'
+        '<div style="font-size:11px;font-weight:800;color:#74c0fc;">🧊 价值位置 <span style="white-space:nowrap;">%s</span></div>'
+        '<div style="font-size:9.5px;color:#9aa4b2;line-height:1.55;margin-top:1px;">%s</div></div>'
+        '<div style="flex:1;min-width:150px;background:#2a1d12;border:1px solid #5a3d1e;border-radius:7px;padding:4px 8px;">'
+        '<div style="font-size:11px;font-weight:800;color:#ffa94d;">🔥 炒作/情绪位置 <span style="white-space:nowrap;">%s</span></div>'
+        '<div style="font-size:9.5px;color:#b8a890;line-height:1.55;margin-top:1px;">%s</div></div>'
+        '</div>'
+        '<div style="font-size:10.5px;line-height:1.6;margin-top:3px;color:%s;">'
+        '<b>现价%.2f元：</b>%s'
+        '<span style="color:#6b7280;">（情景标尺，不是目标价、也不是买卖指令）</span></div>'
+        % (rng(a['val_lo'], a['val_hi']), a['val_basis'],
+           rng(a['mood_lo'], a['mood_hi']), a['mood_basis'],
+           a['zone_col'], v.get('price') or 0, a['zone_txt']))
+
+
+def _ix_yoy_word(v, kind):
+    """同比列：亏损时正号多为减亏，不显示成增长。"""
+    yoy = (v or {}).get('yoy')
+    if kind == 'loss':
+        if isinstance(yoy, (int, float)):
+            return ('减亏', '#ff8787') if yoy >= 0 else ('增亏', '#69db7c')
+        return '—', '#868e96'
+    if isinstance(yoy, (int, float)):
+        return ('%+.0f%%' % yoy), (RED if yoy >= 0 else GREEN)
+    return '—', '#868e96'
+
+
+def _ix_rev_chain(it, v):
+    """反推主链 2-4 句（真实数字），返回 html。"""
+    k = v.get('kind')
+    name = it.get('name') or ''
+    line = it.get('line') or ''
+    ttm, rev = v.get('ttm_np'), v.get('ttm_rev')
+    yoy, ryoy, roe, nm = v.get('yoy'), v.get('rev_yoy'), v.get('roe'), v.get('nm')
+    pe, ps, pb, mc = v.get('pe'), v.get('ps'), v.get('pb'), v.get('mcap')
+    sh = v.get('shares') or 0
+    L = []
+
+    def yt(x):
+        return ('%+.0f%%' % x) if isinstance(x, (int, float)) else '未披露'
+
+    if k == 'loss':
+        np_txt = ('滚动亏损约<b style="color:#ff8787;">%.2f亿</b>' % (-ttm)) if isinstance(ttm, (int, float)) and ttm < 0 \
+            else '滚动利润仍为负'
+        L.append('现价%.2f元、市值<b style="color:#fff;">%.0f亿</b>，%s，PE 失效；'
+                 '营收约%s亿、PS约<b style="color:#ffd43b;">%.1f倍</b>、PB约%.1f倍。'
+                 % (v['price'], mc, np_txt, _ix_fmt(rev, 1), ps or 0, pb or 0))
+        if v.get('rev_mult') and v.get('rev_big'):
+            L.append('反推：就算成熟后做到 %.0f%%~%.0f%% 净利率、给 %.0f 倍乐观PE，要接住当前市值也得年赚约 '
+                      '<b style="color:#ffd43b;">%.1f亿</b>；按保守 %.0f%% 净利率倒推，需要营收约 %.0f 亿'
+                      '（现在 %s 亿的 <b style="color:#ffa94d;">%.1f 倍</b>），并且真正扭亏——收入体量还差得远。'
+                      % (v['nm_a'], v['nm_b'], v['pe_e'], v['req_c'], v['nm_a'],
+                         v['req_c'] / (v['nm_a'] / 100.0), _ix_fmt(rev, 1), v['rev_mult']))
+        elif v.get('need_nm'):
+            L.append('反推：公司营收已有约 %s 亿、收入规模不算小，缺的不是收入故事而是盈利能力。'
+                      '按成熟 %.0f%%~%.0f%% 净利率、%.0f 倍乐观PE，要接住当前市值需年赚约 '
+                      '<b style="color:#ffd43b;">%.1f亿</b>，相当于在现有营收上把净利率从亏损提到约 '
+                      '<b style="color:#ffa94d;">%.0f%%</b> 并真正扭亏（当前还在亏）；先看毛利率、费用率和归母同比的拐点。'
+                      % (_ix_fmt(rev, 1), v['nm_a'], v['nm_b'], v['pe_e'], v['req_c'], v['need_nm']))
+        L.append('当期没有盈利安全垫，买的是%s订单、政策与题材从0到1的预期，属期权式定价；'
+                 '营收不放大、亏损不收窄，情绪退潮时没有 PE 底。' % (line or '该方向'))
+    elif k == 'cyc':
+        L.append('TTM 归母 <b style="color:#fff;">%.1f亿</b>（同比%s、ROE约%s%%），PE仅约%.0f倍、PB %.1f倍——'
+                 '这是商品高价下的周期顶部特征，<b style="color:#ffa94d;">低PE不等于便宜</b>。'
+                 % (ttm, yt(yoy), _ix_fmt(roe, 0), pe or 0, pb or 0))
+        if v.get('pe_fy') and v.get('fy_np'):
+            L.append('上一完整年度（%s年）价格回落后归母约 %.1f亿，按它算 PE 约 <b style="color:#ffd43b;">%.0f倍</b>；'
+                     '当前市值相当于假设高价格、高盈利能维持，而不是按顶部利润永续。'
+                     % (v.get('fy_year'), v['fy_np'], v['pe_fy']))
+        if v.get('norm_lo_p') and v.get('norm_hi_p'):
+            L.append('正常年份利润按周期回落倍数、顶部TTM利润只配低倍数，两个价格区间统一在下方'
+                     '<b style="color:#74c0fc;">价值位置/情绪位置</b>里算；周期股不能把顶部利润当永续。')
+    elif k == 'down':
+        diverge = (isinstance(ryoy, (int, float)) and ryoy > 0 and isinstance(yoy, (int, float)) and yoy < 0)
+        if diverge:
+            mid = '营收同比%s还在增、归母同比%s反而降，是典型<b style="color:#ffa94d;">增收不增利</b>，' \
+                  '降价、成本或费用在吃利润，规模没变成利润；' % (yt(ryoy), yt(yoy))
+        else:
+            mid = '最新季报归母同比%s、营收同比%s，利润处在下滑通道；' % (yt(yoy), yt(ryoy))
+        L.append('TTM 归母 <b style="color:#fff;">%.1f亿</b>、净利率约%s%%、PE约%.0f倍。%s'
+                 % (ttm, _ix_fmt(nm, 1), pe or 0, mid))
+        if v.get('k_c'):
+            L.append('反推：按行业正常 %d 倍PE，当前市值需要年赚约 <b style="color:#ffd43b;">%.1f亿</b>'
+                     '（现在的 <b style="color:#ffa94d;">%.1f 倍</b>）；利润还在下滑时不能按增长外推年限，'
+                     '得先看到毛利率和归母同比的拐点。'
+                     % (v['pe_c'], v['req_c'], v['k_c']))
+        if v.get('pe_fy') and v.get('fy_np'):
+            L.append('上一完整年度（%s年）赚 %.1f亿，对应当前市值 PE 仍约 %.0f倍。'
+                     % (v.get('fy_year'), v['fy_np'], v['pe_fy']))
+        if v.get('anchor_p'):
+            L.append('按当期下滑利润折算的价值区间与情绪区间见下方双锚；利润率/同比拐点没出现前，'
+                     '价值位只是退潮参照，不是跌了就有支撑的承诺。')
+    else:
+        # grow / normal / thin
+        extra = ''
+        if k == 'thin':
+            extra = '滚动利润不足0.3亿或净利率低于2%%，PE被微利放大、参考意义弱，应结合PS（约%s倍）和营收看；' % _ix_fmt(ps, 1)
+        if k == 'grow':
+            head = 'TTM 归母 <b style="color:#fff;">%.1f亿</b>（同比%s）、营收约%.0f亿（同比%s），' \
+                   '收入和利润一起增、净利率约%s%%，是这批里少数有增长兑现的。' \
+                   % (ttm, yt(yoy), rev or 0, yt(ryoy), _ix_fmt(nm, 1))
+        else:
+            head = 'TTM 归母 <b style="color:#fff;">%.1f亿</b>（同比%s）、营收同比%s、净利率约%s%%、PE约%.0f倍。' \
+                   % (ttm, yt(yoy), yt(ryoy), _ix_fmt(nm, 1), pe or 0)
+        L.append(head + extra)
+        if v.get('k_c'):
+            yr = ''
+            if v.get('years_c') is not None and v.get('g'):
+                if v['years_c'] <= 0.2:
+                    yr = '当期利润已能覆盖、不需增长追赶'
+                else:
+                    yr = ('若营收保持约%.0f%%增长（假设利润率不大变），约需 <b style="color:#ffa94d;">%.0f年</b> 才追上'
+                          % (v['g'], v['years_c']))
+            L.append('反推：按正常 %d 倍PE，当前市值隐含年赚约 <b style="color:#ffd43b;">%.1f亿</b>'
+                     '（现在的 %.1f 倍）%s；按情绪高位 %d 倍也需 %.1f亿（%.1f倍%s）。'
+                     % (v['pe_c'], v['req_c'], v['k_c'],
+                        ('，' + yr) if yr and v['years_c'] > 0.2 else ('，' + yr if yr else ''),
+                        v['pe_h'], v['req_h'], v['k_h'] or 0,
+                        ('、约%.0f年' % v['years_h']) if v.get('years_h') and v['years_h'] > 0.2 else ''))
+        if v.get('anchor_p'):
+            L.append('当期利润对应的价值区间与情绪区间见下方双锚；短线现价主要由增速预期和板块情绪决定，'
+                     '这两个区间只用来判断退潮时的业绩支撑与情绪空间，不是买卖指令。')
+    return ''.join('<div style="margin-top:2px;">%s</div>' % x for x in L)
+
+
+def _ix_rev_signal(it, v):
+    """交易员定性 + 可验证信号（不给分时买点/止损）。"""
+    k = v.get('kind')
+    line = it.get('line') or '该方向'
+    if k == 'loss':
+        return ('定性：<b style="color:#ffa94d;">纯预期/期权定价，没有盈利锚</b>。'
+                '盯三件事——公告订单/中标有没有转成收入、季报亏损是否收窄、龙头封单与板块炸板率；'
+                '催化落空或高位炸板退潮，PS/PB 撑不住情绪，别用“会反弹”说服自己继续格局。')
+    if k == 'cyc':
+        return ('定性：<b style="color:#ffa94d;">赚商品涨价的周期钱，市场在赌高价格维持</b>。'
+                '盯商品价格、产量与分红、季报利润环比是否见顶；价格拐头或利润环比转弱，'
+                '个位数低PE往往是利润顶部而非便宜。')
+    if k == 'down':
+        return ('定性：<b style="color:#ffa94d;">股价跑在基本面前面，先等利润拐点</b>。'
+                '盯毛利率/归母同比是否止跌、订单能否真正转成利润；题材情绪还在时可强，'
+                '一旦炸板退潮叠加业绩下滑，容易估值和情绪一起杀。')
+    if k == 'grow':
+        yr = v.get('years_c')
+        if yr is not None and yr <= 3:
+            return ('定性：<b style="color:#69db7c;">增长能接上一段，但仍受板块情绪摆布</b>。'
+                    '盯营收/利润增速延续性、订单与产能落地；增速放缓或龙头炸板，估值会先收缩。')
+        return ('定性：<b style="color:#ffd43b;">有真实增长，但已提前数年兑现</b>。'
+                '盯后续季报能否持续超预期、订单转收入；一旦增速跟不上隐含年限，杀估值风险不小。')
+    if k == 'thin':
+        return ('定性：<b style="color:#ffd43b;">微利撑不起高市值，主要看收入扩张与利润率修复</b>。'
+                '盯营收增速、净利率拐点和订单落地，PE 高或低参考意义都不大。')
+    return ('定性：当期盈利与估值大体可对照，但短线仍随%s情绪和资金接力波动；'
+            '盯龙头封单、炸板率与主力资金是否转向。' % line)
+
+
+def _ix_rev_card(it, v):
+    q = None
+    # qmap 由调用方在 it['_q'] 传入（避免改签名过多）
+    q = it.get('_q') or {}
+    pct = q.get('pct') or 0.0
+    pct_html = ('<b style="color:%s;">%+.2f%%</b>' % (RED if pct >= 0 else GREEN, pct)) if q else ''
+    bits = [_ix_cap_zone(q.get('lt'))] if q else []
+    if q:
+        bits.append('量比%.1f' % (q.get('lb') or 0))
+        bits.append('换手%.1f%%' % (q.get('hs') or 0))
+        lim, last = q.get('lim'), q.get('last')
+        if lim and last and last >= lim - 0.011:
+            state = '当前封在涨停价'
+        else:
+            state = '当前涨幅%+.1f%%' % pct
+    else:
+        state = '盘口待取'
+    badge = ('%d板' % it['cn']) if it.get('cn', 0) >= 2 else (it.get('tag') or ('涨停' if it.get('cn', 0) >= 1 else '未板'))
+    own = ('<div style="font-size:10.5px;color:#b2f2bb;line-height:1.6;margin-top:2px;">'
+           '今日消息：%s</div>' % it['own_news']) if it.get('own_news') else ''
+    biz_col = '#ffa94d' if it.get('bkind') == 'risk' else ('#a5d8ff' if it.get('bkind') == 'ev' else '#ced4da')
+    biz_txt = it.get('biz') or '—'
+    # 周期资源股无公司自身订单公告时，兜底“资金情绪/没基本面”不准确：它有商品价格与板块β，换口径
+    if v and v.get('kind') == 'cyc' and it.get('bkind') == 'none':
+        biz_txt = '今日主要随商品价格与板块β上涨，未对应到公司新增订单/公告；周期股核心变量是价格、产量与分红，不按订单成长股估值。'
+    if not v or v.get('kind') == 'nodata':
+        chain = ('<div style="margin-top:2px;">实时行情或财报这档没取全，不硬算隐含预期；'
+                 '下方证据与消息仍可参考。</div>')
+        signal = '数据不全，不给估值结论。'
+        anchor_html = ''
+    else:
+        chain = _ix_rev_chain(it, v)
+        signal = _ix_rev_signal(it, v)
+        anchor_html = _ix_anchor_html(v)
+    return (
+        '<div style="background:#1a2230;border-left:3px solid #ff922b;border-radius:8px;padding:6px 9px;margin:5px 0;">'
+        '<div style="font-size:12.5px;font-weight:800;color:#fff;">%s '
+        '<span style="color:#868e96;font-size:10.5px;font-weight:400;">%s</span> %s '
+        '<span style="font-size:10px;color:#66d9e8;border:1px solid #2b6b78;border-radius:4px;padding:0 4px;">%s</span>'
+        '<span style="float:right;font-size:10.5px;color:#c596ff;">%s</span></div>'
+        '%s'
+        '<div style="background:#241d12;border:1px solid #4a3520;border-radius:7px;padding:5px 8px;margin-top:4px;">'
+        '<div style="font-size:11px;font-weight:800;color:#ffd43b;margin-bottom:1px;">🔍 现价反推：市场提前兑现了什么</div>'
+        '<div style="font-size:10.5px;color:#d8dee9;line-height:1.7;">%s</div></div>'
+        '%s'
+        '<div style="font-size:10.5px;color:%s;line-height:1.65;margin-top:3px;">证据/商业价值：%s</div>'
+        '<div style="font-size:10.5px;color:#e9ecef;line-height:1.7;margin-top:3px;'
+        'background:#1f2733;border-radius:6px;padding:4px 7px;">%s</div>'
+        '<div style="font-size:10px;color:#868e96;line-height:1.6;margin-top:3px;">%s｜%s</div>'
+        '</div>'
+        % (it['name'], it['code'], pct_html, it.get('role', ''), badge, own, chain,
+           anchor_html, biz_col, biz_txt, signal,
+           '、'.join(b for b in bits if b) or '量价待取', state))
+
+
+def _ix_rev_short(it, v):
+    """开门总结里的一只票短签（最硬的反推数字）。"""
+    n = it['name']
+    k = v.get('kind') if v else 'nodata'
+    if k == 'loss':
+        if v.get('rev_big'):
+            return '%s（PS%.1f倍，需营收×%.1f并扭亏）' % (n, v.get('ps') or 0, v.get('rev_mult') or 0)
+        if v.get('need_nm'):
+            return '%s（PS%.1f倍，收入不小，需净利率约%.0f%%扭亏）' % (n, v.get('ps') or 0, v['need_nm'])
+        return '%s（亏损·PE失效）' % n
+    if k == 'cyc':
+        return '%s（顶部PE%.0f倍，正常年份PE约%.0f倍）' % (n, v.get('pe') or 0, v.get('pe_fy') or 0)
+    if k == 'down':
+        return '%s（需年赚%.1f亿、×%.1f，利润%+.0f%%下滑）' % (
+            n, v.get('req_c') or 0, v.get('k_c') or 0, v.get('yoy') or 0)
+    if k == 'grow':
+        yr = ('约%.0f年' % v['years_c']) if v.get('years_c') is not None else '—'
+        return '%s（需%.1f亿、×%.1f，%s）' % (n, v.get('req_c') or 0, v.get('k_c') or 0, yr)
+    if k == 'thin':
+        return '%s（微利，需利润×%.1f或看PS）' % (n, v.get('k_c') or 0)
+    if k == 'normal':
+        if (v.get('k_c') or 0) <= 1.3:
+            return '%s（当期利润基本覆盖，PE%.0f倍）' % (n, v.get('pe') or 0)
+        yr = ('约%.0f年' % v['years_c']) if v.get('years_c') is not None else '多年'
+        return '%s（需×%.1f、%s，增速平平）' % (n, v.get('k_c') or 0, yr)
+    return n
+
+
+def _ix_rev_answer_html(items, rmap):
+    """开门直接回答：今天这批，谁有业绩、谁提前透支、谁是周期/纯预期。"""
+    buckets = {'grow': [], 'cover': [], 'ahead': [], 'down': [], 'cyc': [], 'loss': [], 'thin': []}
+    for it in items:
+        v = (rmap or {}).get(it['code']) or {}
+        k = v.get('kind')
+        if k == 'cyc':
+            buckets['cyc'].append((it, v))
+        elif k == 'loss':
+            buckets['loss'].append((it, v))
+        elif k == 'down':
+            buckets['down'].append((it, v))
+        elif k == 'thin':
+            buckets['thin'].append((it, v))
+        elif k == 'grow':
+            if v.get('years_c') is not None and v['years_c'] <= 3:
+                buckets['grow'].append((it, v))
+            else:
+                buckets['ahead'].append((it, v))
+        elif k == 'normal':
+            if (v.get('k_c') or 9) <= 1.3:
+                buckets['cover'].append((it, v))
+            else:
+                buckets['ahead'].append((it, v))
+
+    def join(lst):
+        return '；'.join(_ix_rev_short(it, v) for it, v in lst)
+
+    rows = []
+    if buckets['grow'] or buckets['cover']:
+        txt = join(buckets['grow'] + buckets['cover'])
+        rows.append('<div style="margin-top:3px;color:#b2f2bb;"><b>① 增长/盈利能接上一段：</b>%s。'
+                    '但这只是估值跟上，不等于短线不回调，需求真假看上方线级的[行业数据]/[消息]标签。</div>' % txt)
+    if buckets['ahead']:
+        rows.append('<div style="margin-top:3px;color:#ffd43b;"><b>② 有增长但提前兑现多年、或增速平平却给高预期：</b>%s。'
+                    '行业需求可能是真的，但股价已把后面几年提前走了，好行业不等于好价格。</div>' % join(buckets['ahead']))
+    if buckets['down']:
+        rows.append('<div style="margin-top:3px;color:#ffa94d;"><b>③ 增收不增利/利润下滑，预期与现实背离：</b>%s。'
+                    '先等利润率和同比拐点，题材在时靠情绪，退潮时业绩撑不住。</div>' % join(buckets['down']))
+    if buckets['cyc']:
+        rows.append('<div style="margin-top:3px;color:#ffa94d;"><b>④ 周期高位、低PE可能是利润顶：</b>%s。'
+                    '赚的是商品价格的钱，不能按顶部利润外推。</div>' % join(buckets['cyc']))
+    if buckets['loss'] or buckets['thin']:
+        rows.append('<div style="margin-top:3px;color:#c596ff;"><b>⑤ 还没稳定盈利/微利，纯订单与政策预期：</b>%s。'
+                    '没有PE锚，涨跌靠催化和风险偏好，只能按情绪龙头对待、不能当价值股格局。</div>'
+                    % join(buckets['loss'] + buckets['thin']))
+    if not rows:
+        return ''
+    return (
+        '<div style="background:#1c2430;border:1px solid #2f3b4a;border-radius:8px;padding:7px 10px;margin:6px 0 2px;">'
+        '<div style="font-size:12px;font-weight:800;color:#74c0fc;">先说结论：今天涨停的这些，钱在买业绩还是买预期</div>'
+        '<div style="font-size:10.5px;color:#d8dee9;line-height:1.75;">%s</div>'
+        '<div style="font-size:9.5px;color:#868e96;line-height:1.6;margin-top:3px;">'
+        '行业价值、商业价值和股票贵不贵是三件事：上方涨因给的是真实需求与公司证据，这里算的是价格提前兑现了多少；'
+        '本卡只给估值锚与预期差，不算分时买卖点，业绩参照价用于判断退潮风险，不是目标价。</div></div>' % ''.join(rows))
+
+
+def _ix_rev_example(items, rmap):
+    cyc = down = loss = None
+    for it in items or []:
+        v = (rmap or {}).get(it['code'])
+        if not v:
+            continue
+        if cyc is None and v.get('kind') == 'cyc':
+            cyc = (it, v)
+        if down is None and v.get('kind') == 'down':
+            down = (it, v)
+        if loss is None and v.get('kind') == 'loss':
+            loss = (it, v)
+    parts = []
+    if cyc:
+        it, v = cyc
+        parts.append('%s TTM赚%.1f亿、PE仅%.0f倍、ROE约%.0f%%，是商品高价下的周期钱；按上一完整年度%.1f亿利润算PE约%.0f倍，低PE可能是顶部'
+                     % (it['name'], v['ttm_np'], v['pe'] or 0, v['roe'] or 0, v['fy_np'] or 0, v['pe_fy'] or 0))
+    if down:
+        it, v = down
+        extra = ('营收还在增、利润却%+.0f%%' % v['yoy']) if (v.get('rev_yoy') or 0) > 0 else ('利润同比%+.0f%%' % v['yoy'])
+        parts.append('%s PE约%.0f倍而%s，按正常PE需年赚%.1f亿（现在%.1f倍），增长暂时接不住市值'
+                     % (it['name'], v['pe'] or 0, extra, v['req_c'] or 0, v['k_c'] or 0))
+    if loss:
+        it, v = loss
+        if v.get('rev_big'):
+            parts.append('%s 仍亏损、PS约%.1f倍，按成熟净利率倒推需要营收约现在的%.1f倍并扭亏，涨的是订单与政策预期而非当期利润'
+                         % (it['name'], v['ps'] or 0, v['rev_mult']))
+        elif v.get('need_nm'):
+            parts.append('%s 营收已有约%.0f亿却仍亏损、PS约%.1f倍，不缺收入缺盈利，要接住市值需把净利率提到约%.0f%%并扭亏，涨的是政策与订单预期'
+                         % (it['name'], v.get('ttm_rev') or 0, v['ps'] or 0, v['need_nm']))
+    if not parts:
+        return ''
+    return ('<div style="font-size:10.5px;color:#ced4da;line-height:1.75;margin-top:5px;">'
+            '<b style="color:#ffd43b;">举例对比：</b>' + '；'.join(parts) + '。</div>')
+
+
+def _ix_rev_compare(items, rmap, peers):
+    trs = []
+    for it in items:
+        v = (rmap or {}).get(it['code']) or {}
+        pe = v.get('pe')
+        if v.get('kind') == 'loss':
+            pe_txt = '<span style="color:#ff8787;">亏损</span>'
+        elif isinstance(pe, (int, float)) and pe > 0:
+            pe_txt = '%.0f' % pe
+        else:
+            pe_txt = '—'
+        yoy_txt, yc = _ix_yoy_word(v, v.get('kind'))
+        k = v.get('kind')
+        if k == 'loss':
+            if v.get('rev_big'):
+                hid = 'PS%.1f·需营收×%.1f' % (v.get('ps') or 0, v.get('rev_mult') or 0)
+            elif v.get('need_nm'):
+                hid = 'PS%.1f·需净利率%.0f%%扭亏' % (v.get('ps') or 0, v['need_nm'])
+            else:
+                hid = '亏损·PE失效'
+            hc = '#c596ff'
+        elif k == 'cyc':
+            hid = '正常年PE约%.0f倍·查商品顶' % (v.get('pe_fy') or 0)
+            hc = '#ffa94d'
+        elif k == 'down':
+            hid = '需%.1f亿(×%.1f)·利润下滑' % (v.get('req_c') or 0, v.get('k_c') or 0)
+            hc = '#ffa94d'
+        elif k == 'grow':
+            yr = ('约%.0f年' % v['years_c']) if v.get('years_c') is not None else '—'
+            hid = '需%.1f亿(×%.1f)·%s' % (v.get('req_c') or 0, v.get('k_c') or 0, yr)
+            hc = '#ffd43b' if (v.get('years_c') or 0) > 3 else '#69db7c'
+        elif k == 'thin':
+            hid = '微利·需×%.1f或看PS' % (v.get('k_c') or 0)
+            hc = '#ffd43b'
+        elif k == 'normal':
+            if (v.get('k_c') or 9) <= 1.3:
+                hid = '当期利润可覆盖(×%.1f)' % (v.get('k_c') or 0)
+                hc = '#69db7c'
+            else:
+                hid = '需×%.1f·增速平平' % (v.get('k_c') or 0)
+                hc = '#ffd43b'
+        else:
+            hid, hc = '数据不足', '#868e96'
+        trs.append(
+            '<tr>'
+            '<td style="padding:2px 5px;white-space:nowrap;color:#fff;font-weight:700;">%s'
+            '<span style="color:#66d9e8;font-weight:400;font-size:9px;"> %s</span></td>'
+            '<td style="padding:2px 5px;text-align:right;">%.2f</td>'
+            '<td style="padding:2px 5px;text-align:right;">%.0f</td>'
+            '<td style="padding:2px 5px;text-align:right;">%s</td>'
+            '<td style="padding:2px 5px;text-align:right;">%.1f</td>'
+            '<td style="padding:2px 5px;text-align:right;color:%s;font-weight:700;">%s</td>'
+            '<td style="padding:2px 5px;white-space:nowrap;color:%s;font-weight:700;">%s</td>'
+            '</tr>'
+            % (it['name'], it.get('role', ''), v.get('price') or 0, v.get('mcap') or 0,
+               pe_txt, v.get('pb') or 0, yc, yoy_txt, hc, hid))
+    p = peers or {}
+    if p.get('pe_med'):
+        peer_txt = ('同线 %d 只成分里，盈利股 PE 中位约 <b style="color:#ffd43b;">%.0f倍</b>、'
+                    'PB 中位约 <b style="color:#ffd43b;">%.1f倍</b>，亏损 %d 只；情绪高位的中位本身偏贵，'
+                    '只作市场偏好参照，不是安全边际。'
+                    % (p.get('n') or 0, p['pe_med'], p.get('pb_med') or 0, p.get('loss') or 0))
+    else:
+        peer_txt = ('同线 %d 只里亏损 %d 只、PB 中位约 %.1f 倍，多数没有当期盈利，'
+                    '只能比 PS/PB、订单与收入兑现。'
+                    % (p.get('n') or 0, p.get('loss') or 0, p.get('pb_med') or 0))
+    example = _ix_rev_example(items, rmap)
+    return (
+        '<div style="margin-top:7px;border:1px solid #2a3340;border-radius:8px;padding:5px 8px;">'
+        '<div style="font-size:11px;font-weight:800;color:#74c0fc;margin-bottom:2px;">'
+        '同线反推对比（真实财报＋实时行情）</div>'
+        '<table style="border-collapse:collapse;font-size:10px;color:#ced4da;width:100%%;">'
+        '<thead><tr style="color:#868e96;">'
+        '<th style="text-align:left;padding:2px 5px;font-weight:400;">个股/角色</th>'
+        '<th style="text-align:right;font-weight:400;">现价</th>'
+        '<th style="text-align:right;font-weight:400;">市值亿</th>'
+        '<th style="text-align:right;font-weight:400;">PE</th>'
+        '<th style="text-align:right;font-weight:400;">PB</th>'
+        '<th style="text-align:right;font-weight:400;">同比</th>'
+        '<th style="text-align:left;font-weight:400;">现价隐含的预期</th>'
+        '</tr></thead><tbody>%s</tbody></table>'
+        '<div style="font-size:10px;color:#9aa4b2;line-height:1.65;margin-top:3px;">%s</div>'
+        '%s</div>' % (''.join(trs), peer_txt, example))
+
+
+def _ix_lag_theme_text(f10):
+    """只取东财“核心题材”关键词段原文（题材归线匹配用）；公司简介主营段不参与。"""
+    f10 = f10 or ''
+    if '核心题材：' in f10:
+        return f10.split('核心题材：', 1)[1]
+    return ''
+
+
+def _ix_lag_f10_split(f10):
+    """_stock_f10 文本拆成 (公司简介, 题材概念list)。
+    公司简介仅保留给可能的调试/旧调用，副线卡不再展示（用户：炒题材，不挂F10主营）；
+    题材标签去掉“XX行业”这类行业分类词与经营范围噪音，只留概念/产品/技术词。"""
+    f10 = f10 or ''
+    prof, kws = '', []
+    if '公司简介：' in f10:
+        prof = f10.split('公司简介：', 1)[1].split('｜核心题材：')[0]
+    if '核心题材：' in f10:
+        _stop = {'经营范围', '公司简介', '核心题材', '一般项目', '许可项目'}
+        _seg = f10.split('核心题材：', 1)[1]
+        # 东财 KEYWORD 既可能用“/”分多个字段，单字段内部也常用“、，”罗列概念，统一拆开
+        for x in re.split(r'[\/、,，;；\n]', _seg):
+            x = x.strip()
+            if not x or x in _stop or x.endswith('行业') or x.endswith('业务'):
+                continue
+            # 东财 KEYWORD 常混入经营范围式长句（研发/生产/销售/服务/优势…），不是炒作概念，丢掉
+            if len(x) >= 8 and (x.endswith(('服务', '优势', '能力', '研发', '销售', '生产', '供应', '产品'))
+                               or '生产和销售' in x or '生产与销售' in x or '研发、生产' in x):
+                continue
+            if len(x) > 12:
+                x = x[:12]
+            if x not in kws:
+                kws.append(x)
+    return prof[:96], kws[:6]
+
+
+def _ix_lag_compare(it, q, v, st):
+    """一句行业对比：本股估值/市值/盈利 vs 同板块全部成分中位（BK口径，含未涨票，比只数涨停更真实）。"""
+    q, v, st = q or {}, v or {}, st or {}
+    mcap, pb = q.get('mcap') or 0, q.get('pb') or 0
+    pe = v.get('pe') if v else q.get('pe')
+    if v and v.get('kind') == 'loss' or (isinstance(pe, (int, float)) and pe is not None and pe < 0):
+        pe_txt = '<span style="color:#ff8787;">亏损</span>'
+    elif isinstance(pe, (int, float)) and pe and pe > 0:
+        pe_txt = '%.0f倍' % pe
+    else:
+        pe_txt = '—'
+    nm = (v or {}).get('nm')
+    nm_txt = ('%.1f%%' % nm) if isinstance(nm, (int, float)) else '—'
+    med_pe = ('%.0f倍' % st['pe_med']) if st.get('pe_med') else '—'
+    med_pb = ('%.1f' % st['pb_med']) if st.get('pb_med') else '—'
+    med_mc = st.get('mc_med')
+    loss_txt = ('（另有亏损%d只）' % st['loss']) if st.get('loss') else ''
+    size_txt = ''
+    if med_mc and mcap:
+        if mcap < med_mc * 0.7:
+            size_txt = '市值比同线活跃中位（%.0f亿）小一截，补涨弹性大但更靠情绪，退潮也快；' % med_mc
+        elif mcap > med_mc * 1.5:
+            size_txt = '市值比同线活跃中位（%.0f亿）大不少，连板补涨弹性偏弱，更多看趋势和业绩；' % med_mc
+        else:
+            size_txt = '市值与同线活跃中位（%.0f亿）接近；' % med_mc
+    return ('同线今日涨停/活跃 <b style="color:#fff;">%d</b> 只%s，盈利股PE中位 %s、PB中位 %s、市值中位 %s；'
+            '本股市值<b style="color:#fff;">%.0f亿</b>、PE %s、PB %.1f、TTM净利率 %s。%s'
+            % (st.get('n') or 0, loss_txt, med_pe, med_pb,
+               ('%.0f亿' % med_mc) if med_mc else '—', mcap, pe_txt, pb or 0, nm_txt, size_txt))
+
+
+def _ix_laggard_card(it, qmap, vmap, sub_stats):
+    code = it['code']
+    q = (qmap or {}).get(code) or {}
+    v = (vmap or {}).get(code) or {}
+    pct = q.get('pct') or 0.0
+    pct_col = RED if pct >= 0 else GREEN
+    key = (it.get('line') or '').split('·')[0]
+    st = (sub_stats or {}).get(key) or {}
+    bits = [_ix_cap_zone(q.get('lt'))] if q else []
+    if q:
+        bits += ['量比%.1f' % (q.get('lb') or 0), '换手%.1f%%' % (q.get('hs') or 0)]
+    demand = ''
+    _demand_raw = it.get('demand') or ''
+    if _demand_raw and it.get('src') == 'news' and it.get('own_news'):
+        _allk = [it.get('word') or ''] + (it.get('kws') or [])
+        if not any(k and k in _demand_raw for k in _allk):
+            # 线级涨因与本线词族零交集（新闻错配/串线），而个股自身催化已明确：不展示矛盾归因
+            _demand_raw = ''
+    if _demand_raw:
+        tag = ('[%s] ' % it['dsrc']) if it.get('dsrc') and it['dsrc'] not in ('无',) else ''
+        demand = ('<div style="margin-top:2px;"><span style="color:#66d9e8;font-weight:700;">线级涨因：</span>'
+                 '<span style="color:#ced4da;">%s%s</span></div>' % (tag, _demand_raw[:88]))
+    # 题材区按用户要求统一为“异动解读题材”：同花顺真实标签＋行业/公司原文（近60天，_zh_ths_reason_block 内过滤）。
+    # 无记录/过旧/无相关原句时返回空串，整块隐藏；不再用自创“题材辨识度”、快讯标题或东财概念行填充。
+    ths_html = ''
+    if it.get('ths'):
+        try:
+            ths_html = _zh_ths_reason_block(
+                {'ths': it.get('ths'),
+                 'd': it.get('trade_date') or _bj_now().strftime('%Y-%m-%d')})
+        except Exception:
+            ths_html = ''
+    fin_short = ''
+    if v and v.get('kind') not in (None, 'nodata'):
+        fin_short = ('<div style="margin-top:2px;color:#d8dee9;">财报反推：%s</div>'
+                     % _ix_rev_short(it, v))
+    anchor = _ix_anchor_html(v) if v and v.get('kind') not in (None, 'nodata') else ''
+    return (
+        '<div style="background:#16202c;border-left:3px solid #2b8a9e;border-radius:8px;padding:6px 9px;margin:5px 0;">'
+        '<div style="font-size:12.5px;font-weight:800;color:#fff;">%s '
+        '<span style="color:#868e96;font-size:10.5px;font-weight:400;">%s</span> '
+        '<b style="color:%s;">%+.2f%%</b> '
+        '<span style="font-size:10px;color:#66d9e8;border:1px solid #2b6b78;border-radius:4px;padding:0 4px;">%s</span>'
+        '<span style="float:right;font-size:10px;color:#868e96;font-weight:400;">%s</span></div>'
+        '%s%s'
+        '<div style="font-size:10.5px;color:#ced4da;line-height:1.65;margin-top:3px;">%s</div>'
+        '%s%s'
+        '<div style="font-size:10px;color:#868e96;line-height:1.6;margin-top:3px;">'
+        '证伪信号：补涨靠副线情绪延续，盯副线龙头封单与炸板率、量能是否持续；龙头退潮、炸板率走高或量能快速萎缩，'
+        '“还没涨就会补”的逻辑就失效，不因为便宜或没涨而硬格局。</div>'
+        '</div>'
+        % (it['name'], code, pct_col, pct, it.get('line') or key,
+           '、'.join(b for b in bits if b),
+           demand, ths_html,
+           _ix_lag_compare(it, q, v, st),
+           fin_short, anchor))
+
+
+def _ix_laggard_html(items, qmap, vmap, sub_stats, lines=None):
+    head = (
+        '<div style="font-size:12.5px;color:#66d9e8;font-weight:800;margin:11px 0 2px;">'
+        '🎯 副线待涨挖掘：同花顺异动题材＋同业估值对比，找今天还没拉板的（价值位/情绪位）</div>')
+    # 全量副线扫描状态：用户要求“副线有多少显示多少”——每条线都交代涨停集群只数与是否出了过关补涨票，
+    # 没有合格个股的线不硬造卡片，但要让用户确认这条线确实扫过、是因为不达标而空。
+    scan = ''
+    if lines:
+        hit_keys = {it.get('key') or (it.get('line') or '').split('·')[0] for it in (items or [])}
+        seg = []
+        for L in lines:
+            k = L.get('key') or (L.get('line') or '').split('·')[0]
+            nm = L.get('word') or ''
+            nn = int(L.get('n') or 0)
+            if k in hit_keys:
+                seg.append('<span style="color:#66d9e8;font-weight:700;">%s·%s 涨停%d只·有未板补涨</span>'
+                          % (k, nm, nn))
+            else:
+                seg.append('<span style="color:#868e96;">%s·%s 涨停%d只·无过关票</span>' % (k, nm, nn))
+        scan = ('<div style="font-size:10px;color:#868e96;line-height:1.7;margin:3px 0 5px;">'
+               '今日%d条副线全扫：%s。只列“未大涨＋有量＋贴均价＋题材或当日消息在链”的票，'
+               '单字行业词和别的公司涨停复述不算本票题材，没过关的线不硬凑。</div>'
+               % (len(lines), '；'.join(seg)))
+    if not items:
+        return head + scan + (
+            '<div style="font-size:10.5px;color:#868e96;line-height:1.7;background:#1a2230;'
+            'border-radius:7px;padding:5px 9px;">副线里此刻没有同时满足“未大涨＋有量＋贴近均价＋'
+            '流通适中＋当日消息或核心题材在链上”的票；只有行业/主营相近、或自身消息炒的是别的题材的，'
+            '不硬扣、不硬找补涨，宁可空着；已经涨停的看下方龙头反推。</div>')
+    cards = ''.join(_ix_laggard_card(it, qmap, vmap, sub_stats) for it in items)
+    return head + scan + cards + (
+        '<div style="font-size:9.5px;color:#6b7280;line-height:1.6;margin-top:3px;">'
+        '口径：待涨指今日尚未封板、量价处于启动或跟随状态，仅作补涨研究，不是买卖指令；'
+        '价值位/情绪位是公开经验倍数下的情景标尺，非目标价；不追已涨停与短线拉高的票，仓位与风险自负。</div>')
+
+
+def _ix_rev_html(items, qmap, rmap, peers):
+    if not items:
+        return ''
+    for it in items:
+        it['_q'] = (qmap or {}).get(it['code'])
+    answer = _ix_rev_answer_html(items, rmap)
+    cards = ''.join(_ix_rev_card(it, (rmap or {}).get(it['code'])) for it in items)
+    table = _ix_rev_compare(items, rmap, peers)
+    return (
+        answer + cards + table +
+        '<div style="font-size:9.5px;color:#6b7280;line-height:1.6;margin-top:4px;">'
+        '口径：归母/营收/ROE/净利率来自东财最新定期报告并计算TTM，PE(TTM)/PB/总市值为腾讯实时字段；'
+        '退出PE与成熟净利率为公开经验情景假设，用于反推市场隐含预期，非盈利预测、非目标价；'
+        '业绩参照价是情绪退潮时按当期利润的粗略锚，不是买卖建议，涨停股不追高，仓位与风险自负。</div>')
 
 
 def build_index_profile():
@@ -35214,8 +38585,106 @@ def build_index_profile():
         news = _au_news_deep()
     except Exception:
         news = []
+    # 2026-12-31 涨停结构/主副线/当日快讯：与整点盘中卡同一套真实口径；局部失败不影响指数本体
+    pools = {}
+    groups, subs, inside, rotate = [], [], [], []
+    code_st, code_words = {}, {}
+    hnews = []
+    zbr = 0.0
+    try:
+        pools = get_pools() or {}
+    except Exception as _e:
+        print('[idx30] pools fail', repr(_e)[:60])
+    try:
+        hnews = _hour_news_today() or []
+    except Exception:
+        hnews = []
+    try:
+        _bd = [x for x in (_pulse_boards(top_n=30) or []) if x.get('name')]
+        groups = _hour_dedup_boards(_bd, 3)
+        code_words = _hour_code_words(_bd)
+        code_st = _hour_code_st(_bd)
+        _core = set()
+        for _b, _al in groups[:1]:
+            for _s in (_b.get('list') or []):
+                _cc = str(_s.get('code') or '')
+                if _cc:
+                    _core.add(_cc)
+        try:
+            inside, subs, rotate = _hour_split_industry(
+                pools.get('tops') or [], _core, code_words, 6)
+        except Exception:
+            inside, subs, rotate = [], [], []
+        _idx4 = [{'name': nm, 'pct': x['pct']} for c, nm in _IX_DEF if (x := q.get(c))]
+        try:
+            if pools and pools.get('lu') is not None and pools.get('zb') is not None:
+                _b, _r, _avg, zbr = sentiment(_idx4, pools)
+            else:
+                zbr = 0.0
+        except Exception:
+            zbr = 0.0
+    except Exception as _e:
+        print('[idx30] boards fail', repr(_e)[:80])
+    br = {'n': 0, 'up': 0, 'dn': 0, 'zl': 0}
+    try:
+        br = _ix_breadth() or br
+    except Exception:
+        pass
     rc = {}
     P = []
+
+    # —— 副线排序、选股、真实财报+估值账、同线估值中位（统一预取，局部失败降级） ——
+    ranked, main_items = [], []
+    qmap, finmap, vmap = {}, {}, {}
+    lag_items, lag_qmap, sub_stats, lag_bkstats = [], {}, {}, {}
+    peers = {'n': 0, 'loss': 0, 'pe_med': None, 'pb_med': None}
+    try:
+        ranked = _ix_rank_subs(subs, code_st, hnews)
+        main_items = _ix_pick_value(groups, ranked, hnews)
+        all_codes = {it['code'] for it in main_items}
+        if groups:
+            for _s in (groups[0][0].get('list') or []):
+                if _s.get('code'):
+                    all_codes.add(str(_s['code']))
+        for _rk in ranked:   # 全部副线活跃成分都纳入行情/估值取数（副线有多少算多少）
+            for _s in (((_rk.get('evd') or {}).get('rows')) or []):
+                if _s.get('code'):
+                    all_codes.add(str(_s['code']))
+        qmap = _ix_batch_quote(list(all_codes))
+        finmap = _ix_financials([it['code'] for it in main_items])
+        for it in main_items:
+            try:
+                vmap[it['code']] = _ix_reverse(it['code'], qmap.get(it['code']),
+                                               finmap.get(it['code']), it.get('line'))
+            except Exception:
+                vmap[it['code']] = {'kind': 'nodata'}
+        peers = _ix_peers_stat(all_codes, qmap)
+    except Exception as _e:
+        print('[idx30] pick/val block fail', repr(_e)[:120])
+
+    # —— 副线待涨/补涨挖掘：未拉板+有量+题材正宗，补财报与双锚；独立失败不影响龙头卡 ——
+    lag_lines = []
+    try:
+        lag_items, lag_qmap, lag_lines, lag_bkstats = _ix_pick_laggards(
+            ranked, {it['code'] for it in main_items}, hnews)
+        if lag_qmap:
+            qmap.update(lag_qmap)
+        _lag_fin = _ix_financials([it['code'] for it in lag_items])
+        finmap.update(_lag_fin)
+        for it in lag_items:
+            try:
+                vmap[it['code']] = _ix_reverse(
+                    it['code'], qmap.get(it['code']), finmap.get(it['code']), it.get('line'))
+            except Exception:
+                vmap[it['code']] = {'kind': 'nodata'}
+        for _si, _rk in enumerate(ranked or []):   # 每条副线都算同线估值中位，key 与 _ix_lag_lines 命名一致
+            _key = _ix_lag_key(_si)
+            # 优先用板块全成分估值中位；取不到再退回涨停/活跃小样本
+            _st = (lag_bkstats or {}).get(_key) or _ix_sub_stat(_rk, qmap)
+            if _st and _st.get('n'):
+                sub_stats[_key] = _st
+    except Exception as _e:
+        print('[idx30] laggard block fail', repr(_e)[:120])
 
     # —— 指数四宫格 ——
     cell = []
@@ -35234,61 +38703,61 @@ def build_index_profile():
             % (nm, col, x['last'], col, x['pct'], x['amt']))
     P.append('<div style="display:flex;margin:0 -2px;">' + ''.join(cell) + '</div>')
 
-    # —— 上证四度空间主图 ——
+    # —— 指数轮廓先算（结论卡和图共用） ——
     pu = _ix_profile('sh000001', 32)
+    pc = _ix_profile('sz399006', 18)
+
+    # —— 大白话定调：指数位置＋情绪资金＋仓位＋主线，结论先行，点位只给这一次 ——
+    try:
+        _sh_pct = (q.get('sh000001') or {}).get('pct', 0)
+        cap_txt, cap_col = _ix_position_cap(zbr, pu['pos'] if pu else '', _sh_pct)
+        _brief_subs = [rk['r'] for rk in ranked[:2]]
+        P.append(_ix_brief_html(pu, br, pools, zbr, cap_txt, cap_col, groups, _brief_subs))
+    except Exception as _e:
+        print('[idx30] brief fail', repr(_e)[:80])
+
+    # —— 指数筹码分布图（默认折叠：结论与操作位已在定调卡，图留给想看 POC/真空带的人） ——
+    chart = []
     if pu:
-        P.append('<div style="font-size:12.5px;color:#74c0fc;font-weight:700;'
-                 'margin:10px 0 4px;">上证指数 · 今天的钱堆在哪个价位</div>')
-        P.append(_ix_chart(pu))
+        chart.append('<div style="font-size:12.5px;color:#74c0fc;font-weight:700;'
+                     'margin:6px 0 4px;">上证指数 · 今天的钱堆在哪个价位</div>')
+        chart.append(_ix_chart(pu))
         up_t = ('上面 %.1f 点是真空，冲上去没阻力也没人接力，站不住就是诱多' % pu['up_thin']) \
             if pu['up_thin'] >= 2 else \
                ('指数已经贴到日高 %.2f 一带，上面没有成交参照，冲高不站住就是诱多' % pu['hi'])
-        dn_t = ('下面 %.1f 点是真空，一旦破 POC 是直滑，别在那儿接' % pu['dn_thin']) \
+        dn_t = ('下面 %.1f 点是真空，一旦破 POC 容易直滑，别在那儿接' % pu['dn_thin']) \
             if pu['dn_thin'] >= 2 else \
                ('下面离日低只剩 %.2f 点，破了就是新低，别在低点上方接' % (pu['last'] - pu['lo']))
-        if pu['pos'] == '跌破价值区':
-            exe = '手上有的，反抽 %.2f 减，破 %.2f 再减' % (pu['val'], pu['lo'])
-        elif pu['pos'] == '站上价值区':
-            exe = '手上有的，回踩 %.2f 不破就拿，破了走一半' % pu['vah']
-        else:
-            exe = '区间里做，摸 %.2f 减、回 %.2f 补' % (pu['vah'], pu['val'])
         shape_t = ('今天分歧大、上下都有人接，这种盘最容易被两头甩'
                    if pu['shape'] == '宽幅趋势' else
                    ('今天没分歧，价格挤在一小段里磨，突破前别猜方向'
                     if pu['shape'] == '窄幅平衡' else '今天分歧中等，跟着价值区两头做'))
-        half_t = ('下午每分钟成交只有上午的 %.0f%%，越走越没劲，尾盘拉高要防假' % pu['pmr']) \
-            if pu['pmr'] < 85 else ('下午每分钟成交放到上午的 %.0f%%，有资金在下午加码' % pu['pmr'])
-        P.append(
-            '<div style="font-size:11.5px;color:#ced4da;line-height:1.9;margin-top:5px;">'
-            '现价 <b style="color:#fff;">%.2f</b>，<b style="color:%s;">%s</b>'
-            '（价值区 %.2f ~ %.2f，POC 在 %.2f）。%s。%s。%s。<b style="color:#ff922b;">'
-            '今天最认的价就是 %.2f，站上算强、掉下算弱。</b>%s</div>'
-            % (pu['last'], (RED if pu['last'] >= pu['poc'] else GREEN), pu['pos'],
-               pu['val'], pu['vah'], pu['poc'], shape_t, up_t, dn_t, pu['poc'],
-               exe))
+        if pu.get('pmr') and pu['pmr'] > 0:
+            half_t = ('下午每分钟成交只有上午的 %.0f%%，越走越没劲，尾盘拉高要防假' % pu['pmr']) \
+                if pu['pmr'] < 85 else ('下午每分钟成交放到上午的 %.0f%%，有资金在下午加码' % pu['pmr'])
+        else:
+            half_t = '午休或午后量能还没走出来，不拿半天数据外推全天量能'
+        chart.append(
+            '<div style="font-size:11px;color:#adb5bd;line-height:1.85;margin-top:5px;">'
+            '价值区 %.2f ~ %.2f，POC（最多成交的价）%.2f。%s；%s；%s；%s。</div>'
+            % (pu['val'], pu['vah'], pu['poc'], shape_t, up_t, dn_t, half_t))
 
-    # —— 创业板紧凑图 ——
-    pc = _ix_profile('sz399006', 18)
     if pc:
-        P.append('<div style="font-size:12px;color:#74c0fc;font-weight:700;'
-                 'margin:9px 0 3px;">创业板指 · 弹性最大的那块</div>')
-        P.append(_ix_chart(pc, small=True))
-        P.append('<div style="font-size:11px;color:#adb5bd;line-height:1.85;margin-top:4px;">'
-                 '现价 %.2f %s（价值区 %.2f ~ %.2f），POC %.2f。%s</div>'
-                 % (pc['last'],
-                    '已经冲出价值区上沿' if pc['last'] > pc['vah'] else
-                    ('已经跌破价值区下沿' if pc['last'] < pc['val'] else '还在价值区里'),
-                    pc['val'], pc['vah'], pc['poc'], pc['act']))
+        chart.append('<div style="font-size:12px;color:#74c0fc;font-weight:700;'
+                     'margin:9px 0 3px;">创业板指 · 弹性最大的那块</div>')
+        chart.append(_ix_chart(pc, small=True))
+        chart.append('<div style="font-size:11px;color:#adb5bd;line-height:1.85;margin-top:4px;">'
+                     '现价 %.2f，%s（价值区 %.2f ~ %.2f，POC %.2f）。</div>'
+                     % (pc['last'],
+                        '已经冲出价值区上沿' if pc['last'] > pc['vah'] else
+                        ('已经跌破价值区下沿' if pc['last'] < pc['val'] else '还在价值区里'),
+                        pc['val'], pc['vah'], pc['poc']))
 
-    # —— 深成指 / 科创50 关键位读数（不占大图，文字给点位） ——
     rows2 = []
-    pdm = None
     for c, nm in (('sz399001', '深证成指'), ('sh000688', '科创50')):
         pp = _ix_profile(c, 18)
         if not pp:
             continue
-        if c == 'sz399001':
-            pdm = pp
         rows2.append(
             '<div style="font-size:11px;color:#adb5bd;line-height:1.8;">'
             '%s：POC <b style="color:#ff922b;">%.2f</b>，价值区 %.2f ~ %.2f，'
@@ -35297,22 +38766,26 @@ def build_index_profile():
                '<b style="color:%s;">站上</b>' % RED if pp['last'] > pp['vah'] else
                ('<b style="color:%s;">跌破</b>' % GREEN if pp['last'] < pp['val'] else '在区间里')))
     if rows2:
-        P.append(''.join(rows2))
+        chart.append(''.join(rows2))
+    if chart:
+        P.append(
+            '<details style="margin:8px 0 2px;border:1px solid #2a3340;border-radius:8px;padding:6px 9px;">'
+            '<summary style="cursor:pointer;color:#74c0fc;font-size:11.5px;font-weight:700;outline:none;">'
+            '📐 指数筹码分布图：POC / 价值区 / 真空带（点开看）</summary>'
+            + ''.join(chart) + '</details>')
 
-    # —— 钱在哪：行业与题材 ——
-    br = _ix_breadth()
+    # —— 主副线涨因 ＋ 真实证据/估值账/同线对比（2026-12-31 第三轮：图一估值范式，去掉分时买点） ——
+    try:
+        P.append(_ix_mainlines_html(groups, ranked, main_items, rotate, hnews))
+        P.append(_ix_laggard_html(lag_items, qmap, vmap, sub_stats, lag_lines))
+        P.append(_ix_rev_html(main_items, qmap, vmap, peers))
+    except Exception as _e:
+        print('[idx30] value render fail', repr(_e)[:120])
+
+    # —— 涨幅榜行业/题材（非涨停口径，与主线互补；默认折叠，避免与主副线涨因重复占屏） ——
     hy = _ix_boards('hy', 8, 0.2)
     gn = _ix_boards('gn', 6, 0.5)
-    if br['n']:
-        tone = ('行业 %d 个里 %d 红 %d 绿，主力合计净流入 %.0f 亿，钱是往里进的'
-                % (br['n'], br['up'], br['dn'], br['zl'] / 10000.0)) \
-            if br['zl'] > 0 else \
-               ('行业 %d 个里 %d 红 %d 绿，主力合计净流出 %.0f 亿，钱在往外撤'
-                % (br['n'], br['up'], br['dn'], abs(br['zl']) / 10000.0))
-        P.append('<div style="font-size:12px;color:#74c0fc;font-weight:700;'
-                 'margin:11px 0 3px;">钱在哪</div>'
-                 '<div style="font-size:11.5px;color:#ced4da;line-height:1.8;">%s。</div>'
-                 % tone)
+    board_bits = []
     if hy:
         rowsh = []
         for b in hy[:3]:
@@ -35326,8 +38799,8 @@ def build_index_profile():
                 '<div style="color:#9aa4b2;font-size:10.5px;">%s</div></div>'
                 % (RED if b['pct'] >= 0 else GREEN, b['name'], b['pct'], b['lzg'],
                    RED if b['lzg_pct'] >= 0 else GREEN, b['lzg_pct'], why))
-        P.append('<div style="font-size:11px;color:#74c0fc;margin:4px 0 2px;">行业</div>'
-                 + ''.join(rowsh))
+        board_bits.append('<div style="font-size:11px;color:#74c0fc;margin:4px 0 2px;">行业</div>'
+                          + ''.join(rowsh))
     if gn:
         rowsg = []
         for b in gn[:3]:
@@ -35343,44 +38816,39 @@ def build_index_profile():
                 '<div style="color:#9aa4b2;font-size:10.5px;">%s</div></div>'
                 % (RED, b['name'], b['pct'], b['lzg'],
                    RED if b['lzg_pct'] >= 0 else GREEN, b['lzg_pct'], why))
-        P.append('<div style="font-size:11px;color:#74c0fc;margin:4px 0 2px;">题材</div>'
-                 + ''.join(rowsg))
+        board_bits.append('<div style="font-size:11px;color:#74c0fc;margin:4px 0 2px;">题材</div>'
+                          + ''.join(rowsg))
+    if board_bits:
+        P.append(
+            '<details style="margin:8px 0 2px;border:1px solid #2a3340;border-radius:8px;padding:6px 9px;">'
+            '<summary style="cursor:pointer;color:#74c0fc;font-size:11.5px;font-weight:700;outline:none;">'
+            '📊 涨幅榜行业/题材（不一定涨停，看补涨，点开）</summary>'
+            + ''.join(board_bits) + '</details>')
 
-    # —— 领涨股三个为什么 ——
-    P.append('<div style="font-size:12px;color:#74c0fc;font-weight:700;'
-             'margin:11px 0 3px;">领涨那只，三个为什么</div>')
-    seen = set()
-    got = 0
-    for b in (hy[:1] + gn[:1]):
-        if not b or not b.get('lzg_code') or b['lzg_code'] in seen:
-            continue
-        seen.add(b['lzg_code'])
-        P.append(_ix_why(b, news))
-        got += 1
-    if not got:
-        P.append('<div style="font-size:11.5px;color:#868e96;">'
-                 '这会儿没有明确领涨股，板块还没打出主线，等下一档再看。</div>')
+    # —— 下一档看什么（条件化纪律，不重复具体点位；个股价位已在价值卡给一次） ——
+    try:
+        _mname = _hour_clean_kw(groups[0][0].get('name')) if groups else ''
+        if zbr >= 0.35:
+            nxt = ('炸板率偏高、封板分歧大，下一档先看龙头能不能回封、炸板家数是否收敛；'
+                   '龙头开板不回封就是退潮信号，只卖不追，别去接跟风。')
+        elif _mname:
+            nxt = ('下一档盯三件事：%s龙头封单是否还在、炸板率是否回落、主力资金是否继续净流入；'
+                   '三者转弱就只卖不追。反推要好几年增长才接得住市值、或还在亏损没有盈利锚的，'
+                   '别用“会反弹”说服自己继续格局，仓位按自己的纪律来。' % _mname)
+        else:
+            nxt = ('主线还没打出来，下一档看哪个板块涨停家数增加、谁能走出连板；'
+                   '没出现明确集群前轻仓试错或不动，不提前埋伏杂题材。')
+        P.append(
+            '<div style="background:#221a1a;border-left:3px solid #c2504a;border-radius:8px;'
+            'padding:7px 10px;margin-top:10px;font-size:11.5px;color:#e9ecef;line-height:1.85;">'
+            '<b style="color:#ff922b;">下一档看什么：</b>%s</div>' % nxt)
+    except Exception:
+        pass
 
-    # —— 做T点位分档（指数三道线 + 板块三段位 + 可T个股） ——
-    P.append(_ix_tplan(pu, pc, pdm, hy, gn))
-
-    # —— 操盘手一句话（绑数据，不是套话） ——
-    if pu and pu['pos'] == '站上价值区':
-        disc = ('指数站在价值区上面，这种时候只做回踩不追高：回踩 %.0f 一带不破可以拿，'
-                '破了先走一半，别等它跌回 POC %.0f 才反应。' % (pu['vah'], pu['poc']))
-    elif pu and pu['pos'] == '跌破价值区':
-        disc = ('指数在价值区下面，今天不接飞刀：反抽 %.0f 减，破 %.0f 再减，'
-                '等重新站回 POC %.0f 再说。' % (pu['val'], pu['lo'], pu['poc']))
-    elif pu:
-        disc = ('指数还在价值区里晃，就按两头做：摸 %.0f 减、回 %.0f 补，'
-                '跌穿 %.0f 就别补了，那是变盘。' % (pu['vah'], pu['val'], pu['val']))
-    else:
-        disc = '指数分时没取到，这档只看板块不猜点位。'
-    P.append('<div style="background:#221a1a;border-left:3px solid #c2504a;border-radius:8px;'
-             'padding:7px 10px;margin-top:10px;font-size:11.5px;color:#e9ecef;'
-             'line-height:1.85;"><b style="color:#ff922b;">操盘手一句话：</b>%s</div>' % disc)
-
-    return _wrap(''.join(P), '📐', '指数四度空间')
+    # 用户长期要求卡片不出现设问句：外部资讯标题里的全角问号改成逗号（只动展示文本；
+    # 不碰半角 '?'，那是 URL 查询串字符）。
+    _body = ''.join(P).replace('？', '，')
+    return _wrap(_body, '📐', '指数四度空间')
 
 
 def build_pulse():
@@ -37331,8 +40799,331 @@ def _break_mine(text):
     return None
 
 
+# ---- break v5 版型（2026-12-31 重新设计）：事件→催化词族→链上候选→证据分级→资金身位 ----
+# 用户口径（经验 intraday-theme-darkline-resonance）：不硬绑个股、不LLM强挖一只、不"主体一致"硬拦；
+# 催化词族反查整条链候选，证据分级（订单/量产＞产能/持股＞技术合作＞仅提及，末档不推），
+# 与当日动态主线取真实交集、按量价判身位（涨停/冲高/放量/红盘/背离），封板只作情绪锚不喊追；
+# 题材区优先同花顺异动原文（无则整块隐藏），证伪信号替代自创买卖点，ST/退市/未决诉讼硬剔。
+# 旧 _BREAK_MAP 硬绑映射与 _break_mine LLM 强挖保留函数体可回滚，新链路不再调用。
+
+_BRK_FAKE = (
+    # 撞名辨伪：主营涨价/同名不同链 ≠ 题材链（磷化工磷肥涨价≠磷化铟光芯片衬底）
+    (('磷化工', '磷肥', '磷铵', '黄磷', '磷矿'), ('磷化铟', 'InP', '铟靶', '光芯片', '衬底')),
+)
+_BRK_EV_HI = ('订单', '中标', '中选', '批量', '量产', '交付', '出货', '合同', '在手', '大单', '涨价', '提价', '满产')
+_BRK_EV_MID = ('产能', '扩产', '投产', '持股', '参股', '收购', '并购', '合资', '注入', '入主', '举牌', '锁产',
+               '回购', '增持')
+_BRK_EV_LOW = ('技术', '研发', '送样', '认证', '专利', '合作', '协议', '意向', '突破', '布局', '下线', '首发', '亮相')
+
+# 题材词库停用词：动作/证据/治理词不是题材。它们在个股公告标题里高频出现（“某公司中标/回购/分红”），
+# 一旦混进词库，“中标”两个字会把全市场曾中标的票都反查成链上候选（2026-12-31 真实误配教训）。
+_BRK_VOCAB_STOP = set(_BRK_EV_HI + _BRK_EV_MID + _BRK_EV_LOW) | {
+    '项目中标', '中标项目', '中标金额', '现金分红', '分红', '分红款', '回购股份', '回购',
+    '增持', '减持', '减持计划', '举牌', '业绩增长', '业绩预增', '预增', '预亏', '扭亏',
+    '扭亏为盈', '半年报增长', '年报增长', '季报增长', '一季报', '三季报', '股权激励',
+    '定增', '可转债', '股权转让', '资产重组', '破产重整', '退市', '退市风险', '立案',
+    '调查', '处罚', '诉讼', '仲裁', '对外投资', '设立子公司', '全资子公司', '收到补贴',
+    '政府补助', '增资', '实控人', '高管', '辞职', '减持股份', '增持计划', '要约收购',
+}
+
+
+def _brk_ev_grade(text):
+    """证据分级（经验口径）：①订单/量产/批量交付/涨价 ＞ ②产能/持股/收购 ＞ ③技术/合作早期 ＞ ④仅提及（不推）。
+    返回 (grade 0-3, 标签)。纯函数。"""
+    t = text or ''
+    if any(k in t for k in _BRK_EV_HI):
+        return 3, '订单/量产'
+    if any(k in t for k in _BRK_EV_MID):
+        return 2, '产能/持股'
+    if any(k in t for k in _BRK_EV_LOW):
+        return 1, '技术/合作'
+    return 0, '仅提及'
+
+
+def _brk_dyn_vocab(boards, code_st, ths_st):
+    """当日动态题材词库（词表不写死、随行情变）：涨停板块名、同花顺涨停原因标签、
+    异动解读题材标签、题材别名表强词（剔行业/主营弱分类词）。返回 {词: 权重}。"""
+    v = {}
+
+    def _put(w, wgt):
+        w = _hour_clean_kw(str(w or ''))
+        if 2 <= len(w) <= 10 and w not in _BRK_VOCAB_STOP:
+            v[w] = max(v.get(w, 0), wgt)
+
+    for b in boards or []:
+        _put((b or {}).get('name'), 5)
+    for st in (code_st or {}).values():
+        for w in re.split(r'[+＋、/，,·|｜\s]+', str((st or {}).get('reason_type') or '')):
+            _put(w, 4)
+    for rec in (ths_st or {}).values():
+        if not isinstance(rec, dict):
+            continue
+        for w in re.split(r'[+＋、/，,·|｜\s]+', str(rec.get('tag') or '')):
+            _put(w, 3)
+    for k, al in (_IX_LAG_ALIAS or {}).items():
+        if k and k not in _IX_LAG_WEAK_KW:
+            _put(k, 2)
+        for w in (al or ()):
+            if str(w) not in _IX_LAG_WEAK_KW:
+                _put(w, 2)
+    return v
+
+
+def _brk_theme_words(text, vocab, cap=6):
+    """事件文本∩当日动态题材词库 → 催化词族；撞名辨伪（主营涨价词≠题材链词）。
+    返回 (words, blocked)；blocked 是被辨伪剔除的假命中说明。纯函数。"""
+    text = text or ''
+    bad, blocked = set(), []
+    for fakes, reals in _BRK_FAKE:
+        if any(f in text for f in fakes) and not any(r in text for r in reals):
+            bad.update(fakes)
+            blocked.append('“%s”是主营涨价/同名不同链，不算“%s”链' % (fakes[0], reals[0]))
+    words = []
+    for w in sorted((vocab or {}), key=lambda z: (len(z), (vocab or {}).get(z, 0)), reverse=True):
+        if len(w) < 2 or w in bad or w in _BRK_VOCAB_STOP:
+            continue
+        if w in text and not any(w in k for k in words):
+            words.append(w)
+            if len(words) >= cap:
+                break
+    return words, blocked
+
+
+def _brk_named_corp(title, name2code):
+    """公司公告型事件识别：标题「公司名：…」且是已知上市公司 → (code, name)；否则 None。
+    这类事件的第一标的就是被点名公司自己（中标/回购/增持公告），链上同题材票是补位，不能反过来。"""
+    m = re.match(r'^\s*([一-龥A-Za-z][一-龥A-Za-z0-9]{1,9})[：:]', str(title or ''))
+    if not m:
+        return None
+    nm = m.group(1)
+    c = (name2code or {}).get(nm)
+    return (str(c), nm) if c else None
+
+
+def _brk_state(code, q, cn=0, board_pct=None):
+    """资金身位标签（不喊单）：涨停/首板/连板、冲高、放量启动、红盘、逆势背离、走弱。
+    返回 (标签, 排序分, 冷热)。纯函数。"""
+    try:
+        pct = float((q or {}).get('pct') or 0)
+    except Exception:
+        pct = 0.0
+    try:
+        lb = float((q or {}).get('lb') or 0)
+    except Exception:
+        lb = 0.0
+    try:
+        hs = float((q or {}).get('hs') or 0)
+    except Exception:
+        hs = 0.0
+    lim = _pool_limit_pct(code) * 100 - 0.15
+    if pct >= lim:
+        return ('%d连板' % cn if cn >= 2 else ('首板' if cn >= 1 else '涨停')), 8, 'hot'
+    if pct >= 7:
+        return '冲高', 5, 'hot'
+    if pct >= 1.5 and (lb >= 1.8 or hs >= 8):
+        return '放量启动', 4, 'warm'
+    if pct >= 0:
+        return '红盘', 2, 'warm'
+    if board_pct is not None and board_pct >= 0.5:
+        return '逆势背离', 1, 'weak'
+    return '走弱', 0, 'weak'
+
+
+def _brk_ev_pick(blob, words):
+    """从原文长句里挑“包含命中词”的证据句并分级；没有独立证据返回 ('', 0, '仅提及')。纯函数。"""
+    blob = str(blob or '').split('（免责声明')[0].strip()
+    if not blob:
+        return '', 0, '仅提及'
+    segs = [s.strip() for s in re.split(r'[。！？!?\n；;]', blob) if s.strip()]
+    best, bg, bgl = '', 0, '仅提及'
+    for s in segs:
+        if words and not any(w in s for w in words):
+            continue
+        g, gl = _brk_ev_grade(s)
+        if g > bg:
+            best, bg, bgl = s[:96], g, gl
+    if not best and segs:
+        g, gl = _brk_ev_grade(segs[0])
+        best, bg, bgl = segs[0][:96], g, gl
+    return best, bg, bgl
+
+
+def _brk_chain_rows(text, words, code_st, ths_st, pool_rows, named=None, day_cut=None):
+    """催化词族反查链上候选（不硬绑个股）：今日涨停池原因、同花顺异动解读、未板放量池三源并集。
+    规则（2026-12-31 真实误配修正）：
+    ① 公司公告型事件（named）：被点名公司是第一标的，证据=事件本条；同链补位按它自己的题材词（tag/ind）反查；
+    ② 同花顺异动解读：tag/ind 命中链词才算“在链上”（comp 只出证据、不作身份依据），记录限近60天；
+    ③ 涨停池按 reason_type/名字 命中；未板池按名字/行业 命中且证据=突发消息本条；
+    ④ 证据 ①订单/量产 ②产能/持股/回购 ③技术/合作；仅提及（④）不收，被事件点名的公司除外。
+    返回 [{code,name,ev,ev_g,ev_gl,ev_src,cn,hit,named?}]，点名公司排最前。纯函数（数据外注入）。
+    day_cut='YYYY-MM-DD' 为证据时效基准日，缺省用当天。"""
+    rows = {}
+    day_cut = day_cut or _bj_now().strftime('%Y-%m-%d')
+    chain_w = list(words or [])
+
+    def _hit(s, ws=None):
+        return [w for w in (ws or chain_w) if w and w in str(s or '')]
+
+    # ① 事件点名公司：它自己就是第一标的，证据=事件本条
+    if named:
+        c, nm = named
+        ev, g, gl = _brk_ev_pick(text, chain_w or [nm])
+        rows[c] = {'code': c, 'name': nm, 'hit': _hit(text) or chain_w, 'ev': ev,
+                   'ev_g': max(int(g), 1), 'ev_gl': (gl if g else '事件点名'),
+                   'ev_src': '事件点名', 'cn': 0, 'named': True}
+        # 同链补位词：点名公司自己的题材标签/行业原因（剔动作词），没有就退回事件词族
+        rec = (ths_st or {}).get(c) or {}
+        own = []
+        for w in re.split(r'[+＋、/，,·|｜\s]+', str(rec.get('tag') or '')):
+            w = _hour_clean_kw(w)
+            if 2 <= len(w) <= 10 and w not in _BRK_VOCAB_STOP:
+                own.append(w)
+        for sent in list(rec.get('ind') or []):
+            for w in chain_w:
+                if w and w in str(sent) and w not in own:
+                    own.append(w)
+        chain_w = own or chain_w
+    for c, st in (code_st or {}).items():
+        c = str(c)
+        nm = str((st or {}).get('name') or '')
+        hit = _hit((st or {}).get('reason_type')) or _hit(nm)
+        if not hit:
+            continue
+        ev, g, gl = _brk_ev_pick((st or {}).get('reason_info'), hit)
+        if g == 0 and not (named and c == named[0]):
+            continue  # 仅提及且不是被事件点名的公司，末档不推
+        try:
+            cn = int((st or {}).get('continue_num') or 0)
+        except Exception:
+            cn = 0
+        rows.setdefault(c, {'code': c, 'name': nm, 'hit': hit, 'ev': ev, 'ev_g': g,
+                            'ev_gl': gl, 'ev_src': '同花顺涨停原因', 'cn': cn})
+    for c, rec in (ths_st or {}).items():
+        c = str(c)
+        if not isinstance(rec, dict) or c in rows:
+            continue
+        # 时效：与题材块同口径近60天，旧异动不算当下链上身份
+        try:
+            _age = (_bj_now().strptime(day_cut, '%Y-%m-%d').date()
+                    - _bj_now().strptime(str(rec.get('d') or ''), '%Y%m%d').date()).days
+        except Exception:
+            _age = -1
+        if not (0 <= _age <= 60):
+            continue
+        idb = str(rec.get('tag') or '') + ' ' + ' '.join(str(x) for x in (rec.get('ind') or []))
+        hit = _hit(idb)
+        if not hit:
+            continue  # comp 里蹭到词不算身份，tag/ind 才是“它是这条链上的票”
+        blob = idb + ' ' + ' '.join(str(x) for x in (rec.get('comp') or []))
+        ev, g, gl = _brk_ev_pick(blob, hit)
+        if g == 0 and not (named and c == named[0]):
+            continue
+        rows[c] = {'code': c, 'name': '', 'hit': hit, 'ev': ev,
+                   'ev_g': max(int(g), 1) if (named and c == named[0]) else g,
+                   'ev_gl': gl, 'ev_src': '同花顺异动解读', 'cn': 0}
+    for x in pool_rows or []:
+        c = str((x or {}).get('code') or '')
+        if not c or c in rows:
+            continue
+        hit = _hit((x or {}).get('name')) or _hit((x or {}).get('industry'))
+        if not hit:
+            continue
+        ev, g, gl = _brk_ev_pick(text, hit)   # 证据=突发消息本条（点名/需求），没有≥①级就不收
+        if g == 0:
+            continue
+        rows[c] = {'code': c, 'name': str(x.get('name') or ''), 'hit': hit, 'ev': ev,
+                   'ev_g': g, 'ev_gl': gl, 'ev_src': '突发消息', 'cn': 0}
+    out = list(rows.values())
+    out.sort(key=lambda z: (0 if z.get('named') else 1, -int(z.get('ev_g') or 0),
+                            -int(z.get('cn') or 0), z.get('code') or ''))
+    return out
+
+
+def _brk_mainline_chips(words, boards, cap=3):
+    """与事件词族相交的今日真实板块（名+涨幅+涨停家+龙头）；再补当日最强板块做主线参照。"""
+    def _chip(b, hit):
+        try:
+            chg = float(b.get('change') or 0)
+        except Exception:
+            chg = 0.0
+        return ('<span style="display:inline-block;background:#1d2433;border:1px solid #2c3a52;'
+                'color:#cdd9ea;font-size:10px;font-weight:700;padding:2px 7px;border-radius:11px;'
+                'margin:2px 4px 2px 0;">%s <b style="color:%s">%+.2f%%</b>'
+                '<span style="color:#7d8b9b;font-weight:500;"> · 涨停%s · 龙头%s%s</span></span>'
+                % (str(b.get('name') or ''), RED if chg >= 0 else GREEN, chg,
+                   b.get('lu') or 0, b.get('leader') or '—',
+                   ' · 与本事件共振' if hit else ''))
+    hit_bs = [b for b in (boards or [])
+              if any((w in str(b.get('name') or '')) or (len(str(b.get('name') or '')) >= 2
+                                                         and str(b.get('name') or '') in w)
+                     for w in (words or []))]
+    rest = [b for b in (boards or []) if b not in hit_bs]
+    out = [_chip(b, True) for b in hit_bs[:cap]]
+    out += [_chip(b, False) for b in rest[:max(0, cap - len(out))]]
+    return ''.join(out)
+
+
+def _brk_card(row, q, board_ctx):
+    """链上候选卡：名/代码+身位徽章+现价涨跌（唯一次）+行情条+同花顺异动题材+证据分级+证伪。
+    不出现买点/止损/目标/低吸等操作指令（v2红框教训）。"""
+    code, nm = row['code'], row.get('name') or row['code']
+    try:
+        pct = float((q or {}).get('pct') or 0)
+    except Exception:
+        pct = 0.0
+    state, _sc, tone = _brk_state(code, q, row.get('cn') or 0,
+                                 (board_ctx or {}).get('pct'))
+    badge_bg, badge_fg = (('#3a1d1d', '#ff8787') if tone == 'hot' else
+                          (('#2a2416', '#ffd43b') if tone == 'warm' else ('#16241d', '#51cf66')))
+    bits = [_ix_cap_zone((q or {}).get('lt'))]
+    if q:
+        bits += ['量比%.1f' % float(q.get('lb') or 0), '换手%.1f%%' % float(q.get('hs') or 0)]
+    board_line = ''
+    if board_ctx:
+        board_line = ('<div style="font-size:10px;color:#868e96;margin-top:2px;">共振板块：%s %+.2f%%'
+                      '·涨停%s家·龙头%s</div>'
+                      % (board_ctx.get('name') or '—', float(board_ctx.get('pct') or 0),
+                         board_ctx.get('lu') or 0, board_ctx.get('leader') or '—'))
+    ths_html = ''
+    try:
+        ths_html = _zh_ths_reason_block({'ths': _ths_reason_get(code),
+                                        'd': _bj_now().strftime('%Y-%m-%d')})
+    except Exception:
+        ths_html = ''
+    ev = str(row.get('ev') or '').strip()
+    ev_html = ''
+    if ev:
+        ev_html = ('<div style="margin-top:4px;font-size:10.5px;color:#ced4da;line-height:1.6;">'
+                   '<b style="color:%s;">证据·%s级（%s）：</b>%s</div>'
+                   % (('#ffd43b' if row.get('ev_g', 0) >= 3 else
+                       ('#74c0fc' if row.get('ev_g', 0) == 2 else '#868e96')),
+                      'ⅠⅡⅢ'[3 - max(1, min(3, int(row.get('ev_g') or 0)))],
+                      row.get('ev_src') or '', ev[:120]))
+    prove = ('封板只作情绪锚，不喊追；炸板放量、尾盘跳水就是借消息出货。'
+             if tone == 'hot' else
+             ('消息只是引信，看量能接不接得住；缩量回落就是脉冲。'
+              if tone == 'warm' else
+              '证据在、盘面没认，等重新放量走强再看，不提前接、不因为便宜硬格局。'))
+    return (
+        '<div style="background:#16202c;border-left:3px solid #2b8a9e;border-radius:8px;padding:6px 9px;margin:6px 0;">'
+        '<div style="font-size:12.5px;font-weight:800;color:#fff;">%s '
+        '<span style="color:#868e96;font-size:10.5px;font-weight:400;">%s</span> '
+        '<span style="font-size:10px;font-weight:800;background:%s;color:%s;border-radius:3px;padding:1px 5px;">%s</span>'
+        '<span style="float:right;font-size:11px;"><b style="color:%s;">%s</b> '
+        '<b style="color:%s;font-size:13px;">%+.2f%%</b></span></div>'
+        '<div style="font-size:10px;color:#868e96;margin-top:2px;">%s</div>%s%s%s%s'
+        '<div style="font-size:10px;color:#868e96;line-height:1.6;margin-top:4px;">证伪：%s</div>'
+        '</div>'
+        % (nm, code, badge_bg, badge_fg, state,
+           (RED if pct >= 0 else GREEN), ('%.2f元' % float((q or {}).get('last') or 0)),
+           (RED if pct >= 0 else GREEN), pct,
+           '、'.join(b for b in bits if b), board_line, ths_html, ev_html,
+           '', prove))
+
+
 def build_break():
-    """盘中突发实时：新S/A级事件→标的现价+涨跌幅+六层公司逻辑。无新突发静默返回None。"""
+    """盘中突发实时 v5（2026-12-31 版型重设计）：新S/A级事件→催化词族→链上候选→证据分级→身位。
+    不硬绑个股、不LLM强挖；题材区同花顺异动原文；无新突发/无链上候选静默返回None（不空推）。"""
     bj = _bj_now()
     hm = bj.hour * 60 + bj.minute
     if not FORCE_SLOT and not (9 * 60 + 30 <= hm <= 11 * 60 + 30 or 13 * 60 <= hm <= 15 * 60):
@@ -37358,46 +41149,422 @@ def build_break():
         print('[break] 最近30分钟无新S/A级突发，静默')
         return None
     new_ev.sort(key=lambda x: -x[1]['score'])
-    blocks, used, pushed_h = [], set(), []
+    # —— 一次取齐动态词库与链上证据源（局部失败降级，不阻塞） ——
+    boards, code_st, ths_st, pool_rows = [], {}, {}, []
+    try:
+        boards = [x for x in (_pulse_boards(top_n=30) or []) if x.get('name')]
+    except Exception as _e:
+        print('[break] 板块榜失败', repr(_e)[:60])
+    try:
+        code_st = _hour_code_st(boards) or {}
+    except Exception:
+        code_st = {}
+    try:
+        ths_st = (_ths_reason_index() or {}).get('_stocks') or {}
+    except Exception:
+        ths_st = {}
+    try:
+        pool_rows = _ix_lag_pool(50) or []
+    except Exception:
+        pool_rows = []
+    vocab = _brk_dyn_vocab(boards, code_st, ths_st)
+    _n2c = {}
+    try:
+        _n2c = dict(_wk_names() or {})            # 简称→代码，用于「公司公告型」事件点名识别
+    except Exception:
+        pass
+    for _c, _st in (code_st or {}).items():
+        _n2c.setdefault(str((_st or {}).get('name') or ''), str(_c))
+    ev_blocks, pushed_h, used = [], [], set()
+    day_cut = bj.strftime('%Y-%m-%d')
     for nw, ev, h in new_ev[:3]:
         text = (nw.get('title') or '') + ' ' + (nw.get('summary') or '')
-        codes = [c for kws, c in _BREAK_MAP if any(k in text for k in kws)]
-        mine = None
-        if not codes:
-            mine = _break_mine(text)
-            if mine and mine.get('code'):
-                codes = [str(mine['code'])]
-        if not codes:
+        words, blocked = _brk_theme_words(text, vocab)
+        named = _brk_named_corp(nw.get('title') or '', _n2c)
+        if not words and not named:
             continue
-        pushed_h.append(h)
-        for code in codes[:2]:
-            if code in used:
+        chain = _brk_chain_rows(text, words, code_st, ths_st, pool_rows,
+                                named=named, day_cut=day_cut)
+        if not chain:
+            continue
+        # 补名与行情：批量一次取齐
+        _codes = [r['code'] for r in chain if r['code'] not in used][:24]
+        if not _codes:
+            continue
+        try:
+            qmap = _ix_batch_quote(_codes) or {}
+        except Exception:
+            qmap = {}
+        _wk = {}
+        try:
+            _wk = {v: k for k, v in (_wk_names() or {}).items()}
+        except Exception:
+            pass
+        cand, dropped = [], []
+        for r in chain:
+            c = r['code']
+            if c in used:
                 continue
-            used.add(code)
-            nm = {v: k for k, v in (_wk_names() or {}).items()}.get(code) or (mine or {}).get('name') or code
-            sym = ('sh' if code.startswith('6') else 'sz') + code
-            q = _qt(sym) or {}
-            nowpct = float(q.get('pct') or 0) if q.get('prev') else 0.0
-            price = q.get('price') or '--'
-            head = ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin-top:8px;">📰 突发·%s｜%s</div>'
-                    % ('利好' if ev['sent'] > 0 else ('利空' if ev['sent'] < 0 else '中性'), (nw.get('title') or '')[:46]))
-            pl = ('<div style="font-size:12.5px;color:#dfe4ee;margin-top:2px;">标的现价 <b>%s</b>｜涨跌幅 <b style="color:%s">%+.2f%%</b>（实时）</div>'
-                  % (price, (RED if nowpct >= 0 else GREEN), nowpct))
-            blocks.append(head + pl + _open_logic_block(code, nm, None, nowpct,
-                          extra_dark=text[:60], mine=(mine if mine and str(mine.get('code')) == code else None),
-                          show_levels=False, row=q))
-    if not blocks:
-        print('[break] 新突发均无可靠标的映射，静默')
+            q = qmap.get(c) or {}
+            if not q:
+                continue
+            if not _ix_tradable(c):
+                dropped.append('%s非沪深主板/创业板' % (r.get('name') or c))
+                continue
+            nm = (r.get('name') or str((code_st.get(c) or {}).get('name') or '')
+                  or str((q or {}).get('name') or '') or _wk.get(c) or c)
+            if 'ST' in nm.upper():
+                dropped.append('%s戴帽硬剔' % nm)
+                continue
+            r['name'] = nm
+            # 与当日主线真实交集：命中词里属于今天板块名的
+            bc = None
+            for b in boards:
+                _bn = str(b.get('name') or '')
+                if any((w in _bn) or (len(_bn) >= 2 and _bn in w) for w in r['hit']):
+                    try:
+                        _bp = float(b.get('change') or 0)
+                    except Exception:
+                        _bp = 0.0
+                    if bc is None or _bp > float(bc.get('pct') or 0):
+                        bc = {'name': b.get('name'), 'pct': _bp,
+                              'lu': b.get('lu') or 0, 'leader': b.get('leader') or '—'}
+                    break
+            state, sc, tone = _brk_state(c, q, r.get('cn') or 0, (bc or {}).get('pct'))
+            r['q'], r['board'], r['state'], r['sc'], r['tone'] = q, bc, state, sc, tone
+            r['sort'] = (int(r.get('ev_g') or 0) * 10 + sc
+                         + 3 * (1 if bc else 0) + min(float(q.get('lb') or 0), 5))
+            cand.append(r)
+            used.add(c)
+        if not cand:
+            continue
+        cand.sort(key=lambda z: (0 if z.get('named') else 1, -float(z.get('sort') or 0)))
+        hot_pool = [z for z in cand if z.get('tone') != 'weak'][:4]
+        weak_pool = [z for z in cand if z.get('tone') == 'weak' and int(z.get('ev_g') or 0) >= 2][:3]
+        # 诉讼硬剔只查候选上卡的几只（网络查询，避免对整条链逐只打），再按档位截取
+        _kept = []
+        for z in hot_pool + weak_pool:
+            try:
+                _law = _zh_lawsuit_hit(z['code'], 180)
+                _st = _law.get('st') if isinstance(_law, dict) else ('hit' if _law else 'ok')
+                if _st == 'hit':   # 返回是 {'st': 'ok/hit/err'} 字典，只有 hit 才硬剔
+                    dropped.append('%s未决诉讼硬剔' % z.get('name'))
+                    continue
+            except Exception:
+                pass
+            _kept.append(z)
+        hot = [z for z in _kept if z.get('tone') != 'weak'][:3]
+        weak = [z for z in _kept if z.get('tone') == 'weak'][:2]
+        if not hot and not weak:
+            pushed_h.append(h)   # 已映射但全被硬剔，标记不再重复扫
+            continue
+        tone_txt = '受益链' if ev['sent'] >= 0 else '受损链'
+        head = ('<div style="font-size:13px;font-weight:800;color:#ff922b;margin-top:9px;">'
+                '📰 突发·%s %s｜%s</div>'
+                % ('利好' if ev['sent'] > 0 else ('利空' if ev['sent'] < 0 else '中性'),
+                   (nw.get('ts') or '')[11:16], (nw.get('title') or '')[:46]))
+        intro = ('<div style="font-size:11px;color:#9aa4b2;line-height:1.7;margin-top:2px;">'
+                 '在炒 <b style="color:#ffd43b;">%s</b> ｜ %s看 %d 只（爆发档%d·观察档%d）%s</div>'
+                 % ('/'.join((([named[1] + '公告'] if named else []) + words[:4])[:4]) or '—',
+                    tone_txt, len(cand), len(hot), len(weak),
+                    '｜辨伪：%s' % '；'.join(blocked) if blocked else ''))
+        cards = ''.join(_brk_card(z, z['q'], z['board']) for z in hot)
+        wcards = ''
+        if weak:
+            wcards = ('<div style="font-size:11px;font-weight:800;color:#868e96;margin:8px 2px 0;">'
+                      '证据硬但盘面未确认（不进爆发档）</div>'
+                      + ''.join(_brk_card(z, z['q'], z['board']) for z in weak))
+        drop_line = ''
+        if dropped:
+            drop_line = ('<div style="font-size:9.5px;color:#868e96;line-height:1.6;margin-top:3px;">'
+                         '硬剔/未推：%s。</div>' % '；'.join(dropped[:4]))
+        ev_blocks.append(head + intro + cards + wcards + drop_line)
+        pushed_h.append(h)
+    if not ev_blocks:
+        print('[break] 新突发均无链上候选，静默')
         return None
     seen['h'] = seen['h'] + pushed_h
     _break_seen_save(seen)
     sn = _live_snap()
     cap = pos_cap_line(sn['score'][1], None) if sn['ok'] else ''
-    inner = ('<div style="font-size:14px;font-weight:800;color:#ff922b;">⚡ 盘中突发实时 · 现价+涨跌幅+公司逻辑六层深挖</div>'
-             + ''.join(blocks)
-             + '<div style="color:' + GREY + ';font-size:11px;margin-top:8px;">纪律：突发只给逻辑与实时价，不追已涨停/大涨；高位连板不接飞刀，破点火开盘价无条件走。</div>'
+    main = ''
+    chips = _brk_mainline_chips(
+        [w for nw, ev, h in new_ev[:3] for w in _brk_theme_words((nw.get('title') or '') + ' ' + (nw.get('summary') or ''), vocab)[0]],
+        boards, 3)
+    if chips:
+        main = ('<div style="font-size:11.5px;font-weight:800;color:#74c0fc;margin:8px 0 2px;">'
+                '今日动态主线（真实板块，词表不写死）</div>'
+                '<div style="margin-top:3px;">%s</div>' % chips)
+    inner = ('<div style="font-size:14px;font-weight:800;color:#ff922b;">⚡ 盘中突发实时 · 催化链反查＋证据分级＋资金身位</div>'
+             + main + ''.join(ev_blocks)
+             + '<div style="color:' + GREY + ';font-size:10.5px;margin-top:8px;line-height:1.7;">'
+               '口径：突发只给事件、链上证据与实时身位，不是买卖指令；涨停与大涨票不追、封板只作情绪锚；'
+               '证据分级 ①订单/量产/涨价 ②产能/持股/收购 ③技术/合作 ④仅提及不推；'
+               'ST/退市/未决诉讼硬剔；同花顺异动原文无记录则题材块整块隐藏。</div>'
              + cap)
     return _wrap(inner, '⚡', '盘中突发'), '【盘中突发实时】' + bj.strftime('%H:%M')
+
+
+# ============ 在炒什么（2026-12-31 用户新增，slot=hot） ============
+_HOT_SEEN_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'hot_seen.json')
+
+
+def _hot_seen_load():
+    try:
+        with open(_HOT_SEEN_PATH, encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _hot_seen_save(d):
+    try:
+        os.makedirs(os.path.dirname(_HOT_SEEN_PATH), exist_ok=True)
+        with open(_HOT_SEEN_PATH, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _hot_bwhy(b):
+    """这个主题为什么在炒：板块内涨停股 reason_type 共性词（出现≥2次才算板块共因），
+    没有共性才退回龙头那只的真实原因标签；都没有就空着不硬编（与盘中解读 _bwhy 同口径）。"""
+    lst = b.get('list') or []
+    if not lst:
+        return ''
+    words = defaultdict(int)
+    for st in lst:
+        for w in re.split(r'[+、＋|]', str(st.get('reason_type') or '')):
+            w = w.strip()
+            if len(w) >= 2:
+                words[w] += 1
+    common = [w for w, c in words.items() if c >= 2]
+    if common:
+        return '+'.join(sorted(common, key=lambda w: -words[w])[:4])
+    lead = str(b.get('leader') or '').strip()
+    for st in lst:
+        if lead and str(st.get('name') or '').strip() == lead:
+            return str(st.get('reason_type') or '').strip()
+    return ''
+
+
+def build_hot():
+    """在炒什么（2026-12-31 用户新增）：盘中每 10 分钟自动扫描盘面，反推「现在在炒什么」——
+    主题按涨停口径真实归堆 → 主题下被炒个股筛选（龙头只作情绪锚＋同链低位候选），
+    个股卡复用盘中突发 v5 的链上候选/证据分级/同花顺异动原文/证伪口径。
+    与 break 互补：break 由消息点火驱动（事件→受益链），hot 由盘面结构驱动（谁在涨停→在炒什么）。
+    推送策略＝自动扫描·异动才推：主题结构指纹（主题/涨停数/龙头/上卡个股）没变化就静默，
+    不无脑每 10 分钟刷一张；当天第一次扫描出全景基线。"""
+    bj = _bj_now()
+    if bj.weekday() >= 5:
+        return None
+    hm = bj.hour * 60 + bj.minute
+    if not FORCE_SLOT and not (9 * 60 + 30 <= hm <= 11 * 60 + 30 or 13 * 60 <= hm <= 15 * 60):
+        return None
+    try:
+        boards = [x for x in (_pulse_boards(top_n=30) or []) if x.get('name')]
+    except Exception as e:
+        print('[hot] 板块榜失败', repr(e)[:60])
+        return None
+    boards.sort(key=lambda t: -int(t.get('lu') or 0))
+    themes = [b for b in boards if int(b.get('lu') or 0) >= 2][:3]
+    if not themes:
+        print('[hot] 无≥2家涨停的主题，静默')
+        return None
+    d = get_pools()
+    try:
+        lu = int(d.get('lu') or 0)
+        zb = int(d.get('zb') or 0)
+        zbr = zb / (lu + zb) if (lu + zb) else 0.3
+    except Exception:
+        lu, zb, zbr = 0, 0, 0.3
+    try:
+        code_st = _hour_code_st(boards) or {}
+    except Exception:
+        code_st = {}
+    try:
+        ths_st = (_ths_reason_index() or {}).get('_stocks') or {}
+    except Exception:
+        ths_st = {}
+    try:
+        pool_rows = _ix_lag_pool(50) or []
+    except Exception:
+        pool_rows = []
+    day_cut = bj.strftime('%Y-%m-%d')
+    try:
+        news = get_news(30) or []
+    except Exception:
+        news = []
+    _used = set()
+    _used_news = set()      # 同一条消息只归一个主题（与盘中解读口径一致），后面的主题走自己的公司原因
+    _blocks, _fp = [], []
+    for _i, b in enumerate(themes, 1):
+        bname = str(b.get('name') or '')
+        lst = b.get('list') or []
+        try:
+            ch = float(b.get('change') or 0)
+        except Exception:
+            ch = 0.0
+        lu_n = int(b.get('lu') or 0)
+        lead = str(b.get('leader') or '').strip()
+        why = _hot_bwhy(b)
+        hi_n = 0
+        for st in lst:
+            try:
+                hi_n = max(hi_n, int(st.get('continue_num') or 0))
+            except Exception:
+                pass
+        tw = [bname] + [w for w in re.split(r'[+、＋|]', why) if len(w.strip()) >= 2]
+        # 催化：先找今日快讯命中主题词，找不到用龙头涨停原因真实原文；都没有就不印
+        ev_txt, ev_ts = '', ''
+        for nw in news:
+            _t = (nw.get('title') or '') + ' ' + (nw.get('summary') or '')
+            if (nw.get('title') or '') in _used_news:
+                continue
+            if bname and (bname in _t or any(w and w in _t for w in tw[1:3])):
+                ev_txt = (nw.get('title') or '')[:46]
+                ev_ts = (nw.get('ts') or '')[11:16]
+                _used_news.add(nw.get('title') or '')
+                break
+        if not ev_txt:
+            for st in lst:
+                if lead and str(st.get('name') or '').strip() == lead:
+                    ri = re.sub(r'\s+', ' ', str(st.get('reason_info') or '')).strip()
+                    ri = re.split(r'（免责声明', ri)[0]
+                    ev_txt = ri[:52]
+                    break
+        # —— 筛选这些个股：龙头/高标（情绪锚）+ 同链低位候选（复用 break v5 链上反查）——
+        rows = []
+        lst_sorted = sorted(lst, key=lambda s: (-(int(s.get('continue_num') or 0)),
+                                                -float(s.get('change_rate') or 0)))
+        for st in lst_sorted[:1]:
+            cd = str(st.get('code') or '').strip()
+            if not cd or cd in _used or not _ix_tradable(cd):
+                continue
+            row = {'code': cd, 'name': str(st.get('name') or cd),
+                   'cn': int(st.get('continue_num') or 0), 'hit': [bname]}
+            _ev, _g, _gl = _brk_ev_pick(str(st.get('reason_info') or ''), tw)
+            if _ev:
+                _ev = re.sub(r'^\s*(行业原因|公司原因)[：:]\s*', '', _ev).strip()
+            if _ev and len(_ev) >= 8:
+                row['ev'], row['ev_g'], row['ev_src'] = _ev, _g, '同花顺涨停原因'
+            rows.append(row)
+            _used.add(cd)
+        try:
+            chain = _brk_chain_rows(' '.join(tw), tw, code_st, ths_st, pool_rows,
+                                    day_cut=day_cut) or []
+        except Exception:
+            chain = []
+        chain.sort(key=lambda r: -int(r.get('ev_g') or 0))
+        _n_low = 0
+        for r in chain:
+            if _n_low >= 2:
+                break
+            c = str(r.get('code') or '')
+            if not c or c in _used:
+                continue
+            if any(str(st.get('code') or '') == c for st in lst):
+                continue                      # 已涨停的不重复进低位档
+            if not _ix_tradable(c):
+                continue
+            nm = str(r.get('name') or c)
+            if 'ST' in nm.upper() or '退' in nm:
+                continue
+            try:
+                _law = _zh_lawsuit_hit(c, 180)
+                _st = _law.get('st') if isinstance(_law, dict) else ('hit' if _law else 'ok')
+                if _st == 'hit':
+                    continue                  # 未决诉讼硬剔
+            except Exception:
+                pass
+            rows.append(r)
+            _used.add(c)
+            _n_low += 1
+        if not rows:
+            continue
+        try:
+            qmap = _ix_batch_quote([r['code'] for r in rows]) or {}
+        except Exception:
+            qmap = {}
+        bctx = {'name': bname, 'pct': ch, 'lu': lu_n, 'leader': lead or '—'}
+        cards = []
+        for r in rows:
+            q = qmap.get(r['code']) or {}
+            if not q:
+                continue
+            if not r.get('name'):
+                r['name'] = str(q.get('name') or r['code'])
+            try:
+                if float(q.get('pct') or 0) >= 9.3 and r.get('cn', 0) == 0 and r not in rows[:1]:
+                    continue                  # 低位档里已逼近涨停的不追
+            except Exception:
+                pass
+            cards.append(_brk_card(r, q, bctx))
+        if not cards:
+            continue
+        _state = ('一致期' if (hi_n >= 2 and zbr < 0.25) else
+                  ('分歧期' if zbr < 0.35 else '退潮期'))
+        _blocks.append(
+            '<div style="font-size:13px;font-weight:800;color:#ff922b;margin-top:9px;">'
+            '▍在炒%s%s｜%s %+.2f%%｜涨停%d家·最高%d板·龙头%s｜%s</div>'
+            % ('①②③'[_i - 1], bname, bname, ch, lu_n, hi_n, lead or '—', _state)
+            + (('<div style="font-size:10.5px;color:#9aa4b2;line-height:1.7;margin-top:2px;">'
+                '催化：%s%s　｜　板块共因：%s</div>'
+                % (('[%s] ' % ev_ts) if ev_ts else '', ev_txt, why or '无硬催化，纯资金接力'))
+               if ev_txt or why else '')
+            + ''.join(cards))
+        _fp.append('%s:%d:%s:%s' % (bname, lu_n, lead,
+                                    ','.join(sorted(r['code'] for r in rows))))
+    if not _blocks:
+        print('[hot] 主题下无可用候选，静默')
+        return None
+    # —— 结构指纹没变就不推（自动扫描·异动才推）——
+    fp = hashlib.md5('|'.join(_fp).encode('utf-8')).hexdigest()[:12]
+    seen = _hot_seen_load()
+    if seen.get('date') == bj.strftime('%Y-%m-%d') and seen.get('fp') == fp:
+        print('[hot] 在炒结构无变化（fp=%s），静默' % fp)
+        return None
+    # 轮动散点：只列一行，不成主线的不展开
+    _rot = [b for b in boards[3:8] if int(b.get('lu') or 0) >= 1]
+    _rot_line = ''
+    if _rot:
+        _rot_line = ('<div style="font-size:10.5px;color:#868e96;margin-top:8px;line-height:1.7;">'
+                     '轮动散点（不成主线，只看不追）：%s。</div>'
+                     % '、'.join('%s%d只' % (str(b.get('name')), int(b.get('lu') or 0))
+                                 for b in _rot[:5]))
+    _sum = '、'.join('%s（%d家涨停%s）'
+                     % (str(b.get('name')), int(b.get('lu') or 0),
+                        ('·' + str(b.get('leader')) + str(int(b.get('list') and max(int(s.get('continue_num') or 0) for s in b.get('list')) or 0)) + '板') if b.get('leader') else '')
+                     for b in themes)
+    _emo_t = ('接力能做，前排可以拿' if zbr < 0.20 else
+              ('分歧在加大，只做第一只放量的' if zbr < 0.35 else '炸板太多、收着做，别接飞刀'))
+    hero_txt = ('市场在炒 %s。主战场在 <b style="color:#ff922b;">%s</b>，%s。'
+                '炸板率 %.0f%%、涨停 %d 只，%s。'
+                % (_sum, str(themes[0].get('name')),
+                   '钱集中在主线，副线只当轮动补涨看' if len(themes) > 1 else '其余方向没形成合力',
+                   zbr * 100, lu, _emo_t))
+    hero = ('<div style="background:#16202c;border-left:3px solid #ff922b;border-radius:8px;'
+            'padding:8px 11px;margin:4px 0 2px;">'
+            '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🔥 在炒什么 · 结论先行</div>'
+            '<div style="font-size:12.5px;color:#e9ecef;line-height:1.75;margin-top:2px;">%s</div></div>'
+            % hero_txt)
+    inner = ('<div style="font-size:14px;font-weight:800;color:#ff922b;">'
+             '🔥 在炒什么 · 盘面反推＋个股筛选</div>' + hero + ''.join(_blocks) + _rot_line
+             + '<div style="color:' + GREY + ';font-size:10.5px;margin-top:8px;line-height:1.7;">'
+               '口径：主题按同花顺涨停板块榜真实归堆，催化取今日快讯/涨停原因真实原文；'
+               '个股只给证据与实时身位，不是买卖指令；已涨停票只作情绪锚不追；'
+               '证据分级 ①订单/量产/涨价 ②产能/持股/收购 ③技术/合作 ④仅提及不推；'
+               'ST/退市/未决诉讼硬剔；同花顺异动原文无记录则题材块整块隐藏。</div>')
+    try:
+        sn = _live_snap()
+        if sn['ok']:
+            inner += pos_cap_line(sn['score'][1], None)
+    except Exception:
+        pass
+    _hot_seen_save({'date': bj.strftime('%Y-%m-%d'), 'fp': fp,
+                    'pushed_at': bj.isoformat(timespec='seconds')})
+    return _wrap(inner, '🔥', '在炒什么'), '【在炒什么】' + bj.strftime('%H:%M')
 
 
 # ============ 选股池：周期筛选 / 五日线筛选（2026-11-22 用户规格） ============
@@ -39318,14 +43485,32 @@ def build_zhua(date_str=None):
             '全市场 <b style="color:#e9ecef;">%d</b> 只选出 <b style="color:#e9ecef;">%d</b> 只 · 截至 %s</div>'
             % (GREY, _all, len(hits), _lastd or '—'))
 
+    # —— 2026-12-31 版型重设计（v5 结论先行）：先一句话讲清主力痕迹扎在哪个方向，再分A/B两档看票 ——
+    _dir_cnt = {}
+    for _h in hits:
+        for _t in str(_h.get('theme') or '').split('·'):
+            if _t:
+                _dir_cnt[_t] = _dir_cnt.get(_t, 0) + 1
+    _dir_top = sorted(_dir_cnt.items(), key=lambda kv: -kv[1])[:3]
+    if _dir_top:
+        _hero_txt = ('主力痕迹今天扎在 %s 这几条线上。放量过前高的按启动看，缩量回踩的当洗盘观察，'
+                     '回踩缩不到位就让它飞，不硬上。' % '、'.join(t for t, _n in _dir_top))
+    else:
+        _hero_txt = '今天痕迹票的概念方向分散，没有一条线明显扎堆，按各自形态单独看，不强行归堆。'
+    hero = ('<div style="background:#141a24;border-left:3px solid #ff922b;border-radius:8px;'
+            'padding:8px 11px;margin:8px 0 2px;">'
+            '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🧭 主力痕迹方向 · 先看这里</div>'
+            '<div style="font-size:12.5px;color:#e9ecef;line-height:1.75;margin-top:2px;">%s</div></div>'
+            % _hero_txt)
+
     body = ''
     if _A:
         body += ('<div style="margin:10px 0 2px;font-size:13px;font-weight:800;color:#51cf66;">'
-                 '▍放量过前高（%d 只）</div>' % len(_A))
+                 '▍放量过前高 · 主力启动痕迹（%d 只）</div>' % len(_A))
         body += ''.join(_zh_card(x, x.get('theme', '')) for x in _A)
     if _B:
         body += ('<div style="margin:10px 0 2px;font-size:13px;font-weight:800;color:#ffd43b;">'
-                 '▍缩量回踩（%d 只）</div>' % len(_B))
+                 '▍缩量回踩 · 打压洗盘痕迹（%d 只）</div>' % len(_B))
         body += ''.join(_zh_card(x, x.get('theme', '')) for x in _B)
 
     # 2026-12-23 用户指令：「明天最值得盯的一只」与底部「范围/硬闸/口径」整段隐藏（代码保留可回滚）
@@ -39333,7 +43518,7 @@ def build_zhua(date_str=None):
 
     foot = ''
 
-    return _wrap(head + body + _tail + foot, '🐋', '庄家痕迹')
+    return _wrap(head + hero + body + _tail + foot, '🐋', '庄家痕迹')
 
 def build_pool():
     """双池选股（收盘后）：周期池 + 五日线池，逐条按用户 2026-11-22 给的条件硬算。"""
@@ -45133,28 +49318,37 @@ def _wk_names():
     try:
         if os.path.exists(_fp):
             _o = json.loads(io.open(_fp, encoding='utf-8').read())
-            if _o.get('date') == _today and _o.get('map'):
+            if _o.get('date') == _today and len(_o.get('map') or {}) >= 3500:
                 _WK_NAME_MAP = _o['map']
                 return _WK_NAME_MAP
     except Exception:
         pass
     _m = {}
+    _empty = 0
     for _pn in range(1, 61):
         _u = ('https://push2.eastmoney.com/api/qt/clist/get?pn=%d&pz=100&po=1&np=1&fltt=2&invt=2'
               '&fid=f12&fs=m:0+t:6,m:0+t:80,m:1+t:2&fields=f12,f14' % _pn)
-        try:
-            _txt, _ok = _getm(_u, 'wk_names')
-            _rows = ((json.loads(_txt).get('data') or {}).get('diff') or []) if (_ok and _txt) else []
-        except Exception:
-            _rows = []
+        _rows = []
+        for _try in range(2):   # 本机翻页偶发断连，单页重试一次，别一页空就截断成半张表
+            try:
+                _txt, _ok = _getm(_u, 'wk_names')
+                _rows = ((json.loads(_txt).get('data') or {}).get('diff') or []) if (_ok and _txt) else []
+            except Exception:
+                _rows = []
+            if _rows:
+                break
         if not _rows:
-            break
+            _empty += 1
+            if _empty >= 3:
+                break
+            continue
+        _empty = 0
         for _x in _rows:
             _n, _c = str(_x.get('f14') or ''), str(_x.get('f12') or '')
             if _n and _c.startswith(('60', '00', '30')) and 'ST' not in _n and '退' not in _n:
                 _m[_n] = _c
     print('[wk] 名称表 %d 只' % len(_m))
-    if _m:
+    if len(_m) >= 3500:   # 只有拉全了才落缓存，半张表不写盘毒化当天
         try:
             io.open(_fp, 'w', encoding='utf-8').write(json.dumps({'date': _today, 'map': _m}, ensure_ascii=False))
         except Exception:
@@ -46016,6 +50210,26 @@ if __name__ == '__main__':
         if ok:
             _mark_slot_done(_bk)
         print('SLOT break PUSH', ok, msg)
+        _slot_exit(0)
+    if slot == 'hot':
+        _ph = _plan_hm() or _bj_now().strftime('%H%M')
+        _hk = 'hot|%s|%s' % (_bj_now().strftime('%Y-%m-%d'), _ph)
+        if not force and _slot_done(_hk):
+            print('SLOT hot 本tick已推（slot_done 去重），跳过')
+            _slot_exit(0)
+        try:
+            _ht = build_hot()
+        except Exception as e:
+            print('[hot] build exception:', e)
+            _ht = None
+        if _ht is None:
+            print('SLOT hot: 在炒结构无变化/无候选，静默不推')
+            _slot_exit(0)
+        html, htitle = _ht
+        ok, msg = push(html, htitle)
+        if ok:
+            _mark_slot_done(_hk)
+        print('SLOT hot PUSH', ok, msg)
         _slot_exit(0)
     if slot == 'news':
         # 旧事件简报独立档（11:40=noon 档 / 15:10·15:35=eod 档），复用 build_events

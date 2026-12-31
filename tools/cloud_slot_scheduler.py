@@ -129,6 +129,10 @@ FIXED_SLOTS = [
     # 产业专题·盘中实时监控（2026-12-16 由晚 21:15 复盘档改为盘中三档）：当日最强新题材分层解读。
     # 10:25 紧跟 pulse10:20；13:25 避开 newsfire13:30；14:25 避开 preclose14:30。窗口 15 分钟，最晚补跑 40 分钟。
     (10, 25, 'themetopic', 15, 40), (13, 25, 'themetopic', 15, 40), (14, 25, 'themetopic', 15, 40),
+    (21, 5, 'orgsurvey', 12, 30),  # 机构调研精选（2026-12-28 用户拍板）：交易日盘后纪要较全后出，
+                                   #   上限5只深度+TOP8热度榜，无新增深度也发榜；slot_done 当日一次、
+                                   #   art_code 跨日去重。正点窗 21:05-21:17，迟到补跑到 21:35，
+                                   #   主动让开 21:38 外盘；主程序仅交易日跑，周末由调度器周末分支隔离。
     (21, 38, 'ext', 10, 40),       # 外盘窗口（原先裸靠 cron）
     (22, 38, 'ext', 10, 40),
     (22, 50, 'evening', 20, 60),   # 晚间消息汇总（原先裸靠 cron）
@@ -157,6 +161,19 @@ FIXED_SLOTS = [
     # 指标共振买入·实时（2026-12-19 新增）：KDJ(13,3,3)+MACD(8,21,5) 双指标共振，纯规则不调模型。
     # :43 紧跟 buypoint(:42) 错峰 1 分钟串行，避开 watch(:45) 与 break(:37/:52)；三档 10:43/13:43/14:43。
     (10, 43, 'indbuy', 6, 15), (13, 43, 'indbuy', 6, 15), (14, 43, 'indbuy', 6, 15),
+    # 在炒什么（2026-12-31 用户新增）：盘中每 10 分钟自动扫描「在炒什么」主题结构，
+    # 由主程序按结构指纹判异动——主题/涨停数/龙头/上卡个股没变化就静默不推，变了才推
+    #（自动扫描·异动才推，不无脑刷屏；当天第一扫出全景基线）。
+    # 时点 :02/:12/:22/:32/:42/:52；与 break(:22/:52) 同刻时 break 先跑、hot 下一 tick 顺延 1 分钟，
+    # 与 buypoint/indbuy(:42/:43) 同刻时 hot 顺延到 :44（窗口 5 分钟盖得住）；late=0 过点不补（在炒状态过时即废）。
+    (9, 32, 'hot', 5, 0), (9, 42, 'hot', 5, 0), (9, 52, 'hot', 5, 0),
+    (10, 2, 'hot', 5, 0), (10, 12, 'hot', 5, 0), (10, 22, 'hot', 5, 0),
+    (10, 32, 'hot', 5, 0), (10, 42, 'hot', 5, 0), (10, 52, 'hot', 5, 0),
+    (11, 2, 'hot', 5, 0), (11, 12, 'hot', 5, 0), (11, 22, 'hot', 5, 0),
+    (13, 2, 'hot', 5, 0), (13, 12, 'hot', 5, 0), (13, 22, 'hot', 5, 0),
+    (13, 32, 'hot', 5, 0), (13, 42, 'hot', 5, 0), (13, 52, 'hot', 5, 0),
+    (14, 2, 'hot', 5, 0), (14, 12, 'hot', 5, 0), (14, 22, 'hot', 5, 0),
+    (14, 32, 'hot', 5, 0), (14, 42, 'hot', 5, 0), (14, 52, 'hot', 5, 0),
 ]
 
 # 班次：(起, 止, 名称) 分钟制
@@ -189,6 +206,7 @@ SLOT_BUDGET = {
     'idx30':   (600, 120, 750),    # 指数四度空间，纯规则+腾讯接口，每半小时一档
     'buypoint': (600, 120, 750),   # 盘中买点，纯规则+腾讯接口，每档扫昨日首板回踩，不调模型
     'indbuy':   (600, 120, 750),   # 指标共振买入，纯规则+日K/行情接口，KDJ+MACD 双共振，不调模型
+    'hot':      (600, 120, 750),   # 在炒什么，纯规则+板块榜/涨停池/快讯，10 分钟一扫，不调模型
     'w2s':      (300, 120, 420),   # 09:33 起跑，纯规则不调模型，7 分钟内必须落地
     'open':     (1200, 300, 1500),  # 09:35 起跑，10:00 hourly 之前落地
     'pmopen':   (900, 300, 1200),   # 13:10 起跑，13:30 newsfire 之前落地
@@ -208,6 +226,7 @@ SLOT_BUDGET = {
     'atrack':  (900, 180, 1200),   # 竞价账本：全量日K逐笔结算 + 一句模型结论
     'flow':    (600, 120, 750),    # 资金异动雷达：两路新浪板块资金流，纯规则
     'stwatch': (300, 60, 420),     # ST 风险预警：纯公告标题匹配，不调模型，7 分钟必须落地
+    'orgsurvey': (300, 60, 420),   # 机构调研精选：纯规则抓调研列表/公告/正文，不调 LLM；内部 200s 抓取死线，7 分钟硬上限
     'themetopic': (1800, 300, 2400),  # 产业专题：LLM 七类关系分层，参考暗线/晚报档位，允许一轮深挖
     # 'sigbook': (900, 180, 1200),   # 信号账本：2026-12-11 用户指令删除推送，超时项一并摘除
     'ext':     (1200, 300, 1500),
@@ -488,6 +507,9 @@ def slot_done_key(hour: int, minute: int, slot: str) -> str | None:
     if slot == 'idx30':
         # 半小时档按计划时刻分档（主程序 _slot_key 用 V6_SLOT_AT，格式必须一致）
         return 'idx30|%s|%02d%02d' % (today, hour, minute)
+    if slot == 'hot':
+        # 在炒什么 10 分钟一档，按计划时刻分档（主程序 _slot_key 的 hot 分支一致）
+        return 'hot|%s|%02d%02d' % (today, hour, minute)
     if slot == 'buypoint':
         # 盘中买点一天 3 档，按计划时刻分档（与主程序 _slot_key 的 buypoint 分支一致）
         return 'buypoint|%s|%02d%02d' % (today, hour, minute)
@@ -932,8 +954,13 @@ def _selftest() -> int:
     _today = datetime.datetime.now(BJ).strftime('%Y-%m-%d')
     expect('10:05 已完成不补',
            [x[2] for x in backfill_pending(at(10, 5), set(), done={f'hourly|{_today}|10': True})], [])
-    # 2026-12-23 用户指令删除 risk/stage：10:36 落到 newsfire 窗口，09:45 没有正点槽、轮到异动扫描
-    expect('10:36 不再选 risk（落在 newsfire 窗口）', pick_slot(at(10, 36), set()), 'newsfire')
+    # 2026-12-23 用户指令删除 risk/stage；2026-12-31 新增 hot 后 10:36 落到最近 tick（hot 10:32 窗口内），
+    # hot 跑完同一分钟接着落 newsfire（原意不变：risk 不复存在、newsfire 仍能出）
+    _s4 = set()
+    expect('10:36 不再选 risk（最近 tick 为 hot）', pick_slot(at(10, 36), _s4), 'hot')
+    expect('10:37 轮到 break 正点', pick_slot(at(10, 37), _s4), 'break')
+    expect('10:38 轮到 idx30 半小时档', pick_slot(at(10, 38), _s4), 'idx30')
+    expect('10:39 前排已跑则落 newsfire', pick_slot(at(10, 39), _s4), 'newsfire')
     expect('09:45 不再选 stage（正点窗口为空，让位 watch 扫描）', pick_slot(at(9, 45), set()), 'watch')
     expect('21:50 补跑清单', [x[2] for x in backfill_pending(at(21, 50), set(), done={})], ['ext'])
 
@@ -991,6 +1018,17 @@ def _selftest() -> int:
     for _hh, _mm in ((10, 43), (13, 43), (14, 43)):
         _pick = pick_slot(datetime.datetime(2026, 12, 3, _hh, _mm, tzinfo=BJ), set())
         expect(f'{_hh:02d}:{_mm:02d} 选中 indbuy', _pick, 'indbuy')
+    # 在炒什么（hot）10 分钟档：与 break/buypoint/indbuy 同刻时错峰顺延，不互相吞掉
+    expect('10:02 选中 hot', pick_slot(at(10, 2), set()), 'hot')
+    expect('13:32 选中 hot', pick_slot(at(13, 32), set()), 'hot')
+    _s2 = set()
+    expect('10:22 break 先于 hot', pick_slot(at(10, 22), _s2), 'break')
+    expect('10:23 hot 顺延补上', pick_slot(at(10, 23), _s2), 'hot')
+    _s3 = set()
+    expect('10:42 先 buypoint', pick_slot(at(10, 42), _s3), 'buypoint')
+    expect('10:43 再 indbuy', pick_slot(at(10, 43), _s3), 'indbuy')
+    expect('10:44 hot 顺延补上', pick_slot(at(10, 44), _s3), 'hot')
+    expect('hot 10:22 键', slot_done_key(10, 22, 'hot'), f'hot|{_t}|1022')
 
     print(f'\n[SELFTEST] 失败 {fails} 项')
     return 0 if fails == 0 else 1
