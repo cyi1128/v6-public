@@ -1471,5 +1471,6 @@
  "hourly|2026-12-31|14": true,
  "break|2026-12-31|1407": true,
  "buypoint|2026-12-31|1442": true,
- "indbuy|2026-12-31|1443": true
+ "indbuy|2026-12-31|1443": true,
+ "pool|2026-12-31": true
 }
