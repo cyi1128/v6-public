@@ -8861,3 +8861,6 @@
 14:58:37 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-35B-A3B tag=http_400
 14:58:37 [llm] 未返回 purpose=holiday_ds model=Qwen/Qwen3.5-122B-A10B tag=http_400
 15:02:51 [llm] OK purpose=holiday_ds len=1958
+00:30:48 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-122B-A10B tag=http_400
+00:30:49 [llm] 未返回 purpose=event_dark model=Qwen/Qwen3.5-35B-A3B tag=http_400
+00:33:41 [llm] OK purpose=event_dark len=515
