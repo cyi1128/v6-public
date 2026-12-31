@@ -9021,3 +9021,14 @@
 06:28:39 [llm] 两波并发均无返回 purpose=break
 06:28:39 [ask_deepseek] 首轮无返回即止损 purpose=break
 06:28:39 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
+07:46:17 [llm] 全局预算用尽 used=2337s purpose=theme_health_card
+07:46:44 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.5-35B-A3B tag=http_400
+07:46:45 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.5-122B-A10B tag=http_400
+07:47:21 [llm] 未返回 purpose=signal_review model=Qwen/Qwen3.8-27B tag=timeout
+07:47:21 [llm] 截止已过停产 purpose=signal_review
+07:47:21 [ask_deepseek] 首轮无返回即止损 purpose=signal_review
+07:47:21 [ask_deepseek] ModelScope 两次尝试均失败，purpose=signal_review
+07:47:22 [llm] 全局预算用尽 used=2402s purpose=eod_review_ds
+07:47:22 [llm] 全局预算用尽 used=2402s purpose=eod
+07:49:35 [llm] 全局预算用尽 used=2535s purpose=miss_deep
+07:53:07 [llm] 全局预算用尽 used=2747s purpose=resonance_verdict

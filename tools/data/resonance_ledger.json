@@ -2414,6 +2414,49 @@
     "leader_lb": 2.48
    },
    "reconciled": false
+  },
+  "2026-12-31": {
+   "grade": "B",
+   "score": 51,
+   "factors": {
+    "R1": {
+     "s": 8,
+     "tag": "资金中"
+    },
+    "R2": {
+     "s": 3,
+     "tag": "龙头松"
+    },
+    "R3": {
+     "s": 17,
+     "tag": "结构健"
+    },
+    "R4": {
+     "s": 8,
+     "tag": "情绪平"
+    },
+    "R5": {
+     "s": 15,
+     "tag": "时1天新"
+    }
+   },
+   "veto": [],
+   "sector": "软件开发",
+   "date": "2026-12-31",
+   "detail": {
+    "avg_lb": 2.03,
+    "avg_pct": 12.02,
+    "lu": 77,
+    "zb": 18,
+    "prev_lu": 0,
+    "prev_zb": 0,
+    "mscore": 50,
+    "seen_count": 1,
+    "zbr": 0.189,
+    "leader_pct": 20.01,
+    "leader_lb": 1.8
+   },
+   "reconciled": false
   }
  }
 }
