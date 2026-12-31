@@ -41349,6 +41349,135 @@ def _hot_bwhy(b):
     return ''
 
 
+def _hot_chain_load():
+    """产业链分支图谱：tools/data/robot_chain_map.json（开盘啦口径，用户 2026-12-31 提供）。
+    缺文件/坏文件一律返回空，分支块整块不出现，不硬编。"""
+    try:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'robot_chain_map.json')
+        j = json.load(open(p, encoding='utf-8'))
+        return j.get('chain') or []
+    except Exception:
+        return []
+
+
+def _hot_branch_block():
+    """⚙️ 产业链分支归类·谁先动（40年操盘口径×当日实证）：大主题爆发时按分支拆开看，
+    谁先动不猜——先动分＝涨停×3＋大涨(≥5%)×1＋中位涨幅%×2，纯规则纯当日行情。
+    传导经验序 S1核心部件→S2总成材料→S3设备扩散→S4本体映射；
+    图谱股当日没动（涨停<2且大涨<8）整块不出现，不硬凑。"""
+    chain = _hot_chain_load()
+    if not chain:
+        return ''
+    _items = []
+    for br, tier, rows in chain:
+        for e in rows or []:
+            e = str(e or '').strip()
+            if len(e) < 10 or e[:2] == 'bj':      # 北交所只在图谱，不进池不进卡
+                continue
+            code, nm = e[2:8], e[9:]
+            if code.isdigit() and nm:
+                _items.append((br, tier, code, nm))
+    if not _items:
+        return ''
+    try:
+        qmap = _ix_batch_quote([x[2] for x in _items]) or {}
+    except Exception:
+        qmap = {}
+    if not qmap:
+        return ''
+    _stat = defaultdict(lambda: {'zt': 0, 'big': 0, 'pcts': [], 'top': [], 'flat': []})
+    n_zt = n_big = 0
+    for br, tier, code, nm in _items:
+        q = qmap.get(code)
+        if not q:
+            continue
+        try:
+            pct = float(q.get('pct') or 0)
+        except Exception:
+            pct = 0.0
+        try:
+            sealed = bool(float(q.get('lim') or 0) and float(q.get('last') or 0)
+                          and float(q.get('last')) >= float(q.get('lim')) - 0.005)
+        except Exception:
+            sealed = False
+        s = _stat[(br, tier)]
+        s['pcts'].append(pct)
+        if sealed:
+            s['zt'] += 1
+            n_zt += 1
+        if pct >= 5:
+            s['big'] += 1
+            n_big += 1
+        s['top'].append((pct, nm, sealed))
+        if -1.0 <= pct <= 2.5 and not sealed:
+            s['flat'].append((pct, nm))
+    if n_zt < 2 and n_big < 8:
+        return ''
+    _scored = []
+    for (br, tier), s in _stat.items():
+        if not s['pcts']:
+            continue
+        med = sorted(s['pcts'])[len(s['pcts']) // 2]
+        sc = s['zt'] * 3 + s['big'] * 1 + med * 2
+        _scored.append({'br': br, 'tier': tier, 'sc': sc, 'med': med, **s})
+    if not _scored:
+        return ''
+    _order = ('S1', 'S2', 'S3', 'S4')
+    _tier_name = {'S1': 'S1·先手核心部件（第一棒）', 'S2': 'S2·中军总成材料（慢一拍）',
+                  'S3': 'S3·后手设备扩散（补涨轮动）', 'S4': 'S4·本体映射（情绪温度计）'}
+    _scored.sort(key=lambda x: (-x['sc'], x['tier']))
+    lead = _scored[0]
+    li = _order.index(lead['tier']) if lead['tier'] in _order else 0
+    nxt = None
+    for x in sorted(_scored, key=lambda y: _order.index(y['tier']) if y['tier'] in _order else 9):
+        xi = _order.index(x['tier']) if x['tier'] in _order else 9
+        if xi > li and x['med'] < 1.5:
+            nxt = x
+            break
+    _lead_top = sorted(lead['top'], key=lambda t: (t[2], t[0]), reverse=True)[:1]
+    _judge = ('今日主攻＝%s（先动分%.1f·涨停%d·大涨%d·%s%s）'
+              % (lead['br'], lead['sc'], lead['zt'], lead['big'],
+                 _lead_top[0][1] if _lead_top else lead['br'],
+                 ('%+.1f%%' % _lead_top[0][0]) if _lead_top else ''))
+    if lead['tier'] == 'S4':
+        _judge += '；映射层先板是游资点火、当情绪温度计看，真主攻盯S1核心部件'
+    if nxt:
+        _nf = sorted(nxt['flat'])[:2]
+        _judge += ('；下一棒盯%s（还没动·中位%+.1f%%%s）'
+                   % (nxt['br'], nxt['med'],
+                      ('，' + '、'.join('%s%+.1f%%' % (nm, p) for p, nm in _nf)) if _nf else ''))
+    rows_html = []
+    for th in _order:
+        xs = [x for x in _scored if x['tier'] == th and (x['zt'] or x['big'])]
+        if not xs:
+            continue
+        rows_html.append('<div style="font-size:11px;font-weight:800;color:#a75910;margin-top:5px;">▍%s</div>'
+                         % _tier_name[th])
+        for x in xs:
+            top3 = '、'.join('%s%+.1f%%%s' % (nm, p, '·板' if sd else '')
+                            for p, nm, sd in sorted(x['top'],
+                                                    key=lambda t: (t[2], t[0]), reverse=True)[:3])
+            flat = ('　未动：' + '、'.join('%s%+.1f%%' % (nm, p) for p, nm in sorted(x['flat'])[:2])) \
+                if x['flat'] and (x['zt'] or x['big'] >= 2) else ''
+            rows_html.append(
+                '<div style="font-size:10.5px;color:#3d4a66;line-height:1.9;margin-top:1px;">'
+                '<span style="display:inline-block;width:92px;font-weight:700;color:#9e7c19;'
+                'vertical-align:top;">%s</span>涨停%d·大涨%d·中位%+.1f%%｜%s%s</div>'
+                % (x['br'], x['zt'], x['big'], x['med'], top3, flat))
+    return (
+        '<div style="font-size:13px;font-weight:800;color:#a75910;margin-top:10px;">'
+        '⚙️ 产业链分支归类·谁先动（人形机器人）</div>'
+        + '<div style="font-size:10.5px;font-weight:700;color:#c2504a;line-height:1.9;margin-top:2px;">'
+          '%s。</div>' % _judge
+        + ''.join(rows_html)
+        + '<div style="font-size:10.5px;color:#5b6678;line-height:1.9;margin-top:3px;">'
+          '经验序：爆发首日资金先打辨识度最高、价值量弹性最大的核心部件（减速器/丝杠/灵巧手/力传感器），'
+          '次日才扩散总成/材料/设备；本体映射层最先点火也最先炸板。</div>'
+        + '<div style="font-size:10px;color:#868e96;line-height:1.8;margin-top:2px;">'
+          '口径：分支图谱＝开盘啦人形机器人产业链（2026-12-31整理）；先动分＝涨停×3＋大涨(≥5%)×1＋中位涨幅%×2，'
+          '纯当日行情；分支是概念归类不是主营，只作传导定位，不是买卖指令。</div>')
+
+
 def build_hot():
     """在炒什么（2026-12-31 用户新增）：盘中每 10 分钟自动扫描盘面，反推「现在在炒什么」——
     主题按涨停口径真实归堆 → 主题下被炒个股筛选（龙头只作情绪锚＋同链低位候选），
@@ -41625,8 +41754,13 @@ def build_hot():
             '<div style="font-size:12.5px;font-weight:800;color:#ff922b;">🔥 在炒什么 · 结论先行</div>'
             '<div style="font-size:12.5px;color:#e9ecef;line-height:1.75;margin-top:2px;">%s</div></div>'
             % hero_txt)
+    try:
+        _branch = _hot_branch_block()
+    except Exception as e:
+        print('[hot] 分支块失败', repr(e)[:60])
+        _branch = ''
     inner = ('<div style="font-size:14px;font-weight:800;color:#ff922b;">'
-             '🔥 在炒什么 · 盘面反推＋个股筛选</div>' + hero + ''.join(_blocks) + _rot_line
+             '🔥 在炒什么 · 盘面反推＋个股筛选</div>' + hero + ''.join(_blocks) + _rot_line + _branch
              + '<div style="color:' + GREY + ';font-size:10.5px;margin-top:8px;line-height:1.7;">'
                '口径：主题按同花顺涨停股题材标签（reason_type）细分归堆、按涨停家数排热度，'
                '与题材热度榜同源；题材涨跌为成分股均值；催化取今日快讯/涨停原因真实原文；'
