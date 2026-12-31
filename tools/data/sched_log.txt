@@ -2154,3 +2154,14 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-31 21:08:07     orgsurvey| [push] FAIL code=999 msg=服务端验证错误 title=【机构调研精选】12-31 新增5只
 12-31 21:08:07     orgsurvey| SLOT orgsurvey PUSH ok=False msg=服务端验证错误 info={"disclosed": 76, "scanned": 16, "dup": 0, "deep": [["688062", "迈威生物", 78, 125], ["301029", "怡合达", 75, 77], ["601016", "节能风电
 12-31 21:08:07 槽位 orgsurvey 返回码 1
+12-31 21:08:07 状态推送失败（第1次）：To https://github.com/cyi1128/v6-public
+ ! [rejected]        HEAD -> main (fetch first)
+error: failed to push some refs to 'https://github.com/cyi1128/v6-public
+12-31 21:08:09 持久化(orgsurvey)：已推送
+12-31 21:08:09 <<< 完成槽位 orgsurvey，用时 176.4s
+12-31 21:16:27 心跳已刷新至 2026-12-31T21:16:25+08:00
+12-31 21:32:30 心跳已刷新至 2026-12-31T21:32:28+08:00
+12-31 21:38:00 >>> 执行槽位 ext @ 21:38:00
+12-31 21:38:00 >>> 计划槽时刻 2138（去重键按此生成，防补跑重复推）
+12-31 21:38:00 >>> 预算：LLM 1200s / 单模型 300s / 子进程上限 1500s
+12-31 21:38:34     ext| SLOT ext PUSH True 执行成功
