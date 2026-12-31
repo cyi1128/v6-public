@@ -2059,3 +2059,14 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-31 20:00:01 >>> 计划槽时刻 2000（去重键按此生成，防补跑重复推）
 12-31 20:00:01 >>> 预算：LLM 300s / 单模型 60s / 子进程上限 420s
 12-31 20:00:35     stwatch| SLOT stwatch PUSH True 执行成功; 执行成功; 执行成功
+12-31 20:00:36 持久化(stwatch)：已推送
+12-31 20:00:36 <<< 完成槽位 stwatch，用时 34.8s
+12-31 20:05:06 >>> 执行槽位 notice @ 20:05:06
+12-31 20:05:06 >>> 计划槽时刻 2005（去重键按此生成，防补跑重复推）
+12-31 20:05:06 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-31 20:11:05     notice| [ann_prof] conception 失败 603799 JSONDecodeError('Expecting value: line 1 column 1
+12-31 20:11:05     notice| [ann_prof] conception 失败 603209 JSONDecodeError('Expecting value: line 1 column 1
+12-31 20:11:05     notice| [ann_prof] conception 失败 603312 JSONDecodeError('Expecting value: line 1 column 1
+12-31 20:11:05     notice| [ann_prof] conception 失败 600346 JSONDecodeError('Expecting value: line 1 column 1
+12-31 20:11:05     notice| [ann_prof] conception 失败 603120 JSONDecodeError('Expecting value: line 1 column 1
+12-31 20:11:05     notice| SLOT notice PUSH True 执行成功; 执行成功; 执行成功; 执行成功
