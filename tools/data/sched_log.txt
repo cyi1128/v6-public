@@ -2175,3 +2175,10 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-31 22:38:02 >>> 计划槽时刻 2238（去重键按此生成，防补跑重复推）
 12-31 22:38:02 >>> 预算：LLM 1200s / 单模型 300s / 子进程上限 1500s
 12-31 22:38:39     ext| SLOT ext PUSH True 执行成功
+12-31 22:38:40 持久化(ext)：已推送
+12-31 22:38:40 <<< 完成槽位 ext，用时 38.2s
+12-31 22:50:11 >>> 执行槽位 evening @ 22:50:11
+12-31 22:50:11 >>> 计划槽时刻 2250（去重键按此生成，防补跑重复推）
+12-31 22:50:11 >>> 预算：LLM 1800s / 单模型 300s / 子进程上限 2400s
+12-31 23:00:01     evening| [holiday] 流通市值批量失败: HTTP Error 502: Bad Gateway
+12-31 23:00:01     evening| SLOT evening PUSH True 执行成功; 执行成功; 执行成功
