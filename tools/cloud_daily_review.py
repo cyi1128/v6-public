@@ -41360,122 +41360,192 @@ def _hot_chain_load():
         return []
 
 
-def _hot_branch_block():
-    """⚙️ 产业链分支归类·谁先动（40年操盘口径×当日实证）：大主题爆发时按分支拆开看，
-    谁先动不猜——先动分＝涨停×3＋大涨(≥5%)×1＋中位涨幅%×2，纯规则纯当日行情。
-    传导经验序 S1核心部件→S2总成材料→S3设备扩散→S4本体映射；
-    图谱股当日没动（涨停<2且大涨<8）整块不出现，不硬凑。"""
-    chain = _hot_chain_load()
-    if not chain:
+def _hot_branch_block(bname, tw, lst, code_st, ths_st, pool_rows, day_cut):
+    """⚙️ 分支归类·谁先动（盘中实时·不写死产业链）：对当前主战场主题做分支拆解——
+    分支＝该主题相关股的同花顺题材标签实时归堆（涨停原因 reason_type＋异动题材 tag），
+    市场转到哪条主题就拆哪条，机器人/量子/AI 一律动态；谁先动不猜——
+    先动分＝涨停×3＋大涨(≥5%)×1＋中位涨幅%×2，纯当日行情。
+    开盘啦产业链图谱只做传导档标注（命中才带 S1先手~S4映射），不参与选票不写死；
+    主题相关股当日没动（涨停<2且大涨<6）整块不出现，不硬凑。"""
+    bname = str(bname or '').strip()
+    if not bname:
         return ''
-    _items = []
-    for br, tier, rows in chain:
-        for e in rows or []:
-            e = str(e or '').strip()
-            if len(e) < 10 or e[:2] == 'bj':      # 北交所只在图谱，不进池不进卡
-                continue
-            code, nm = e[2:8], e[9:]
-            if code.isdigit() and nm:
-                _items.append((br, tier, code, nm))
-    if not _items:
+    tw = [str(w).strip() for w in (tw or []) if w and len(str(w).strip()) >= 2]
+    _BJSKIP = ('43', '83', '87', '88', '92')       # 北交所不进池不进卡
+
+    def _tags_of(code, rec):
+        ts = set()
+        for w in re.split(r'[+、＋|]', str((rec or {}).get('reason_type') or '')):
+            w = w.strip()
+            if 2 <= len(w) <= 8:
+                ts.add(w)
+        r2 = (ths_st or {}).get(code) or {}
+        for w in re.split(r'[+＋、/，,·|｜\s]+', str(r2.get('tag') or '')):
+            w = w.strip()
+            if 2 <= len(w) <= 8:
+                ts.add(w)
+        return ts
+
+    # —— 成员池：主题相关股实时归集（涨停原因命中/异动题材标签命中/未板池名字命中）——
+    _STOP = {'重组', '股权转让', '举牌', '回购', '增持', '减持', '业绩', '预增', '预减',
+             '扭亏', '亏损', '退市', '诉讼', '仲裁', '立案', '处罚', '定增', '配股',
+             '高送转', '摘帽', 'ST', '次新股', '新股', '破净', '国企改革', '股权激励'}
+    mem = {}
+    for st in (lst or []):
+        c = str(st.get('code') or '')
+        if c and not c.startswith(_BJSKIP):
+            mem[c] = {'name': str(st.get('name') or c), 'tags': _tags_of(c, st)}
+    for c, rec in (code_st or {}).items():
+        c = str(c)
+        if not c or c.startswith(_BJSKIP):
+            continue
+        if c in mem:
+            mem[c]['tags'] |= _tags_of(c, rec)
+        elif bname in str((rec or {}).get('reason_type') or ''):
+            mem[c] = {'name': str((rec or {}).get('name') or c), 'tags': _tags_of(c, rec)}
+    for c, rec in (ths_st or {}).items():
+        c = str(c)
+        if not c or c in mem or c.startswith(_BJSKIP):
+            continue
+        if any(w and w in str((rec or {}).get('tag') or '') for w in tw):
+            mem[c] = {'name': '', 'tags': _tags_of(c, rec)}
+    for x in pool_rows or []:
+        c = str((x or {}).get('code') or '')
+        if not c or c in mem or c.startswith(_BJSKIP):
+            continue
+        if any(w and w in str(x.get('name') or '') for w in tw):
+            mem[c] = {'name': str(x.get('name') or c), 'tags': set()}
+    print('[hot-branch] 成员%d' % len(mem))
+    if len(mem) < 4:
         return ''
     try:
-        qmap = _ix_batch_quote([x[2] for x in _items]) or {}
+        qmap = _ix_batch_quote(list(mem)) or {}
     except Exception:
         qmap = {}
+    print('[hot-branch] 行情%d' % len(qmap))
     if not qmap:
         return ''
-    _stat = defaultdict(lambda: {'zt': 0, 'big': 0, 'pcts': [], 'top': [], 'flat': []})
+
+    def _sealed(q):
+        try:
+            return bool(float(q.get('lim') or 0) and float(q.get('last') or 0)
+                        and float(q.get('last')) >= float(q.get('lim')) - 0.005)
+        except Exception:
+            return False
+
+    br_map = defaultdict(lambda: {'codes': set(), 'zt': 0, 'big': 0,
+                                  'pcts': [], 'top': [], 'flat': []})
     n_zt = n_big = 0
-    for br, tier, code, nm in _items:
-        q = qmap.get(code)
+    for c, m in mem.items():
+        q = qmap.get(c)
         if not q:
             continue
+        if not m.get('name'):
+            m['name'] = str(q.get('name') or c)
         try:
             pct = float(q.get('pct') or 0)
         except Exception:
             pct = 0.0
-        try:
-            sealed = bool(float(q.get('lim') or 0) and float(q.get('last') or 0)
-                          and float(q.get('last')) >= float(q.get('lim')) - 0.005)
-        except Exception:
-            sealed = False
-        s = _stat[(br, tier)]
-        s['pcts'].append(pct)
-        if sealed:
-            s['zt'] += 1
+        sd = _sealed(q)
+        if sd:
             n_zt += 1
         if pct >= 5:
-            s['big'] += 1
             n_big += 1
-        s['top'].append((pct, nm, sealed))
-        if -1.0 <= pct <= 2.5 and not sealed:
-            s['flat'].append((pct, nm))
-    if n_zt < 2 and n_big < 8:
+        for tag in (m.get('tags') or ()):
+            if bname and (bname in tag or tag in bname):
+                continue                       # 主题词本身不作分支，共因词留作分支
+            if any(s in tag for s in _STOP) or len(tag) > 8:
+                continue
+            b = br_map[tag]
+            if c in b['codes']:
+                continue
+            b['codes'].add(c)
+            b['pcts'].append(pct)
+            if sd:
+                b['zt'] += 1
+            if pct >= 5:
+                b['big'] += 1
+            b['top'].append((pct, m['name'], sd))
+            if -1.0 <= pct <= 2.5 and not sd:
+                b['flat'].append((pct, m['name']))
+    print('[hot-branch] 涨停%d 大涨%d' % (n_zt, n_big))
+    if n_zt < 2 and n_big < 6:
         return ''
-    _scored = []
-    for (br, tier), s in _stat.items():
-        if not s['pcts']:
-            continue
-        med = sorted(s['pcts'])[len(s['pcts']) // 2]
-        sc = s['zt'] * 3 + s['big'] * 1 + med * 2
-        _scored.append({'br': br, 'tier': tier, 'sc': sc, 'med': med, **s})
-    if not _scored:
+    scored = []
+    for tag, b in br_map.items():
+        if len(b['codes']) < 2 and not b['zt']:
+            continue                           # 单票且没板的不叫分支
+        med = sorted(b['pcts'])[len(b['pcts']) // 2]
+        scored.append({'tag': tag, 'sc': b['zt'] * 3 + b['big'] * 1 + med * 2,
+                       'med': med, **b})
+    print('[hot-branch] 分支%d' % len(scored))
+    if not scored:
         return ''
-    _order = ('S1', 'S2', 'S3', 'S4')
-    _tier_name = {'S1': 'S1·先手核心部件（第一棒）', 'S2': 'S2·中军总成材料（慢一拍）',
-                  'S3': 'S3·后手设备扩散（补涨轮动）', 'S4': 'S4·本体映射（情绪温度计）'}
-    _scored.sort(key=lambda x: (-x['sc'], x['tier']))
-    lead = _scored[0]
-    li = _order.index(lead['tier']) if lead['tier'] in _order else 0
-    nxt = None
-    for x in sorted(_scored, key=lambda y: _order.index(y['tier']) if y['tier'] in _order else 9):
-        xi = _order.index(x['tier']) if x['tier'] in _order else 9
-        if xi > li and x['med'] < 1.5:
-            nxt = x
-            break
-    _lead_top = sorted(lead['top'], key=lambda t: (t[2], t[0]), reverse=True)[:1]
-    _judge = ('今日主攻＝%s（先动分%.1f·涨停%d·大涨%d·%s%s）'
-              % (lead['br'], lead['sc'], lead['zt'], lead['big'],
-                 _lead_top[0][1] if _lead_top else lead['br'],
-                 ('%+.1f%%' % _lead_top[0][0]) if _lead_top else ''))
-    if lead['tier'] == 'S4':
-        _judge += '；映射层先板是游资点火、当情绪温度计看，真主攻盯S1核心部件'
+    scored.sort(key=lambda x: -x['sc'])
+    lead = scored[0]
+    _nxt_cands = [x for x in scored[1:] if x['med'] < 1.5]
+    nxt = (max(_nxt_cands, key=lambda x: (len(x['codes'] & lead['codes']), -x['med']))
+           if _nxt_cands else None)
+    # 传导档标注：开盘啦图谱只做参考徽章（命中成员代码才标），不参与选票
+    _tier_by_code = {}
+    try:
+        for _br, _tier, _rows in _hot_chain_load():
+            for e in _rows or []:
+                e = str(e or '').strip()
+                if len(e) >= 10 and e[:2] != 'bj':
+                    _tier_by_code.setdefault(e[2:8], _tier)
+    except Exception:
+        pass
+    _TIER_LAB = {'S1': 'S1先手', 'S2': 'S2中军', 'S3': 'S3后手', 'S4': 'S4映射'}
+
+    def _tier_of(b):
+        ts = sorted({_tier_by_code[c] for c in b['codes'] if c in _tier_by_code})
+        return ('〔%s〕' % _TIER_LAB.get(ts[0], ts[0])) if ts else ''
+
+    _lt = sorted(lead['top'], key=lambda t: (t[2], t[0]), reverse=True)[:1]
+    _judge = ('今日主攻＝%s%s（先动分%.1f·涨停%d·大涨%d·%s%s）'
+              % (lead['tag'], _tier_of(lead), lead['sc'], lead['zt'], lead['big'],
+                 _lt[0][1] if _lt else lead['tag'],
+                 ('%+.1f%%' % _lt[0][0]) if _lt else ''))
     if nxt:
         _nf = sorted(nxt['flat'])[:2]
-        _judge += ('；下一棒盯%s（还没动·中位%+.1f%%%s）'
-                   % (nxt['br'], nxt['med'],
+        _judge += ('；下一棒盯%s（还没动·中位%+.1f%%·与主攻共现%d票%s）'
+                   % (nxt['tag'], nxt['med'], len(nxt['codes'] & lead['codes']),
                       ('，' + '、'.join('%s%+.1f%%' % (nm, p) for p, nm in _nf)) if _nf else ''))
     rows_html = []
-    for th in _order:
-        xs = [x for x in _scored if x['tier'] == th and (x['zt'] or x['big'])]
-        if not xs:
+    _shown = 0
+    for x in scored:
+        if _shown >= 10:
+            break
+        if not (x['zt'] or x['big']) and x is not nxt:
             continue
-        rows_html.append('<div style="font-size:11px;font-weight:800;color:#a75910;margin-top:5px;">▍%s</div>'
-                         % _tier_name[th])
-        for x in xs:
-            top3 = '、'.join('%s%+.1f%%%s' % (nm, p, '·板' if sd else '')
-                            for p, nm, sd in sorted(x['top'],
-                                                    key=lambda t: (t[2], t[0]), reverse=True)[:3])
-            flat = ('　未动：' + '、'.join('%s%+.1f%%' % (nm, p) for p, nm in sorted(x['flat'])[:2])) \
-                if x['flat'] and (x['zt'] or x['big'] >= 2) else ''
-            rows_html.append(
-                '<div style="font-size:10.5px;color:#3d4a66;line-height:1.9;margin-top:1px;">'
-                '<span style="display:inline-block;width:92px;font-weight:700;color:#9e7c19;'
-                'vertical-align:top;">%s</span>涨停%d·大涨%d·中位%+.1f%%｜%s%s</div>'
-                % (x['br'], x['zt'], x['big'], x['med'], top3, flat))
+        top3 = '、'.join('%s%+.1f%%%s' % (nm, p, '·板' if sd else '')
+                        for p, nm, sd in sorted(x['top'],
+                                                key=lambda t: (t[2], t[0]), reverse=True)[:3])
+        flat = ('　未动：' + '、'.join('%s%+.1f%%' % (nm, p) for p, nm in sorted(x['flat'])[:2])) \
+            if x['flat'] and (x['zt'] or x['big'] >= 2) else ''
+        rows_html.append(
+            '<div style="font-size:10.5px;color:#3d4a66;line-height:1.9;margin-top:1px;">'
+            '<span style="display:inline-block;width:98px;font-weight:700;color:#9e7c19;'
+            'vertical-align:top;">%s%s</span>涨停%d·大涨%d·中位%+.1f%%｜%s%s</div>'
+            % (x['tag'], _tier_of(x), x['zt'], x['big'], x['med'], top3, flat))
+        _shown += 1
     return (
         '<div style="font-size:13px;font-weight:800;color:#a75910;margin-top:10px;">'
-        '⚙️ 产业链分支归类·谁先动（人形机器人）</div>'
+        '⚙️ 产业链分支归类·谁先动（%s·盘中实时）</div>' % bname
         + '<div style="font-size:10.5px;font-weight:700;color:#c2504a;line-height:1.9;margin-top:2px;">'
           '%s。</div>' % _judge
+        + '<div style="font-size:11px;font-weight:800;color:#a75910;margin-top:4px;">'
+          '▍分支实证（同花顺题材标签实时归堆·按先动分排）</div>'
         + ''.join(rows_html)
         + '<div style="font-size:10.5px;color:#5b6678;line-height:1.9;margin-top:3px;">'
-          '经验序：爆发首日资金先打辨识度最高、价值量弹性最大的核心部件（减速器/丝杠/灵巧手/力传感器），'
-          '次日才扩散总成/材料/设备；本体映射层最先点火也最先炸板。</div>'
+          '经验序：爆发首日先打辨识度最高、弹性最大的分支（以先动分实证为准），'
+          '没动但与主攻共现最紧的分支是下一棒；参股/映射类先板当情绪温度计，不追。</div>'
         + '<div style="font-size:10px;color:#868e96;line-height:1.8;margin-top:2px;">'
-          '口径：分支图谱＝开盘啦人形机器人产业链（2026-12-31整理）；先动分＝涨停×3＋大涨(≥5%)×1＋中位涨幅%×2，'
-          '纯当日行情；分支是概念归类不是主营，只作传导定位，不是买卖指令。</div>')
+          '口径：分支＝当日同花顺题材标签实时归堆（涨停原因＋异动题材），市场转到哪条主题就拆哪条，'
+          '不写死产业链；先动分＝涨停×3＋大涨(≥5%)×1＋中位涨幅%×2，纯当日行情；'
+          '〔S1先手~S4映射〕仅在命中开盘啦图谱时标注，只作传导参考；'
+          '分支是概念归类不是主营，只作传导定位，不是买卖指令。</div>')
 
 
 def build_hot():
@@ -41755,7 +41825,13 @@ def build_hot():
             '<div style="font-size:12.5px;color:#e9ecef;line-height:1.75;margin-top:2px;">%s</div></div>'
             % hero_txt)
     try:
-        _branch = _hot_branch_block()
+        _b0 = themes[0]
+        _w0 = _hot_bwhy(_b0)
+        _w0 = '+'.join(x.strip() for x in re.split(r'[+、＋|]', _w0)
+                       if x.strip() and x.strip() != str(_b0.get('name')))
+        _tw0 = [str(_b0.get('name'))] + [w for w in re.split(r'[+、＋|]', _w0) if len(w.strip()) >= 2]
+        _branch = _hot_branch_block(str(_b0.get('name')), _tw0, _b0.get('list') or [],
+                                    code_st, ths_st, pool_rows, day_cut)
     except Exception as e:
         print('[hot] 分支块失败', repr(e)[:60])
         _branch = ''
