@@ -21895,6 +21895,100 @@ def _ann_evidence_v2(kind, facts, grade='', dir_text='', why='', theme='',
     return badge + '<div>%s</div>' % text
 
 
+def _ann_theme_heat_block(kind, facts, ti, name, pct, tags, heat, c6=''):
+    """个股题材热度块（2026-12-31 用户：增持/回购全是规则性回答，改成按个股题材热度判）。
+    题材＝个股真实异动题材标签（东财核心题材＋同花顺异动题材双源）；热度＝当日涨停池
+    同题材涨停家数与成分涨幅（与「在炒什么」同源）；判语随「热度档 × 该股身位 × 增持/回购」
+    分叉，不再谁背同一句「托底、减少抛压」。资金条款保留公告原文数字，不清洗金额。"""
+    heat = heat or {}
+    _EVW = ('回购', '增持', '分红', '派息', '减持', '重组', '股权转让', '业绩', '预增',
+            '预减', '扭亏', '亏损', '退市', '诉讼', '仲裁', '立案', '处罚', '定增',
+            '配股', '高送转', '摘帽', '中标', '举牌', '增持概念', '回购概念')
+    _tset = str(tags or '')
+    if c6:
+        try:
+            _g = _ths_reason_get(c6)
+            if _g:
+                _tset = (_tset + '/' + str(_g[1] or '')).strip('/')
+        except Exception:
+            pass
+    _hit, _n, _avg = '', 0, None
+    for t in re.split(r'[/、,，+＋\s]+', _tset):
+        t = t.strip()
+        if len(t) < 2 or any(w in t for w in _EVW):
+            continue
+        for k, v in heat.items():
+            if t == k or t in k or k in t:
+                if int((v or {}).get('n') or 0) > _n:
+                    _hit, _n = k, int(v.get('n') or 0)
+                    try:
+                        _avg = sum(v.get('pct') or []) / max(1, len(v.get('pct') or []))
+                    except Exception:
+                        _avg = None
+                break
+    if _n >= 6:
+        _tier, _tc, _tb = '热·主线档', '#ff8787', '#3a1d1d'
+    elif _n >= 3:
+        _tier, _tc, _tb = '热·支线档', '#ffd43b', '#2b2410'
+    elif _n >= 2:
+        _tier, _tc, _tb = '温·轮动档', '#74c0fc', '#10202e'
+    elif _n >= 1:
+        _tier, _tc, _tb = '单点脉冲', '#8b949e', '#1c2128'
+    else:
+        _tier, _tc, _tb = '冷·无共振', '#8b949e', '#1c2128'
+    try:
+        _p = float(pct) if pct is not None else None
+    except Exception:
+        _p = None
+    _hi = (_p is not None and _p >= 5)
+    if kind == 'buyback':
+        if _n >= 3 and not _hi:
+            v = ('题材今晚正热、同题材%d家涨停，它自己还没顶上去，这份回购是低位添柴，'
+                 '明早竞价看有没有资金借势点火，缩量高开别追' % _n)
+        elif _n >= 3 and _hi:
+            v = '题材热它自己也涨上来了，高位出回购多半是给情绪续命，利好兑现容易借消息出货，不追'
+        elif _n == 2:
+            v = '题材在轮动位、同题材今晚2家涨停，回购是托底不是进攻，等板块合力出来再看，现在只当安全垫'
+        elif _n == 1:
+            v = '题材只有单点脉冲、同题材今晚1家涨停，谈不上板块共振，回购当托底看，明早有没有跟风盘才是关键'
+        else:
+            v = '它挂的题材今晚没有涨停共振，回购纯是防御动作，跟明天盘面两回事，别把托底当利好追'
+    else:
+        if _n >= 3 and not _hi:
+            v = ('题材正热、同题材%d家涨停，它没怎么动，自己人这时候增持是低位捡筹，'
+                 '明早看量比，放量跟、缩量等' % _n)
+        elif _n >= 3 and _hi:
+            v = '题材热它已经涨上来了，高位公告增持常见是配合情绪，别当第二波信号追'
+        elif _n == 2:
+            v = '题材半热不热、同题材2家涨停，增持只是态度，缺合力前当安全垫不当买点'
+        elif _n == 1:
+            v = '题材只有单点脉冲、同题材今晚1家涨停，增持是态度不是信号，单点撬不动板块，不当买点'
+        else:
+            v = '题材今晚无涨停共振，增持是内部人态度，跟题材接力两回事，不构成买点'
+    _fp = []
+    if facts.get('amount'):
+        _fp.append('金额约' + str(facts['amount']))
+    if facts.get('ratio'):
+        _fp.append('比例约' + str(facts['ratio']) + '%')
+    _money = ('公告资金条款·%s：%s' % (('回购' if kind == 'buyback' else '增持'),
+              ('、'.join(_fp) if _fp else '公告没披露金额，托底力度没法量化')))
+    _pos_line = ''
+    if _p is not None:
+        _pos_line = '该股今日 %+.2f%%（%s）' % (_p, '已大涨，高位身位' if _hi else '还没怎么动，低位身位')
+    _heat_line = ('题材 <b>%s</b> 今日涨停 <b>%d</b> 家%s · <span style="color:%s;font-weight:700;">%s</span>'
+                  % (_hit or '（未挂当日涨停题材）', _n,
+                     ('·成分均涨 %+.1f%%' % _avg) if _avg is not None else '',
+                     _tc, _tier))
+    return ('<div style="margin-top:6px;padding:6px 8px;background:#241d10;'
+            'border-left:2px solid #c9a227;border-radius:5px;">'
+            '<div style="margin-bottom:4px;"><span style="display:inline-block;background:%s;color:%s;'
+            'font-size:10px;font-weight:800;padding:1px 7px;border-radius:10px;">'
+            '🔥 个股题材热度</span></div>'
+            '<div style="font-size:11.5px;color:#ecd9a0;line-height:1.7;">%s<br>%s%s<br>%s</div></div>'
+            % (_tb, _tc, _heat_line, _money,
+               ('<br>' + _pos_line) if _pos_line else '', v))
+
+
 _ANN_LLM_CACHE = {}
 
 _ANN_LLM_SYS = (
@@ -22729,12 +22823,39 @@ def build_notice():
             _chain.setdefault(_pd[1], []).append((_c6, _r[1]))
     # 异动题材（东财核心题材 KEYWORD，口径等同同花顺异动里的题材标签）：卡片暗线行前置展示
     _thm = {}
-    for _r in _all_rows:
+    for _r in (_all_rows + _hrows):
         _c6t = str(_r[0])[-6:]
         try:
             _thm[_c6t] = (_ann_prof(_c6t)[1] or '')
         except Exception:
             _thm[_c6t] = ''
+    # —— 个股题材热度（2026-12-31 用户：增持/回购改按个股题材热度判，不再给规则话）——
+    # 热度＝当日涨停池同花顺涨停原因（reason_type）题材归堆的涨停家数＋成分涨幅，与「在炒什么」同源
+    _heat_ctx = {}
+    try:
+        _hpool = {}
+        for _b2 in (_pulse_boards(top_n=30) or []):
+            for _st2 in (_b2.get('list') or []):
+                _cd2 = str(_st2.get('code') or '').strip()
+                if _cd2 and _cd2 not in _hpool:
+                    _hpool[_cd2] = _st2
+        for _st2 in _hpool.values():
+            for _w2 in re.split(r'[+、＋|]', str(_st2.get('reason_type') or '')):
+                _w2 = _w2.strip()
+                if len(_w2) < 2 or any(_s in _w2 for _s in
+                                       ('预增', '扭亏', '业绩', '减持', '诉讼', '年报', '季报',
+                                        '回购', '增持', '分红', '派息', '重组', '股权', '退市',
+                                        '处罚', '定增', '配股', '摘帽', '中标', '举牌')):
+                    continue
+                _e2 = _heat_ctx.setdefault(_w2, {'n': 0, 'pct': []})
+                _e2['n'] += 1
+                try:
+                    _e2['pct'].append(float(_st2.get('change_rate') or 0))
+                except Exception:
+                    pass
+    except Exception as _eh:
+        print('[ann-heat] 题材热度失败', type(_eh).__name__)
+        _heat_ctx = {}
     # 同链成员流通市值（腾讯 f44，单位亿）：用来排「链内位次」，取不到就不写这一句
     _fc = {}
     try:
@@ -22823,7 +22944,10 @@ def build_notice():
             _fold_brief = _br
             blk = []
             _th0 = _thm.get(c6) or ''
-            if _th0:
+            _kk0 = _kinds.get(c6) or _ann_kind(ti)
+            _use_th = (_kk0 in ('hold', 'buyback')
+                       and not (_kk0 == 'buyback' and _ann_project_buyback(ti)))
+            if _th0 and not _use_th:
                 _thl = '/'.join([x for x in re.split(r'[/、]', _th0) if x][:3])
                 blk.append('<div style="margin-top:5px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
                            '异动题材 · %s</div>' % _thl)
@@ -22842,7 +22966,7 @@ def build_notice():
                 blk.append('<div style="margin-top:6px;font-size:12px;color:#e8d28a;line-height:1.55;">'
                            + (_LAB % ('#2b2410', '#ffd43b', '暗线')) + '%s</div>' % _land)
                 _land = ''
-            else:
+            elif not _use_th:
                 blk.append('<div style="margin-top:6px;font-size:11.5px;color:#8b949e;line-height:1.5;">'
                            '无暗线 · %s</div>' % _why)
             # 同花顺解读块独立成段，接在暗线判级之后（不参与上面的 if/elif/else 链）
@@ -22897,31 +23021,36 @@ def build_notice():
             # 2026-12-25 整改：影响/证据全部走“真实抽取+分种类规则”，保留公告金额与来源，
             # 不再用 hard/soft 两句万能模板，也不再用会删数字的 LLM 清洗兜底。
             _facts = _ann_collect_facts(ti, _nws)
-            _ctx = ' '.join([str(_dir or ''), str(_why or ''),
-                             str(_thm.get(c6) or ''), str(_at or '')])
-            _core_llm = ''
-            try:
-                _core_llm = (_ANN_PLAIN_CACHE.get(_ann_plain_key(c6, ti)) or {}).get('core', '')
-            except Exception:  # noqa: BLE001
+            if _use_th:
+                # 2026-12-31 用户：增持/回购的规则性影响/证据整块换成「个股题材热度」判语
+                blk.append(_ann_theme_heat_block(_kk0, _facts, ti, name, _pc,
+                                                 _th0 or _at, _heat_ctx, c6))
+            else:
+                _ctx = ' '.join([str(_dir or ''), str(_why or ''),
+                                 str(_thm.get(c6) or ''), str(_at or '')])
                 _core_llm = ''
-            _imp = _ann_impact_v2(_kk, _facts, ti, context=_ctx, core_override=_core_llm)
-            _pos = 'main' if _sp else ('edge' if _grp else 'solo')
-            _peer_n = len(_grp) if _grp else 0
-            _evi = _ann_evidence_v2(
-                _kk, _facts, grade=_grade, dir_text=_dir, why=_why,
-                theme=(_thm.get(c6) or ''), evs=_evs, peer_n=_peer_n,
-                pos=_pos, ths_tags=_at, ti=ti)
-            blk.append('<div style="margin-top:6px;padding:5px 7px;background:#1a1626;'
-                       'border-left:2px solid #7b5ea7;border-radius:5px;">'
-                       '<div style="font-size:11.5px;color:#d3c7f0;line-height:1.6;">'
-                       + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div></div>' % _imp)
-            if len(_evs) > 1 and not _ev_sim(_evs[0], _evs[1]):
-                blk.append('<div style="margin-top:4px;font-size:10.5px;color:#7c8494;line-height:1.55;">'
-                           '另据 · %s</div>' % _evs[1])
-            blk.append('<div style="margin-top:5px;padding:6px 8px;background:#241d10;'
-                       'border-left:2px solid #c9a227;border-radius:5px;">'
-                       '<div style="font-size:11.5px;color:#ecd9a0;line-height:1.6;">'
-                       '%s</div></div>' % _evi)
+                try:
+                    _core_llm = (_ANN_PLAIN_CACHE.get(_ann_plain_key(c6, ti)) or {}).get('core', '')
+                except Exception:  # noqa: BLE001
+                    _core_llm = ''
+                _imp = _ann_impact_v2(_kk, _facts, ti, context=_ctx, core_override=_core_llm)
+                _pos = 'main' if _sp else ('edge' if _grp else 'solo')
+                _peer_n = len(_grp) if _grp else 0
+                _evi = _ann_evidence_v2(
+                    _kk, _facts, grade=_grade, dir_text=_dir, why=_why,
+                    theme=(_thm.get(c6) or ''), evs=_evs, peer_n=_peer_n,
+                    pos=_pos, ths_tags=_at, ti=ti)
+                blk.append('<div style="margin-top:6px;padding:5px 7px;background:#1a1626;'
+                           'border-left:2px solid #7b5ea7;border-radius:5px;">'
+                           '<div style="font-size:11.5px;color:#d3c7f0;line-height:1.6;">'
+                           + (_LAB % ('#241d33', '#a78bfa', '影响')) + '%s</div></div>' % _imp)
+                if len(_evs) > 1 and not _ev_sim(_evs[0], _evs[1]):
+                    blk.append('<div style="margin-top:4px;font-size:10.5px;color:#7c8494;line-height:1.55;">'
+                               '另据 · %s</div>' % _evs[1])
+                blk.append('<div style="margin-top:5px;padding:6px 8px;background:#241d10;'
+                           'border-left:2px solid #c9a227;border-radius:5px;">'
+                           '<div style="font-size:11.5px;color:#ecd9a0;line-height:1.6;">'
+                           '%s</div></div>' % _evi)
             # 每组第一条默认展开，其余收起（用户可点 summary 展开）；明细全部保留不截断。
             out.append(_fold_card(
                 _fold_head, _pxh, _fold_brief, ''.join(blk),
@@ -22945,6 +23074,7 @@ def build_notice():
                         '<span style="color:%s;font-size:11.5px;font-weight:700;">%+.2f%%</span>'
                         % (_c(_pc), _px, _c(_pc), _pc))
             else:
+                _px, _pc = None, None
                 _pxh = '<span style="color:#6b7280;font-size:11px;">未取到行情</span>'
             kk = _ann_kind(ti)
             fc = _ann_collect_facts(ti)
@@ -22971,7 +23101,9 @@ def build_notice():
                 'font-weight:700;padding:1px 6px;border-radius:3px;margin:3px 4px 0 0;">%s</span>'
                 % str(x) for x in chips)
             sh = _ann_brief(ti, 42, name=name)
-            imp = _ann_impact_v2(kk, fc, ti)
+            # 2026-12-31 用户：增持/回购不给规则性解读，展开体换「个股题材热度」判语（分红仍走规则）
+            _bb_th = (kk in ('hold', 'buyback')) and not _proj_bb
+            imp = '' if _bb_th else _ann_impact_v2(kk, fc, ti)
             # 2026-12-29 展开式：标题行保留类型胶囊，金额/比例标签随一句话放在收起态，解读进展开体。
             _bf_head = (
                 '<span style="color:#e6edf3;font-size:13.5px;font-weight:800;">%s</span> '
@@ -22981,11 +23113,15 @@ def build_notice():
             _bf_brief = sh
             if chip_html:
                 _bf_brief += '<span style="display:block;margin-top:4px;">%s</span>' % chip_html
-            _bf_body = (
-                '<div style="padding:5px 7px;background:#101d2b;border-left:2px solid #2f6f9f;'
-                'border-radius:5px;font-size:11.5px;color:#b6d4ea;line-height:1.6;">'
-                '<span style="background:#10202e;color:#74c0fc;font-size:10px;padding:1px 5px;'
-                'border-radius:4px;white-space:nowrap;">解读</span> %s</div>' % imp)
+            if _bb_th:
+                _bf_body = _ann_theme_heat_block(kk, fc, ti, name, _pc,
+                                                 _thm.get(c6) or '', _heat_ctx, c6)
+            else:
+                _bf_body = (
+                    '<div style="padding:5px 7px;background:#101d2b;border-left:2px solid #2f6f9f;'
+                    'border-radius:5px;font-size:11.5px;color:#b6d4ea;line-height:1.6;">'
+                    '<span style="background:#10202e;color:#74c0fc;font-size:10px;padding:1px 5px;'
+                    'border-radius:4px;white-space:nowrap;">解读</span> %s</div>' % imp)
             out.append(_fold_card(
                 _bf_head, _pxh, _bf_brief, _bf_body,
                 open_default=(i == 1), accent='#4dabf7',
@@ -22997,7 +23133,7 @@ def build_notice():
        'font-size:14px;font-weight:800;color:#ff922b;line-height:1.35;">🔥 硬利好 <span style="background:#33210f;color:#ff922b;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">订单 · 产能 · 资产 · 涨价，真正改基本面的</div></div>' % _n_hard)
         rows += _dump(hard, _h1)
     if money:
-        _h2 = ('<div style="margin:14px 0 7px;font-size:14px;font-weight:800;color:#4dabf7;line-height:1.35;">💰 资金面 <span style="background:#10202e;color:#4dabf7;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">回购 · 增持 · 分红，托底不改经营</div></div>' % _n_money)
+        _h2 = ('<div style="margin:14px 0 7px;font-size:14px;font-weight:800;color:#4dabf7;line-height:1.35;">💰 资金面 <span style="background:#10202e;color:#4dabf7;font-size:11px;font-weight:600;padding:1px 7px;border-radius:9px;">%d 条</span><div style="font-size:10.5px;color:#7c8494;font-weight:400;margin-top:2px;">回购 · 增持按个股题材热度判强弱，分红托底不改经营</div></div>' % _n_money)
         rows += _dump_brief(money, _h2)
         if _money_cut:
             rows.append('<div style="margin-top:6px;color:%s;font-size:11.5px;">'
