@@ -8992,3 +8992,18 @@
 05:59:38 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
 05:59:40 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=http_429
 06:00:05 [llm] OK purpose=break len=2
+06:07:05 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:07:05 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:09:04 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:10:47 [llm] OK purpose=break len=410
+06:10:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:10:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:12:58 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:14:07 [llm] 未返回 purpose=break model=ZhipuAI/GLM-4.7-Flash tag=length
+06:14:54 [llm] OK purpose=break len=383
+06:15:05 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-35B-A3B tag=http_400
+06:15:05 [llm] 未返回 purpose=break model=Qwen/Qwen3.5-122B-A10B tag=http_400
+06:17:03 [llm] 未返回 purpose=break model=Qwen/Qwen3.8-27B tag=timeout
+06:17:03 [llm] 截止已过停产 purpose=break
+06:17:03 [ask_deepseek] 首轮无返回即止损 purpose=break
+06:17:03 [ask_deepseek] ModelScope 两次尝试均失败，purpose=break
