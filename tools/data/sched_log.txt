@@ -1684,3 +1684,8 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 12-31 09:28:15 >>> 计划槽时刻 0925（去重键按此生成，防补跑重复推）
 12-31 09:28:15 >>> 预算：LLM 150s / 单模型 40s / 子进程上限 240s
 12-31 09:29:49     auction| SLOT auction PUSH True 执行成功; 执行成功; 执行成功
+12-31 09:29:51 持久化(auction)：已推送
+12-31 09:29:51 <<< 完成槽位 auction，用时 95.3s
+12-31 09:30:06 滚动段调度结束（09:30），退出
+12-31 09:30:06 退出原因：roll-end
+12-31 09:30:06 已过窗槽位全部已落地（无漏推）；还没到点的 61 个：09:32w2s、09:35open、10:00hourly、10:20pulse、10:30newsfire、10:45flow、11:00hourly、11:30noon
