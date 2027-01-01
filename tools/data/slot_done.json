@@ -1479,5 +1479,6 @@
  "ext|2026-12-31|2135": true,
  "ext|2026-12-31|2235": true,
  "evening|2026-12-31": true,
- "stwatch|2027-01-01": true
+ "stwatch|2027-01-01": true,
+ "notice|2027-01-01": true
 }
