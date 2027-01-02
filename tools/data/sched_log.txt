@@ -1483,3 +1483,8 @@ error: failed to push some refs to 'https://github.com/cyi1128/v6-public
 01-02 21:00:02 >>> 执行槽位 watch @ 21:00:02
 01-02 21:00:02 >>> 预算：LLM 600s / 单模型 120s / 子进程上限 750s
 01-02 21:02:58     watch| SLOT watch 休市日报 PUSH True 执行成功
+01-02 21:03:00 持久化(watch)：已推送
+01-02 21:03:00 <<< 完成槽位 watch，用时 177.5s
+01-02 21:03:00 休市日单档完成（21:03），退出
+01-02 21:03:00 退出原因：weekend-end
+01-02 21:03:00 休市日：按各槽 holiday_slot 走，不统计工作日缺口
